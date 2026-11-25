@@ -98,4 +98,5 @@ diag_mod.o : diag_mod.F90 set_global_definitions.h error_handling_mod.o namelist
 omega_mod.o : omega_mod.F90 set_global_definitions.h open_boundary_mod.o param.o private_scratch.o dimensions.o grid.o pipe_frc.o cdr_frc.o roms_mpi.o ocean_vars.o scalars.o surf_flux.o pio_roms.o instant_output.o
 lmd_vmix_mod.o : lmd_vmix_mod.F90 set_global_definitions.h open_boundary_mod.o param.o private_scratch.o lmd_kpp_mod.o lmd_swr_frac_mod.o scalars.o tracers.o grid.o mixing.o roms_mpi.o ocean_vars.o dimensions.o
 extract_data.o : extract_data.F90 set_global_definitions.h calc_pflx_mod.o namelist_open_mod.o grid.o dimensions.o nc_read_write.o roms_read_write.o tracers.o ocean_vars.o scalars.o param.o scoord.o basic_output.o vertical_remapping.o roms_mpi.o error_handling_mod.o pio_roms.o wvlcty_mod.o
-marbl_driver.o : marbl_driver.F90 set_global_definitions.h param.o dimensions.o surf_flux.o bgc_forces.o scalars.o grid.o ocean_vars.o error_handling_mod.o namelist_open_mod.o utils_mod.o nc_read_write.o roms_mpi.o pio_roms.o instant_output.o roms_read_write.o
+tracer_groomer.o : tracer_groomer.F90
+marbl_driver.o : marbl_driver.F90 tracer_groomer.o set_global_definitions.h param.o dimensions.o surf_flux.o bgc_forces.o scalars.o grid.o ocean_vars.o error_handling_mod.o namelist_open_mod.o utils_mod.o nc_read_write.o roms_mpi.o pio_roms.o instant_output.o roms_read_write.o
