@@ -41,12 +41,6 @@
 #define SOLVE3D
 #define EXACT_RESTART
 
-/* Switch to recompute Coriolis terms in barotropic momentum equations
- at every barotropic time step (corrector-coupled mode with forward
- extrapolation of barotropic fluxes). Normally kept undefined. */
-
-!#define KEEP_CORIOLIS
-
 /* Switch ON/OFF double precision for real type variables (since this
  is mostly controlled by mpc and/or compiler options, this CPP-switch
  affects only on the correct choice of netCDF functions, see below)

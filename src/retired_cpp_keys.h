@@ -312,3 +312,15 @@
 #ifdef LMD_CONVEC
 # error "CPP key LMD_CONVEC was removed: the convective adjustment is now lmd_convec = .true. in the namelist group VERTICAL_MIXING_SETTINGS (default .false.); remove LMD_CONVEC from cppdefs.opt"
 #endif
+#ifdef UV_ADV
+# error "CPP key UV_ADV was removed: advection of momentum is now uv_adv = .true. (the default) in the namelist group NUMERICS_SETTINGS; remove UV_ADV from cppdefs.opt. A case built without it must set uv_adv = .false."
+#endif
+#ifdef UV_COR
+# error "CPP key UV_COR was removed: the Coriolis force is now uv_cor = .true. (the default) in the namelist group NUMERICS_SETTINGS; remove UV_COR from cppdefs.opt. A case built without it must set uv_cor = .false."
+#endif
+#ifdef CURVGRID
+# error "CPP key CURVGRID was removed: an orthogonal curvilinear grid is now curvgrid = .true. (the default) in the namelist group GRID_SETTINGS; remove CURVGRID from cppdefs.opt. A case built without it must set curvgrid = .false."
+#endif
+#ifdef SPHERICAL
+# error "CPP key SPHERICAL was removed: a spherical grid (longitudes and latitudes) is now spherical = .true. (the default) in the namelist group GRID_SETTINGS; remove SPHERICAL from cppdefs.opt. A case built without it must set spherical = .false."
+#endif

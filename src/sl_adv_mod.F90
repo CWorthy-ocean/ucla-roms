@@ -52,7 +52,7 @@ module sl_adv_mod
 #include "cppdefs.opt"
   use open_boundary_mod, only: obc_west, obc_east, obc_south, obc_north,&
   &  ew_periodic, ns_periodic
-  use numerics_settings_mod, only: adv_isoneutral, parabolic_splines, upstream_ts_land_curv
+  use numerics_settings_mod, only: adv_isoneutral, parabolic_splines, upstream_ts_land_curv, uv_cor
   implicit none
   private
 
@@ -2304,7 +2304,7 @@ contains
 ! ----------------------------------------------------------------------
   real(kind=8) function coru(va, i, j, k)
     ! the Coriolis term of compute_horiz_rhs_uv_terms.h at u(i,j,k) of the
-    ! field va (ru units; f only, without the curvilinear terms)
+    ! field va (ru units; f only, without the curvilinear terms), with uv_cor = .true.
     use dimensions, only: nz
     use param, only: lm, mm
     use ocean_vars, only: hz
@@ -2312,12 +2312,8 @@ contains
     implicit none
     real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(in) :: va
     integer(kind=4), intent(in) :: i, j, k
-#ifdef UV_COR
     coru = 0.5_8*( 0.5_8*Hz(i,j,k)*fomn(i,j)*(va(i,j,k)+va(i,j+1,k))&
     &            + 0.5_8*Hz(i-1,j,k)*fomn(i-1,j)*(va(i-1,j,k)+va(i-1,j+1,k)) )
-#else
-    coru = 0._8
-#endif
   end function coru
 
 ! ----------------------------------------------------------------------
@@ -2330,13 +2326,21 @@ contains
     implicit none
     real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(in) :: ua
     integer(kind=4), intent(in) :: i, j, k
-#ifdef UV_COR
     corv = -0.5_8*( 0.5_8*Hz(i,j,k)*fomn(i,j)*(ua(i,j,k)+ua(i+1,j,k))&
     &             + 0.5_8*Hz(i,j-1,k)*fomn(i,j-1)*(ua(i,j-1,k)+ua(i+1,j-1,k)) )
-#else
-    corv = 0._8
-#endif
   end function corv
+
+! ----------------------------------------------------------------------
+  real(kind=8) function cor0(va, i, j, k)
+    ! coru and corv with uv_cor = .false. (NUMERICS_SETTINGS): no Coriolis term. The callers choose
+    ! between coru/corv and cor0 outside their loops, so coru and corv test no setting
+    use dimensions, only: nz
+    use param, only: lm, mm
+    implicit none
+    real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(in) :: va
+    integer(kind=4), intent(in) :: i, j, k
+    cor0 = 0._8
+  end function cor0
 
 ! ----------------------------------------------------------------------
   subroutine sl_stock_tr(kind, kk, tx_, ty_, istr, iend, jstr, jend)
@@ -2950,22 +2954,41 @@ contains
     end do
     call exchange_xxx(sl_uw, sl_vw, sl_ur, sl_vr)
     sl_ut = u(:,:,:,nstp) ; sl_vt = v(:,:,:,nstp)
-    do k = 1, nz
-      do j = gu%j0, gu%j1
-        do i = gu%i0, gu%i1
-          rv = dt*0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))*umask(i,j)
-          sl_ut(i,j,k) = sl_uw(i,j,k) + rv*(0.5_8*coru(sl_vw, i, j, k) + coru(sl_vr, i, j, k))
-          sl_wcu(i,j,k) = max(min(mwux(i,j,k),mwux(i+1,j,k)), min(mwuy(i,j,k),mwuy(i,j+1,k)))
+    if (uv_cor) then
+      do k = 1, nz
+        do j = gu%j0, gu%j1
+          do i = gu%i0, gu%i1
+            rv = dt*0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))*umask(i,j)
+            sl_ut(i,j,k) = sl_uw(i,j,k) + rv*(0.5_8*coru(sl_vw, i, j, k) + coru(sl_vr, i, j, k))
+            sl_wcu(i,j,k) = max(min(mwux(i,j,k),mwux(i+1,j,k)), min(mwuy(i,j,k),mwuy(i,j+1,k)))
+          end do
+        end do
+        do j = gv%j0, gv%j1
+          do i = gv%i0, gv%i1
+            rv = dt*0.25_8*(pm(i,j)+pm(i,j-1))*(pn(i,j)+pn(i,j-1))/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))*vmask(i,j)
+            sl_vt(i,j,k) = sl_vw(i,j,k) + rv*(0.5_8*corv(sl_uw, i, j, k) + corv(sl_ur, i, j, k))
+            sl_wcv(i,j,k) = max(min(mwvx(i,j,k),mwvx(i+1,j,k)), min(mwvy(i,j,k),mwvy(i,j+1,k)))
+          end do
         end do
       end do
-      do j = gv%j0, gv%j1
-        do i = gv%i0, gv%i1
-          rv = dt*0.25_8*(pm(i,j)+pm(i,j-1))*(pn(i,j)+pn(i,j-1))/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))*vmask(i,j)
-          sl_vt(i,j,k) = sl_vw(i,j,k) + rv*(0.5_8*corv(sl_uw, i, j, k) + corv(sl_ur, i, j, k))
-          sl_wcv(i,j,k) = max(min(mwvx(i,j,k),mwvx(i+1,j,k)), min(mwvy(i,j,k),mwvy(i,j+1,k)))
+    else              ! uv_cor = .false.: no Coriolis term (cor0 = 0)
+      do k = 1, nz
+        do j = gu%j0, gu%j1
+          do i = gu%i0, gu%i1
+            rv = dt*0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))*umask(i,j)
+            sl_ut(i,j,k) = sl_uw(i,j,k) + rv*(0.5_8*cor0(sl_vw, i, j, k) + cor0(sl_vr, i, j, k))
+            sl_wcu(i,j,k) = max(min(mwux(i,j,k),mwux(i+1,j,k)), min(mwuy(i,j,k),mwuy(i,j+1,k)))
+          end do
+        end do
+        do j = gv%j0, gv%j1
+          do i = gv%i0, gv%i1
+            rv = dt*0.25_8*(pm(i,j)+pm(i,j-1))*(pn(i,j)+pn(i,j-1))/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))*vmask(i,j)
+            sl_vt(i,j,k) = sl_vw(i,j,k) + rv*(0.5_8*cor0(sl_uw, i, j, k) + cor0(sl_ur, i, j, k))
+            sl_wcv(i,j,k) = max(min(mwvx(i,j,k),mwvx(i+1,j,k)), min(mwvy(i,j,k),mwvy(i,j+1,k)))
+          end do
         end do
       end do
-    end do
+    end if
     call exchange_xxx(sl_ut, sl_vt, sl_ue, sl_ve)
   contains
     real(kind=8) function czr(ii, jj, kk)
@@ -3330,14 +3353,25 @@ contains
       ! pointwise term: the trajectory Coriolis in place of the stock F u* (the PG stays the stock one; no V1/H
       ! factor: scaling the explicit pointwise increments by the volume after the implicit vertical share
       ! unbalances them against the IMEX corrector's unscaled implicit PG where that share is O(1))
-      do k = 1, nz
-        cs = coru(v(:,:,:,nrhs3), i, j, k)
-        cwv = coru(sl_vw, i, j, k)
-        ce = coru(sl_vr, i, j, k)
-        dn = cw(k)*(0.5_8*cwv + ce - cs)
-        ru(i,j,k) = ru(i,j,k) + dn
-        sl_dfu(i,j) = sl_dfu(i,j) + dn
-      end do
+      if (uv_cor) then
+        do k = 1, nz
+          cs = coru(v(:,:,:,nrhs3), i, j, k)
+          cwv = coru(sl_vw, i, j, k)
+          ce = coru(sl_vr, i, j, k)
+          dn = cw(k)*(0.5_8*cwv + ce - cs)
+          ru(i,j,k) = ru(i,j,k) + dn
+          sl_dfu(i,j) = sl_dfu(i,j) + dn
+        end do
+      else              ! uv_cor = .false.: no Coriolis term (cor0 = 0)
+        do k = 1, nz
+          cs = cor0(v(:,:,:,nrhs3), i, j, k)
+          cwv = cor0(sl_vw, i, j, k)
+          ce = cor0(sl_vr, i, j, k)
+          dn = cw(k)*(0.5_8*cwv + ce - cs)
+          ru(i,j,k) = ru(i,j,k) + dn
+          sl_dfu(i,j) = sl_dfu(i,j) + dn
+        end do
+      end if
       call vcarry(sl_ue(i,j,:), sl_eun(i,j,:))
     end do
     ! ---- v-points of row j
@@ -3380,14 +3414,25 @@ contains
           def = qu + dtpp*sl_dvv(i,j,k)/hzc(k) - 0.5_8*(qr0+qr1)
           if (sl_mvol == 1 .and. wmx(k) > 0._8) rv(i,j,k) = rv(i,j,k) + x(k)*hzc(k)*dlim(def)/dtpp
         end do
-        do k = 1, nz
-          cs = corv(u(:,:,:,nrhs3), i, j, k)
-          cwv = corv(sl_uw, i, j, k)
-          ce = corv(sl_ur, i, j, k)
-          dn = cw(k)*(0.5_8*cwv + ce - cs)
-          rv(i,j,k) = rv(i,j,k) + dn
-          sl_dfv(i,j) = sl_dfv(i,j) + dn
-        end do
+        if (uv_cor) then
+          do k = 1, nz
+            cs = corv(u(:,:,:,nrhs3), i, j, k)
+            cwv = corv(sl_uw, i, j, k)
+            ce = corv(sl_ur, i, j, k)
+            dn = cw(k)*(0.5_8*cwv + ce - cs)
+            rv(i,j,k) = rv(i,j,k) + dn
+            sl_dfv(i,j) = sl_dfv(i,j) + dn
+          end do
+        else              ! uv_cor = .false.: no Coriolis term (cor0 = 0)
+          do k = 1, nz
+            cs = cor0(u(:,:,:,nrhs3), i, j, k)
+            cwv = cor0(sl_uw, i, j, k)
+            ce = cor0(sl_ur, i, j, k)
+            dn = cw(k)*(0.5_8*cwv + ce - cs)
+            rv(i,j,k) = rv(i,j,k) + dn
+            sl_dfv(i,j) = sl_dfv(i,j) + dn
+          end do
+        end if
         call vcarry(sl_ve(i,j,:), sl_evn(i,j,:))
       end do
     end if
@@ -3511,48 +3556,94 @@ contains
     end do
     call exchange_xxx(pu, pv)
     sl_zu = u(:,:,:,nstp) ; sl_zv = v(:,:,:,nstp)
-    do k = 1, nz
-      if (.not. sl_lact(k)) cycle            ! (O2) no point with wc > 0 on this level of the rank
-      do j = gu%j0, gu%j1
-        do i = gu%i0, gu%i1
-          sl_zu(i,j,k) = u(i,j,k,nnew)/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))
-          sl_r0u(i,j,k) = sl_zu(i,j,k)
-          if (sl_wcu(i,j,k) > 0._8) then
-            rvl = dt*0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))
-            sl_r0u(i,j,k) = sl_zu(i,j,k) - 0.5_8*sl_wcu(i,j,k)*rvl*coru(pv, i, j, k)
-          end if
-        end do
-      end do
-      do j = gv%j0, gv%j1
-        do i = gv%i0, gv%i1
-          sl_zv(i,j,k) = v(i,j,k,nnew)/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))
-          sl_r0v(i,j,k) = sl_zv(i,j,k)
-          if (sl_wcv(i,j,k) > 0._8) then
-            rvl = dt*0.25_8*(pm(i,j)+pm(i,j-1))*(pn(i,j)+pn(i,j-1))/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))
-            sl_r0v(i,j,k) = sl_zv(i,j,k) - 0.5_8*sl_wcv(i,j,k)*rvl*corv(pu, i, j, k)
-          end if
-        end do
-      end do
-    end do
-    do isw = 1, 3
-      call exchange_xxx(sl_zu, sl_zv)
+    if (uv_cor) then
       do k = 1, nz
-        if (.not. sl_lact(k)) cycle
+        if (.not. sl_lact(k)) cycle            ! (O2) no point with wc > 0 on this level of the rank
         do j = gu%j0, gu%j1
           do i = gu%i0, gu%i1
-            if (sl_wcu(i,j,k) <= 0._8) cycle
-            rvl = dt*0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))
-            tu(i,j,k) = sl_r0u(i,j,k) + 0.5_8*sl_wcu(i,j,k)*rvl*coru(sl_zv, i, j, k)
+            sl_zu(i,j,k) = u(i,j,k,nnew)/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))
+            sl_r0u(i,j,k) = sl_zu(i,j,k)
+            if (sl_wcu(i,j,k) > 0._8) then
+              rvl = dt*0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))
+              sl_r0u(i,j,k) = sl_zu(i,j,k) - 0.5_8*sl_wcu(i,j,k)*rvl*coru(pv, i, j, k)
+            end if
           end do
         end do
         do j = gv%j0, gv%j1
           do i = gv%i0, gv%i1
-            if (sl_wcv(i,j,k) <= 0._8) cycle
-            rvl = dt*0.25_8*(pm(i,j)+pm(i,j-1))*(pn(i,j)+pn(i,j-1))/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))
-            tv(i,j,k) = sl_r0v(i,j,k) + 0.5_8*sl_wcv(i,j,k)*rvl*corv(sl_zu, i, j, k)
+            sl_zv(i,j,k) = v(i,j,k,nnew)/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))
+            sl_r0v(i,j,k) = sl_zv(i,j,k)
+            if (sl_wcv(i,j,k) > 0._8) then
+              rvl = dt*0.25_8*(pm(i,j)+pm(i,j-1))*(pn(i,j)+pn(i,j-1))/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))
+              sl_r0v(i,j,k) = sl_zv(i,j,k) - 0.5_8*sl_wcv(i,j,k)*rvl*corv(pu, i, j, k)
+            end if
           end do
         end do
       end do
+    else              ! uv_cor = .false.: no Coriolis term (cor0 = 0)
+      do k = 1, nz
+        if (.not. sl_lact(k)) cycle            ! (O2) no point with wc > 0 on this level of the rank
+        do j = gu%j0, gu%j1
+          do i = gu%i0, gu%i1
+            sl_zu(i,j,k) = u(i,j,k,nnew)/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))
+            sl_r0u(i,j,k) = sl_zu(i,j,k)
+            if (sl_wcu(i,j,k) > 0._8) then
+              rvl = dt*0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))
+              sl_r0u(i,j,k) = sl_zu(i,j,k) - 0.5_8*sl_wcu(i,j,k)*rvl*cor0(pv, i, j, k)
+            end if
+          end do
+        end do
+        do j = gv%j0, gv%j1
+          do i = gv%i0, gv%i1
+            sl_zv(i,j,k) = v(i,j,k,nnew)/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))
+            sl_r0v(i,j,k) = sl_zv(i,j,k)
+            if (sl_wcv(i,j,k) > 0._8) then
+              rvl = dt*0.25_8*(pm(i,j)+pm(i,j-1))*(pn(i,j)+pn(i,j-1))/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))
+              sl_r0v(i,j,k) = sl_zv(i,j,k) - 0.5_8*sl_wcv(i,j,k)*rvl*cor0(pu, i, j, k)
+            end if
+          end do
+        end do
+      end do
+    end if
+    do isw = 1, 3
+      call exchange_xxx(sl_zu, sl_zv)
+      if (uv_cor) then
+        do k = 1, nz
+          if (.not. sl_lact(k)) cycle
+          do j = gu%j0, gu%j1
+            do i = gu%i0, gu%i1
+              if (sl_wcu(i,j,k) <= 0._8) cycle
+              rvl = dt*0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))
+              tu(i,j,k) = sl_r0u(i,j,k) + 0.5_8*sl_wcu(i,j,k)*rvl*coru(sl_zv, i, j, k)
+            end do
+          end do
+          do j = gv%j0, gv%j1
+            do i = gv%i0, gv%i1
+              if (sl_wcv(i,j,k) <= 0._8) cycle
+              rvl = dt*0.25_8*(pm(i,j)+pm(i,j-1))*(pn(i,j)+pn(i,j-1))/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))
+              tv(i,j,k) = sl_r0v(i,j,k) + 0.5_8*sl_wcv(i,j,k)*rvl*corv(sl_zu, i, j, k)
+            end do
+          end do
+        end do
+      else              ! uv_cor = .false.: no Coriolis term (cor0 = 0)
+        do k = 1, nz
+          if (.not. sl_lact(k)) cycle
+          do j = gu%j0, gu%j1
+            do i = gu%i0, gu%i1
+              if (sl_wcu(i,j,k) <= 0._8) cycle
+              rvl = dt*0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))
+              tu(i,j,k) = sl_r0u(i,j,k) + 0.5_8*sl_wcu(i,j,k)*rvl*cor0(sl_zv, i, j, k)
+            end do
+          end do
+          do j = gv%j0, gv%j1
+            do i = gv%i0, gv%i1
+              if (sl_wcv(i,j,k) <= 0._8) cycle
+              rvl = dt*0.25_8*(pm(i,j)+pm(i,j-1))*(pn(i,j)+pn(i,j-1))/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))
+              tv(i,j,k) = sl_r0v(i,j,k) + 0.5_8*sl_wcv(i,j,k)*rvl*cor0(sl_zu, i, j, k)
+            end do
+          end do
+        end do
+      end if
       do k = 1, nz
         if (.not. sl_lact(k)) cycle
         do j = gu%j0, gu%j1

@@ -1,7 +1,7 @@
 """CDR releases, analytical restarts and output in a small closed box.
 
-One analytical build (``SPHERICAL``, without ``PARALLEL_IO``; the grid and
-initial state from ``ana_grid.h`` and ``ana_init.h``) and a forcing
+One analytical build (without ``PARALLEL_IO``; a spherical grid without the
+curvilinear terms, and the initial state, from ``ana_grid.h`` and ``ana_init.h``) and a forcing
 file with two parameterized volume releases: A in one cell, B spread over
 several cells around the corner of the 2x2 tiles. Each test says what it
 checks. The tests compare runs with each other or with values computed
@@ -37,7 +37,7 @@ MAX_RANKS = 6        # largest tiling of these tests (3x2)
 A_CELL = (8, 24)     # release A's global (i, j)
 A_VOLUME, A_DEPTH, A_VSC = 200.0, 60.0, 5.0
 B_CENTRE = (16.5, 16.5)   # release B's centre in global (i, j) index units
-CPP_KEYS = UNIVERSAL_CPP_KEYS + ["SPHERICAL"]
+CPP_KEYS = UNIVERSAL_CPP_KEYS
 
 
 def _box_configuration(tmp_path_factory, name, extra_keys=(), make_args="") -> ROMSConfiguration:
@@ -99,7 +99,7 @@ def box_namelist(input_dir, cdr_file, np_xi=2, np_eta=2) -> dict:
     nml["VERTICAL_MIXING_SETTINGS"]["lmd_convec"] = True
     nml["TIME_STEPPING"].update({"dt": DT, "ndtfast": 12, "ntimes": NSTEPS})
     nml["OPEN_BOUNDARY_SETTINGS"].update(CLOSED_BOX)
-    nml["GRID_SETTINGS"] = {"grdname": "", "ana_grid": True}
+    nml["GRID_SETTINGS"] = {"grdname": "", "ana_grid": True, "spherical": True, "curvgrid": False}
     nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "none"
     nml["INITIAL_CONDITIONS"] = {"inifile": "", "ana_initial": True}
     nml["FORCING_FILES"] = {"frcfiles": [str(cdr_file)]}

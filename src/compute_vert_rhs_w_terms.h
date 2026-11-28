@@ -1,4 +1,4 @@
-#ifdef UV_ADV
+if (uv_adv) then  ! NUMERICS_SETTINGS
 
 ! This module "compute_vert_rhs_w_terms.h" computes vertical
 ! advective fluxes for the w equation and adds to rw.
@@ -44,5 +44,5 @@ enddo
 do i=istr,iend
   rw(i,j,nz) = rw(i,j,nz)   + FC(i,nz)
 enddo
-#endif
+endif  ! uv_adv
 #undef curv

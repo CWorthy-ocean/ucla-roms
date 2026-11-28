@@ -173,7 +173,7 @@ contains
     !     Raise an error when the namelist switch `key` disagrees with the
     !     cpp key(s) that turn the same feature on in this build.
     !     cpp_on   : whether this build defines all of cpp_keys
-    !     cpp_keys : the key(s), as text, e.g. "MARBL and SPHERICAL"
+    !     cpp_keys : the key(s), as text, e.g. "MARBL and PARALLEL_IO"
     !     missing  : for several keys, those this build does not define
     !-----------------------------------------------------------------------
     implicit none

@@ -36,8 +36,9 @@ from ._helpers import (
     summarize_output,
 )
 
-# a realistic grid; all sides are closed (CLOSED_BOX)
-CPP_KEYS = UNIVERSAL_CPP_KEYS + ["CURVGRID", "SPHERICAL"]
+# a realistic grid (spherical, curvgrid, uv_adv and uv_cor at their default .true.); all sides
+# are closed (CLOSED_BOX)
+CPP_KEYS = UNIVERSAL_CPP_KEYS
 # Joined inputs, copied to classic netCDF for the parallel_io build: PIO reads them through PnetCDF.
 PIO_INPUTS = [
     "example_input_grid.nc",
