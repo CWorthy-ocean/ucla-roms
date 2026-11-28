@@ -1,5 +1,6 @@
 ! Closed flat-bottom box for the CDR release tests (test_cdr_box.py): 500 m cells,
-! 100 m deep, on a small patch at 45 N. SPHERICAL: releases are placed by lonr/latr.
+! 100 m deep, on a small patch at 45 N. spherical = .true. (GRID_SETTINGS): releases are
+! placed by lonr/latr.
 real(kind=8)    :: dx, dy, x0, y0, xx, yy
 real(kind=8), parameter :: m_per_deg = 111195.0D0, lat0 = 45.0D0
 integer(kind=4) :: i, j

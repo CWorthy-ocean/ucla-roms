@@ -279,15 +279,11 @@ contains
 #undef rzeta
 #undef zwrk
 
-! Suppress computation of momentum advection, Coriolis, and lateral
-! viscosity terms in the case of 3D model configuration. Because all
-! these terms are already included in the baroclinic-to-barotropic
-! forcing, "rufrc" and "rvfrc", undefining some or all of them just
-! below does not mean entirely omitting them, but is rather choice
-! between recomputing them at every barotropic step, or keeping
-! them "frozen" in fast time.
-
-#   undef UV_ADV
+! The barotropic step does not compute momentum advection, Coriolis,
+! or lateral viscosity terms: in the 3D model configuration they are
+! already included in the baroclinic-to-barotropic forcing, "rufrc"
+! and "rvfrc", which keeps them "frozen" in fast time instead of
+! recomputing them at every barotropic step.
 
 
 ! Coupling between 2D and 3D parts.

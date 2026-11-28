@@ -26,7 +26,6 @@ import pytest
 
 from ._assertions import assert_output_matches_reference
 from ._helpers import (
-    REALISTIC_CPP_KEYS,
     ROMS_ROOT,
     UNIVERSAL_CPP_KEYS,
     ROMSConfiguration,
@@ -37,7 +36,7 @@ from ._helpers import (
 )
 from .test_bgc import _bgcsub_lines, _subcycle_nml, _with_restarts
 
-CPP_KEYS = UNIVERSAL_CPP_KEYS + REALISTIC_CPP_KEYS
+CPP_KEYS = UNIVERSAL_CPP_KEYS
 
 IMEX_LINE = re.compile(r"IMEX it pred.*unconverged\s+(\d+)")
 
@@ -435,7 +434,7 @@ def test_imex_igw_key_stops(imex_configuration, input_dir, tmp_path, case):
 @pytest.fixture(scope="module")
 def imex_marbl_configuration(tmp_path_factory) -> ROMSConfiguration:
     """The realistic MARBL case of test_bgc.py (run with imex_igw), compiled once for this module."""
-    cpp_keys = UNIVERSAL_CPP_KEYS + REALISTIC_CPP_KEYS
+    cpp_keys = UNIVERSAL_CPP_KEYS
     conf = ROMSConfiguration(cpp_keys=cpp_keys, location=tmp_path_factory.mktemp("imex_marbl_build"), marbl=True)
     conf.compile()
     return conf

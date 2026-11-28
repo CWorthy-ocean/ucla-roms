@@ -47,9 +47,7 @@ contains
     use coupling, only: r_d
     use roms_mpi, only: exchange_xxx
     use grid, only:&
-#if (defined CURVGRID && defined UV_ADV)
-    &dmde, dndx,&
-#endif
+    &dmde, dndx, curv_uv_metric,&
     &nx,ny,&
     &pn, pm, umask, vmask, fomn, dn_u, dm_v, pn_u, pm_v
     use mixing, only: akt, akv
@@ -69,6 +67,7 @@ contains
     use v3dbc_mod, only: v3dbc_tile
     use imex_igw, only: imex_on, imex_solve_stage, imex_stage_pred,&
     &imex_predictor_transport, imex_obc_modal, imex_obc_faces
+    use numerics_settings_mod, only: uv_adv, uv_cor
 
     implicit none
     integer(kind=4) istr,iend,jstr,jend, imin,imax,jmin,jmax, i,j,k, iface

@@ -20,7 +20,8 @@ module grid
   use nc_read_write, only: ncread
   use dimensions, only:&
   &i0, i1, j0, j1, gnx, gny, nx, ny, nz, ds_xr, ds_yr, grdname,&
-  &x0,x1,y0,y1, analytical_grid
+  &x0,x1,y0,y1, analytical_grid, spherical, curvgrid
+  use numerics_settings_mod, only: uv_adv
   use roms_read_write, only:&
   &dn_xr, dn_yr, dn_tm, particle_opt, nrrec, create_file, store_string_att
   use scalars, only: init
@@ -56,6 +57,10 @@ module grid
 !
 ! dmde     ETA-derivative of inverse metric factor "m" d(1/M)/d(ETA)
 ! dndx     XI-derivative  of inverse metric factor "n" d(1/N)/d(XI)
+!          (curv_uv_metric only)
+!
+! latr, lonr exist with spherical (GRID_SETTINGS), xr, yr, xp, yp without
+! it, and angler with curvgrid.
 !
 ! pmon_u   Compound term, pm/pn at U-points.
 ! pnom_v   Compound term, pn/pm at V-points.
@@ -94,10 +99,13 @@ module grid
   real(kind=8),allocatable,dimension(:,:) :: iA_u
   real(kind=8),allocatable,dimension(:,:) :: iA_v
 
-#if (defined CURVGRID && defined UV_ADV)
   real(kind=8),allocatable,dimension(:,:) :: dmde
   real(kind=8),allocatable,dimension(:,:) :: dndx
-#endif
+  ! The curvilinear metric terms of momentum advection: curvgrid (GRID_SETTINGS) and
+  ! uv_adv (NUMERICS_SETTINGS); set by init_arrays_grid.
+  logical, public :: curv_uv_metric = .false.
+  ! Marks the coordinates that an analytical grid's ana_grid.h has not set (get_grid).
+  real(kind=8), parameter :: ana_unset = -9.87654321D+300
   real(kind=8),allocatable,dimension(:,:) :: pmon_u
   real(kind=8),allocatable,dimension(:,:) :: pnom_v
   real(kind=8),allocatable,dimension(:,:) :: grdscl
@@ -141,19 +149,24 @@ contains
     allocate( f(GLOBAL_2D_ARRAY) )    ; f=init
     allocate( fomn(GLOBAL_2D_ARRAY) ) ; fomn=init
 
-# ifdef CURVGRID
-    allocate( angler(GLOBAL_2D_ARRAY) ) ; angler=init
-# endif
+    curv_uv_metric = curvgrid .and. uv_adv
 
-#ifdef SPHERICAL
-    allocate( latr(GLOBAL_2D_ARRAY) ) ; latr=init
-    allocate( lonr(GLOBAL_2D_ARRAY) ) ; lonr=init
-#else
-    allocate( xp(GLOBAL_2D_ARRAY) ) ; xp=init
-    allocate( xr(GLOBAL_2D_ARRAY) ) ; xr=init
-    allocate( yp(GLOBAL_2D_ARRAY) ) ; yp=init
-    allocate( yr(GLOBAL_2D_ARRAY) ) ; yr=init
-#endif
+    if (curvgrid) then
+      allocate( angler(GLOBAL_2D_ARRAY) ) ; angler=init
+    endif
+
+    ! An analytical grid gets both sets until get_grid has checked that ana_grid.h set
+    ! the one for spherical (check_ana_grid_coords), which then frees the other.
+    if (spherical .or. analytical_grid) then
+      allocate( latr(GLOBAL_2D_ARRAY) ) ; latr=init
+      allocate( lonr(GLOBAL_2D_ARRAY) ) ; lonr=init
+    endif
+    if (.not. spherical .or. analytical_grid) then
+      allocate( xp(GLOBAL_2D_ARRAY) ) ; xp=init
+      allocate( xr(GLOBAL_2D_ARRAY) ) ; xr=init
+      allocate( yp(GLOBAL_2D_ARRAY) ) ; yp=init
+      allocate( yr(GLOBAL_2D_ARRAY) ) ; yr=init
+    endif
 
     allocate( pm(GLOBAL_2D_ARRAY) )   ; pm=init
     allocate( pn(GLOBAL_2D_ARRAY) )   ; pn=init
@@ -171,10 +184,10 @@ contains
     allocate( iA_u(GLOBAL_2D_ARRAY) ) ; iA_u=init
     allocate( iA_v(GLOBAL_2D_ARRAY) ) ; iA_v=init
 
-#if (defined CURVGRID && defined UV_ADV)
-    allocate( dmde(GLOBAL_2D_ARRAY) ) ; dmde=init
-    allocate( dndx(GLOBAL_2D_ARRAY) ) ; dndx=init
-#endif
+    if (curv_uv_metric) then
+      allocate( dmde(GLOBAL_2D_ARRAY) ) ; dmde=init
+      allocate( dndx(GLOBAL_2D_ARRAY) ) ; dndx=init
+    endif
     allocate( pmon_u(GLOBAL_2D_ARRAY) ) ; pmon_u=init
     allocate( pnom_v(GLOBAL_2D_ARRAY) ) ; pnom_v=init
     allocate( grdscl(GLOBAL_2D_ARRAY) ) ; grdscl=init
@@ -258,17 +271,17 @@ contains
     ierr=nf90_put_att(ncid, varid, 'option_F', 'cartesian')
 
 ! Physical dimensions of model domain, xl,el (Cartesian grid only).
-#ifndef SPHERICAL
-    ierr=nf90_def_var(ncid, 'xl', nf90_double, varid=varid)
-    ierr=nf90_put_att(ncid, varid, 'long_name',&
-    &'domain length in the XI-direction')
-    ierr=nf90_put_att(ncid, varid, 'units', 'meter')
+    if (.not. spherical) then
+      ierr=nf90_def_var(ncid, 'xl', nf90_double, varid=varid)
+      ierr=nf90_put_att(ncid, varid, 'long_name',&
+      &'domain length in the XI-direction')
+      ierr=nf90_put_att(ncid, varid, 'units', 'meter')
 
-    ierr=nf90_def_var(ncid, 'el', nf90_double, varid)
-    ierr=nf90_put_att(ncid, varid, 'long_name',&
-    &'domain length in the ETA-direction')
-    ierr=nf90_put_att(ncid, varid, 'units', 'meter')
-#endif
+      ierr=nf90_def_var(ncid, 'el', nf90_double, varid)
+      ierr=nf90_put_att(ncid, varid, 'long_name',&
+      &'domain length in the ETA-direction')
+      ierr=nf90_put_att(ncid, varid, 'units', 'meter')
+    endif
 
 ! Bathymetry.
     varid = nccreate(ncid,'h',(/dn_xr,dn_yr/),(/ds_xr,ds_yr/), nf90_double)
@@ -297,37 +310,37 @@ contains
     ierr=nf90_put_att(ncid, varid, 'field', 'pn, scalar')
 
 ! Longitude-latitude or cartesian coordinates of RHO-points.
-#ifdef SPHERICAL
-    varid = nccreate(ncid,'lon_rho',(/dn_xr,dn_yr/),(/ds_xr,ds_yr/), nf90_double)
-    ierr=nf90_put_att(ncid, varid, 'long_name',&
-    &'longitude of RHO-points')
-    ierr=nf90_put_att(ncid, varid, 'units', 'degree_east')
-    ierr=nf90_put_att(ncid, varid, 'field', 'lon_rho, scalar')
-    varid = nccreate(ncid,'lat_rho',(/dn_xr,dn_yr/),(/ds_xr,ds_yr/), nf90_double)
-    ierr=nf90_put_att(ncid,varid,'long_name',&
-    &'latitude of RHO-points')
-    ierr=nf90_put_att(ncid, varid, 'units', 'degree_north')
-    ierr=nf90_put_att(ncid, varid, 'field', 'lat_rho, scalar')
-#else
-    varid = nccreate(ncid,'x_rho',(/dn_xr,dn_yr/),(/ds_xr,ds_yr/), nf90_double)
-    ierr=nf90_put_att(ncid, varid, 'long_name',&
-    &'x-locations of RHO-points')
-    ierr=nf90_put_att(ncid, varid, 'units', 'meter')
-    ierr=nf90_put_att(ncid, varid, 'field', 'x_rho, scalar')
-    varid = nccreate(ncid,'y_rho',(/dn_xr,dn_yr/),(/ds_xr,ds_yr/), nf90_double)
-    ierr=nf90_put_att(ncid, varid, 'long_name',&
-    &'y-locations of RHO-points')
-    ierr=nf90_put_att(ncid, varid, 'units', 'meter')
-    ierr=nf90_put_att(ncid, varid, 'field', 'y_rho, scalar')
-#endif
-#ifdef CURVGRID
+    if (spherical) then
+      varid = nccreate(ncid,'lon_rho',(/dn_xr,dn_yr/),(/ds_xr,ds_yr/), nf90_double)
+      ierr=nf90_put_att(ncid, varid, 'long_name',&
+      &'longitude of RHO-points')
+      ierr=nf90_put_att(ncid, varid, 'units', 'degree_east')
+      ierr=nf90_put_att(ncid, varid, 'field', 'lon_rho, scalar')
+      varid = nccreate(ncid,'lat_rho',(/dn_xr,dn_yr/),(/ds_xr,ds_yr/), nf90_double)
+      ierr=nf90_put_att(ncid,varid,'long_name',&
+      &'latitude of RHO-points')
+      ierr=nf90_put_att(ncid, varid, 'units', 'degree_north')
+      ierr=nf90_put_att(ncid, varid, 'field', 'lat_rho, scalar')
+    else
+      varid = nccreate(ncid,'x_rho',(/dn_xr,dn_yr/),(/ds_xr,ds_yr/), nf90_double)
+      ierr=nf90_put_att(ncid, varid, 'long_name',&
+      &'x-locations of RHO-points')
+      ierr=nf90_put_att(ncid, varid, 'units', 'meter')
+      ierr=nf90_put_att(ncid, varid, 'field', 'x_rho, scalar')
+      varid = nccreate(ncid,'y_rho',(/dn_xr,dn_yr/),(/ds_xr,ds_yr/), nf90_double)
+      ierr=nf90_put_att(ncid, varid, 'long_name',&
+      &'y-locations of RHO-points')
+      ierr=nf90_put_att(ncid, varid, 'units', 'meter')
+      ierr=nf90_put_att(ncid, varid, 'field', 'y_rho, scalar')
+    endif
+    if (curvgrid) then
 ! Angle between XI-axis and EAST at RHO-points
-    varid = nccreate(ncid,'angle',(/dn_xr,dn_yr/),(/ds_xr,ds_yr/), nf90_double)
-    ierr=nf90_put_att(ncid, varid, 'long_name',&
-    &'angle between XI-axis and EAST')
-    ierr=nf90_put_att(ncid, varid, 'units', 'radians')
-    ierr=nf90_put_att(ncid, varid, 'field', 'angle, scalar')
-#endif
+      varid = nccreate(ncid,'angle',(/dn_xr,dn_yr/),(/ds_xr,ds_yr/), nf90_double)
+      ierr=nf90_put_att(ncid, varid, 'long_name',&
+      &'angle between XI-axis and EAST')
+      ierr=nf90_put_att(ncid, varid, 'units', 'radians')
+      ierr=nf90_put_att(ncid, varid, 'field', 'angle, scalar')
+    endif
 #ifdef MASKING
 ! Land-Sea mask at RHO-points.
     varid = nccreate(ncid,'mask_rho',(/dn_xr,dn_yr/),(/ds_xr,ds_yr/), nf90_double)
@@ -372,12 +385,11 @@ contains
 
       ierr=nf90_inq_varid(ncid, 'spherical', varid)
       if (ierr == nf90_noerr) then
-        ierr=nf90_put_var(ncid, varid,&
-#ifdef SPHERICAL
-        &'T')
-#else
-        &'F')
-#endif
+        if (spherical) then
+          ierr=nf90_put_var(ncid, varid, 'T')
+        else
+          ierr=nf90_put_var(ncid, varid, 'F')
+        endif
         if (ierr /= nf90_noerr) then
           call error_log%check_netcdf_status(&
           &netcdf_status=ierr,&
@@ -391,40 +403,39 @@ contains
         &info="spherical var not found")
       endif
 
-#ifndef SPHERICAL
 ! Physical Dimensions of Model Domain, xl,el (Cartesian grid only).
-
-      ierr=nf90_inq_varid(ncid, 'xl', varid)
-      if (ierr == nf90_noerr) then
-        ierr=nf90_put_var(ncid, varid, xl)
-        if (ierr /= nf90_noerr) then
+      if (.not. spherical) then
+        ierr=nf90_inq_varid(ncid, 'xl', varid)
+        if (ierr == nf90_noerr) then
+          ierr=nf90_put_var(ncid, varid, xl)
+          if (ierr /= nf90_noerr) then
+            call error_log%check_netcdf_status(&
+            &netcdf_status=ierr,&
+            &context=sr_name,&
+            &info="failed to put variable `xl`")
+          endif
+        else
           call error_log%check_netcdf_status(&
           &netcdf_status=ierr,&
           &context=sr_name,&
-          &info="failed to put variable `xl`")
+          &info="`xl` var not found")
         endif
-      else
-        call error_log%check_netcdf_status(&
-        &netcdf_status=ierr,&
-        &context=sr_name,&
-        &info="`xl` var not found")
-      endif
-      ierr=nf90_inq_varid(ncid, 'el', varid)
-      if (ierr == nf90_noerr) then
-        ierr=nf90_put_var(ncid, varid, el)
-        if (ierr /= nf90_noerr) then
+        ierr=nf90_inq_varid(ncid, 'el', varid)
+        if (ierr == nf90_noerr) then
+          ierr=nf90_put_var(ncid, varid, el)
+          if (ierr /= nf90_noerr) then
+            call error_log%check_netcdf_status(&
+            &netcdf_status=ierr,&
+            &context=sr_name,&
+            &info="failed to put variable `el`")
+          endif
+        else
           call error_log%check_netcdf_status(&
           &netcdf_status=ierr,&
           &context=sr_name,&
-          &info="failed to put variable `el`")
+          &info="`el` var not found")
         endif
-      else
-        call error_log%check_netcdf_status(&
-        &netcdf_status=ierr,&
-        &context=sr_name,&
-        &info="`el` var not found")
       endif
-#endif
 
 
   end subroutine wrt_grid_scalars  !]
@@ -452,16 +463,16 @@ contains
     call put2d('pm', pm(i0:i1,j0:j1))                  ! pm=1._8/dx, pn=1._8/dy
     call put2d('pn', pn(i0:i1,j0:j1))
 
-#ifdef SPHERICAL
-    call put2d('lon_rho', lonr(i0:i1,j0:j1))           ! longitude-latitude
-    call put2d('lat_rho', latr(i0:i1,j0:j1))           !
-#else
-    call put2d('x_rho', xr(i0:i1,j0:j1))               ! Cartesian coordinates
-    call put2d('y_rho', yr(i0:i1,j0:j1))
-#endif
-#ifdef CURVGRID
-    call put2d('angle', angler(i0:i1,j0:j1))           ! angle between XI-axis and EAST at RHO-points
-#endif
+    if (spherical) then
+      call put2d('lon_rho', lonr(i0:i1,j0:j1))         ! longitude-latitude
+      call put2d('lat_rho', latr(i0:i1,j0:j1))         !
+    else
+      call put2d('x_rho', xr(i0:i1,j0:j1))             ! Cartesian coordinates
+      call put2d('y_rho', yr(i0:i1,j0:j1))
+    endif
+    if (curvgrid) then
+      call put2d('angle', angler(i0:i1,j0:j1))         ! angle between XI-axis and EAST at RHO-points
+    endif
 #ifdef MASKING
     call put2d('mask_rho', rmask(i0:i1,j0:j1))         ! masking fields at RHO-points.
 #endif
@@ -498,7 +509,12 @@ contains
     character(len=1024) :: error_info = ''
 
     if (analytical_grid) then
+      ! Mark the coordinates, so that a grid whose coordinates do not match spherical
+      ! (GRID_SETTINGS) stops here instead of running on zeros or unallocated arrays.
+      lonr = ana_unset ; latr = ana_unset
+      xr = ana_unset ; yr = ana_unset
       call ana_grid
+      call check_ana_grid_coords
       ! ana_grid.h evaluates its formulas on the ghost points too. In a periodic
       ! direction those values are not the periodic images, and at MPI interfaces
       ! they can differ from the neighbour's interior values by rounding (or be
@@ -507,14 +523,12 @@ contains
       ! from latr on the extended range in setup_Corls_tile.
       call exchange_xxx(h)
       call exchange_xxx(pm,pn)
-# ifdef SPHERICAL
-      call exchange_xxx(lonr,latr)
-# else
-      call exchange_xxx(xr,yr,f)
-# endif
-# ifdef CURVGRID
-      call exchange_xxx(angler)
-# endif
+      if (spherical) then
+        call exchange_xxx(lonr,latr)
+      else
+        call exchange_xxx(xr,yr,f)
+      endif
+      if (curvgrid) call exchange_xxx(angler)
 # ifdef MASKING
       call exchange_xxx(rmask)
 # endif
@@ -550,26 +564,26 @@ contains
     call ncread(ncid,'pn',pn(x0:x1,y0:y1))!,fname=grdname)
     call exchange_xxx(pm,pn)!,skip=use_pio)
 
-# ifdef SPHERICAL
-    call ncread(ncid,'lon_rho',lonr(x0:x1,y0:y1))!,fname=grdname)  ! Coordinates (lon,lat [degrees]) or (x,y [meters])
-    call ncread(ncid,'lat_rho',latr(x0:x1,y0:y1))!,fname=grdname)
-    call exchange_xxx(lonr,latr)!,skip=use_pio)
-# else
-    ! check this with analytical filament example
-    call ncread(ncid,'x_rho',xr(x0:x1,y0:y1))!,fname=grdname)
-    call ncread(ncid,'y_rho',yr(x0:x1,y0:y1))!,fname=grdname)
+    if (spherical) then
+      call ncread(ncid,'lon_rho',lonr(x0:x1,y0:y1))!,fname=grdname)  ! Coordinates (lon,lat [degrees]) or (x,y [meters])
+      call ncread(ncid,'lat_rho',latr(x0:x1,y0:y1))!,fname=grdname)
+      call exchange_xxx(lonr,latr)!,skip=use_pio)
+    else
+      ! check this with analytical filament example
+      call ncread(ncid,'x_rho',xr(x0:x1,y0:y1))!,fname=grdname)
+      call ncread(ncid,'y_rho',yr(x0:x1,y0:y1))!,fname=grdname)
 
-    ! Only use if non-spherical grid, otherwise computed in setup_grid1
-    call ncread(ncid,'f',f(x0:x1,y0:y1))!,fname=grdname)         ! Coriolis parameter.
-    call exchange_xxx(xr,yr,f)!,skip=use_pio)
+      ! Only use if non-spherical grid, otherwise computed in setup_grid1
+      call ncread(ncid,'f',f(x0:x1,y0:y1))!,fname=grdname)         ! Coriolis parameter.
+      call exchange_xxx(xr,yr,f)!,skip=use_pio)
 
-# endif
-# ifdef CURVGRID
-    ! grid angle is used to compute non-traditional coriolis components
-    ! and for in-place rotation for data extraction
-    call ncread(ncid,'angle',angler(x0:x1,y0:y1))!,fname=grdname)  ! Angle (radians) between XI-axis and EAST at RHO-p
-    call exchange_xxx(angler)!,skip=use_pio)
-# endif
+    endif
+    if (curvgrid) then
+      ! grid angle is used to compute non-traditional coriolis components
+      ! and for in-place rotation for data extraction
+      call ncread(ncid,'angle',angler(x0:x1,y0:y1))!,fname=grdname)  ! Angle (radians) between XI-axis and EAST at RHO-p
+      call exchange_xxx(angler)!,skip=use_pio)
+    endif
 # ifdef MASKING
     call ncread(ncid,'mask_rho',rmask(x0:x1,y0:y1))!,fname=grdname)! Mask at RHO-points.
     call exchange_xxx(rmask)!,skip=use_pio)
@@ -598,6 +612,40 @@ contains
     return                                     !--> NORMAL RETURN
 
   end subroutine get_grid  !]
+
+!----------------------------------------------------------------------
+  subroutine check_ana_grid_coords  ![
+    ! After ana_grid: stop unless ana_grid.h set the coordinates that spherical
+    ! (GRID_SETTINGS) uses, lonr, latr or xr, yr, on the interior of the tile. Then the
+    ! points it left alone get init again, as before, and the other set is freed.
+    use error_handling_mod, only: error_log
+    implicit none
+    character(len=30) :: sr_name = "get_grid/check_ana_grid_coords"
+    logical :: missing
+
+    if (spherical) then
+      missing = any(lonr(1:nx,1:ny) == ana_unset) .or. any(latr(1:nx,1:ny) == ana_unset)
+      if (missing) call error_log%raise_global(context=sr_name,&
+      &info="ana_grid.h did not set lon_rho/lat_rho (lonr, latr); set spherical = .false. in"&
+      &//" GRID_SETTINGS for a Cartesian analytical grid (xr, yr and f)")
+    else
+      missing = any(xr(1:nx,1:ny) == ana_unset) .or. any(yr(1:nx,1:ny) == ana_unset)
+      if (missing) call error_log%raise_global(context=sr_name,&
+      &info="ana_grid.h did not set x_rho/y_rho (xr, yr); set spherical = .true. in"&
+      &//" GRID_SETTINGS for a spherical analytical grid (lonr, latr)")
+    endif
+    call error_log%abort_check()
+
+    if (spherical) then
+      where (lonr == ana_unset) lonr = init
+      where (latr == ana_unset) latr = init
+      deallocate(xr, yr, xp, yp)
+    else
+      where (xr == ana_unset) xr = init
+      where (yr == ana_unset) yr = init
+      deallocate(lonr, latr)
+    endif
+  end subroutine check_ana_grid_coords  !]
 
 !----------------------------------------------------------------------
   subroutine precheck  ![
@@ -665,16 +713,16 @@ contains
     endif !ierr / inq_varid
 
     if (char1=='t' .or. char1=='T') then
-# ifdef SPHERICAL
-      mpi_master_only write(*,'(/1x,A/)') 'Spherical grid detected.'
-# else
-      write(error_info, *)&
-      &'Spherical grid file detected, but CPP-switch',&
-      &'SPHERICAL is not set.'
-      call error_log%raise_global(&
-      &context=sr_name,&
-      &info=error_info)
-# endif
+      if (spherical) then
+        mpi_master_only write(*,'(/1x,A/)') 'Spherical grid detected.'
+      else
+        write(error_info, '(3A)')&
+        &'The grid file ', trim(grdname), ' is spherical (spherical = ''T''), but'&
+        &//' GRID_SETTINGS spherical = .false.: set spherical = .true.'
+        call error_log%raise_global(&
+        &context=sr_name,&
+        &info=error_info)
+      endif
     else ! char1 = t/T
 
 ! Physical dimensions of the basin in XI- and ETA-directions:

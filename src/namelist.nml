@@ -36,6 +36,8 @@ reference_date = 2000, 1, 1 ! Model reference date. year, month, day
 !---------------------------
 grdname = "input_data/example_input_grid.nc" ! grid filepath
 ana_grid = .false. ! T: the grid from the case's ana_grid.h (grdname not used)
+spherical = .true. ! T: longitudes and latitudes (lon_rho, lat_rho; f from the latitude); F: Cartesian x_rho, y_rho, f
+curvgrid = .true.  ! T: orthogonal curvilinear grid (grid angle; with uv_adv the curvilinear metric terms)
 /
 
 &S_COORD                                                              !scoord.F90
@@ -570,6 +572,9 @@ parabolic_splines = .false.     ! T: vertical tracer advection with parabolic sp
                                 ! thickness-aware C4 (predictor) and U3 (corrector)
 eos = 'nonlinear'               ! equation of state: 'nonlinear' (Jackett and McDougall 1995, split form)
                                 ! or 'linear' (coefficients in LIN_RHO_EOS_SETTINGS)
+uv_adv = .true.                 ! T: advection of momentum (with curvgrid in GRID_SETTINGS, also the
+                                ! curvilinear metric terms)
+uv_cor = .true.                 ! T: Coriolis force in the momentum equations
 /
 
 &UBIND_SETTINGS                                                      !scalars.F90

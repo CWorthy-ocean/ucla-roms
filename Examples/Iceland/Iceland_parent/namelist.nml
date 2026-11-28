@@ -31,6 +31,8 @@ ninfo = 1                 ! Number of steps between runtime diagnostics (STDOUT)
 !---------------------------
 grdname = "input_data/iceland_parent_grid.nc" ! grid filepath
 ana_grid = .false. ! T: the grid from the case's ana_grid.h (grdname not used)
+spherical = .true. ! T: longitudes and latitudes (lon_rho, lat_rho; f from the latitude); F: Cartesian x_rho, y_rho, f
+curvgrid = .true.  ! T: orthogonal curvilinear grid (grid angle; with uv_adv the curvilinear metric terms)
 /
 
 &S_COORD                                                                !scoord.F

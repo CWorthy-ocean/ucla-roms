@@ -47,11 +47,19 @@ module dimensions
   ! ana_grid) instead of grdname
   logical, public :: analytical_grid = .false.
   logical :: ana_grid = .false.
+  ! GRID_SETTINGS spherical (was the cpp key SPHERICAL): the grid has longitudes and
+  ! latitudes (lon_rho, lat_rho; f is computed from the latitude); .false.: Cartesian
+  ! coordinates (x_rho, y_rho, f and the domain lengths xl, el).
+  logical, public :: spherical = .true.
+  ! GRID_SETTINGS curvgrid (was the cpp key CURVGRID): an orthogonal curvilinear grid,
+  ! with the grid angle (angle) and, with uv_adv (NUMERICS_SETTINGS), the curvilinear
+  ! metric terms of momentum advection.
+  logical, public :: curvgrid = .true.
 
   public :: init_dimensions, read_nml_grid
   character(len=10) :: module_name = "dimensions"
   character(len=max_name_size), public :: grdname = "roms_grid.nc"
-  namelist /GRID_SETTINGS/ grdname, ana_grid
+  namelist /GRID_SETTINGS/ grdname, ana_grid, spherical, curvgrid
 contains
 
 !     ----------------------------------------------------------------------
@@ -82,6 +90,8 @@ contains
       &)
     end if
     analytical_grid = ana_grid
+    mpi_master_only write(*,'(/1x,2(A,L1))')&
+    &  'GRID_SETTINGS: spherical = ', spherical, ', curvgrid = ', curvgrid
     if (analytical_grid) then   ! grdname is not used
       mpi_master_only write(*,'(1x,A)') 'grid :: analytical (GRID_SETTINGS ana_grid = .true.)'
       close(namelist_unit)

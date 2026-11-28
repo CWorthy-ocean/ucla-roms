@@ -1,8 +1,8 @@
 module numerics_settings_mod
-  ! Choices of numerical schemes and of the equation of state, read from the namelist
-  ! group NUMERICS_SETTINGS in every build. An absent group (or key) keeps the defaults
-  ! below, which match the former template cppdefs.opt: the schemes off and the
-  ! nonlinear equation of state.
+  ! Choices of numerical schemes, of the equation of state and of the momentum terms,
+  ! read from the namelist group NUMERICS_SETTINGS in every build. An absent group (or
+  ! key) keeps the defaults below, which match the former template cppdefs.opt: the
+  ! schemes off, the nonlinear equation of state, momentum advection and Coriolis on.
 #include "cppdefs.opt"
   implicit none
   private
@@ -24,6 +24,12 @@ module numerics_settings_mod
   ! 'nonlinear'.
   character(len=16), public :: eos = 'nonlinear'
   logical, public :: nonlin_eos = .true.
+  ! Advection of momentum (was the cpp key UV_ADV): horizontal and vertical advection in
+  ! the 3-D momentum equations (and, with nhmg, in the w equation); with curvgrid
+  ! (GRID_SETTINGS) also the curvilinear metric terms.
+  logical, public :: uv_adv = .true.
+  ! Coriolis force in the 3-D momentum equations (was the cpp key UV_COR).
+  logical, public :: uv_cor = .true.
 
   character(len=21) :: module_name = "numerics_settings_mod"
 
@@ -42,7 +48,8 @@ contains
     integer(kind=4) :: namelist_unit, ios
     character(len=17) :: sr_name = "read_nml_numerics"
     character(len=256) :: msg
-    namelist /NUMERICS_SETTINGS/ adv_isoneutral, upstream_ts_land_curv, parabolic_splines, eos
+    namelist /NUMERICS_SETTINGS/ adv_isoneutral, upstream_ts_land_curv, parabolic_splines, eos,&
+    &  uv_adv, uv_cor
 
     call open_namelist_file(namelist_unit)
     rewind(namelist_unit)
@@ -69,6 +76,8 @@ contains
     &  ', upstream_ts_land_curv = ', upstream_ts_land_curv,&
     &  ', parabolic_splines = ', parabolic_splines
     if (mynode == 0) write(*,'(1x,3A)') "NUMERICS_SETTINGS: eos = '", trim(eos), "'"
+    if (mynode == 0) write(*,'(1x,2(A,L1))')&
+    &  'NUMERICS_SETTINGS: uv_adv = ', uv_adv, ', uv_cor = ', uv_cor
     if (mynode == 0 .and. adv_isoneutral .and. upstream_ts_land_curv) write(*,'(1x,A)')&
     &  'NUMERICS_SETTINGS: upstream_ts_land_curv ignored (adv_isoneutral uses no upstream tracer advection)'
   end subroutine read_nml_numerics

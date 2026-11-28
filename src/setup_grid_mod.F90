@@ -22,13 +22,11 @@ contains
     use grid, only: f, latr, fomn, pn, pm
     use scalars, only: deg2rad, pi
     use dimensions, only: inode, jnode
-    use dimensions, only: npx, npy
+    use dimensions, only: npx, npy, spherical
     implicit none
     integer(kind=4) istr,iend,jstr,jend, i,j
 
-#ifdef SPHERICAL
     real(kind=8) cff1, cff2
-#endif
 
 # include "compute_extended_bounds.h"
 
@@ -38,34 +36,31 @@ contains
 ! because of potential conflict with periodicity (if selected); same
 ! is true for the coordinate variables).
 
-#ifdef SPHERICAL
+    if (spherical) then
 ! Coriolis frequency at North Pole is 4*pi/T where T is sidereal day
 
-    cff1=4._8*pi/(23.9344699D0*3600.D0)
-    do j=jstrR,jendR
-      do i=istrR,iendR
-        f(i,j)=cff1*sin(deg2rad*latr(i,j))
-        fomn(i,j)=f(i,j)/(pm(i,j)*pn(i,j))
+      cff1=4._8*pi/(23.9344699D0*3600.D0)
+      do j=jstrR,jendR
+        do i=istrR,iendR
+          f(i,j)=cff1*sin(deg2rad*latr(i,j))
+          fomn(i,j)=f(i,j)/(pm(i,j)*pn(i,j))
+        enddo
       enddo
-    enddo
-#else
-    do j=jstrR,jendR
-      do i=istrR,iendR
-        fomn(i,j)=f(i,j)/(pm(i,j)*pn(i,j))
+    else    ! f from the grid file or ana_grid.h
+      do j=jstrR,jendR
+        do i=istrR,iendR
+          fomn(i,j)=f(i,j)/(pm(i,j)*pn(i,j))
+        enddo
       enddo
-    enddo
-#endif
+    endif
   end subroutine setup_Corls_tile
 
 
   subroutine setup_grid1_tile (istr,iend,jstr,jend)
     use param, only: ieast, iwest, jnorth, jsouth, np_eta, np_xi
     use dimensions, only: inode, jnode
-    use grid, only: &
-#if (defined CURVGRID && defined UV_ADV)
-    & dndx, dmde, &
-#endif
-    dm_r, pm, dn_r, pn,&
+    use grid, only: curv_uv_metric, dndx, dmde,&
+    &dm_r, pm, dn_r, pn,&
     &pmon_u, dm_u, dn_u, pn_u,&
     &umask, rmask, pmask, vmask, ia_u, pnom_v, dn_p,&
     &pm_v, ia_v, dm_v, dn_v, dm_p
@@ -88,22 +83,22 @@ contains
       enddo
     enddo
 
-#if (defined CURVGRID && defined UV_ADV)
+    if (curv_uv_metric) then
 
 !  Compute d(1/n)/d(xi) and d(1/m)/d(eta) tems, both at RHO-points.
 
-    do j=jstrR,jendR
-      do i=istr,iend
-        dndx(i,j)=0.5_8/pn(i+1,j)-0.5_8/pn(i-1,j)
+      do j=jstrR,jendR
+        do i=istr,iend
+          dndx(i,j)=0.5_8/pn(i+1,j)-0.5_8/pn(i-1,j)
+        enddo
       enddo
-    enddo
-    do j=jstr,jend
-      do i=istrR,iendR
-        dmde(i,j)=0.5_8/pm(i,j+1)-0.5_8/pm(i,j-1)
+      do j=jstr,jend
+        do i=istrR,iendR
+          dmde(i,j)=0.5_8/pm(i,j+1)-0.5_8/pm(i,j-1)
+        enddo
       enddo
-    enddo
 
-#endif
+    endif
 
 !  Compute m/n at horizontal U-points.
 
@@ -200,9 +195,7 @@ contains
     call exchange_xxx(dm_v, dn_v, iA_v)
     call exchange_xxx(pmon_u, pnom_v)
 
-# if defined CURVGRID && defined UV_ADV
-    call exchange_xxx(dndx, dmde)
-# endif
+    if (curv_uv_metric) call exchange_xxx(dndx, dmde)
 
 # ifdef MASKING
     call exchange_xxx(rmask,umask)
