@@ -88,7 +88,7 @@ module implicit_fs_mod
   ! them); a run without stored rates starts with a step without memory (beta1 = 1) whose increments become the
   ! rates.
   real(kind=8)    :: fs_tang_nudge = 1._8      ! factor on the tangential inflow nudging rate
-  logical :: fs_cor_metric = .true.            ! with CURVGRID and UV_ADV: the Coriolis estimate includes
+  logical :: fs_cor_metric = .true.            ! with curvgrid and uv_adv: the Coriolis estimate includes
                                                ! the curvilinear metric terms of the 3-D rhs (.false.: fomn only)
   character(len=8) :: fs_pot_time = 'af'      ! time of the tidal potential (pot_tides; it reaches the step through
                                                ! rufrc): 'af' n+alpha_f = n+1/(1+fs_rho_inf), the time at which the
@@ -640,9 +640,7 @@ contains
     use coupling, only: rufrc, rvfrc, du_avg1, du_avg2, dv_avg1, dv_avg2, du_avg_bak, dv_avg_bak,&
     &                   zt_avg1, r_d
     use grid, only: h, pm, pn, dn_u, dm_v, fomn
-#if defined CURVGRID && defined UV_ADV
-    use grid, only: dndx, dmde
-#endif
+    use grid, only: dndx, dmde, curv_uv_metric
 #ifdef MASKING
     use grid, only: rmask, umask, vmask
 #endif
@@ -683,7 +681,7 @@ contains
     ! step; the levels alternate), so that no sub-step reads a level it writes. rufrc (with the 3-D pressure
     ! gradient of zeta^n) is held over the step; sub-steps k > 1 add the pressure gradient of
     ! zeta(ks) - zeta^n. fs_nsub = 1 is the single step. The levels other than kstp and knew are read by nothing
-    ! in implicit mode (set_HUV1's KEEP_CORIOLIS write to knew-1 precedes this step and is not read).
+    ! in implicit mode.
     dts = dt
     if (fs_nsub > 1) dts = dt/real(fs_nsub,8)
     call fs_flather_wts(istr,iend,jstr,jend, dts)
@@ -754,15 +752,21 @@ contains
     enddo
     ! the Coriolis factor per cell, with the curvilinear metric terms of the 3-D rhs
     ! (compute_horiz_rhs_uv_terms.h: fomn + 0.5 ((v(j)+v(j+1)) dndx - (u(i)+u(i+1)) dmde))
-    do j=jstrV-1,jend
-      do i=istrU-1,iend
-        fcr(i,j) = fomn(i,j)
-#if defined CURVGRID && defined UV_ADV
-        if (fs_cor_metric) fcr(i,j) = fomn(i,j) + 0.5_8*( (vbx(i,j)+vbx(i,j+1))*dndx(i,j)&
-        &                                              - (ubx(i,j)+ubx(i+1,j))*dmde(i,j) )
-#endif
+    ! (curv_uv_metric: curvgrid and uv_adv; else, or with fs_cor_metric = .false., fomn only)
+    if (fs_cor_metric .and. curv_uv_metric) then
+      do j=jstrV-1,jend
+        do i=istrU-1,iend
+          fcr(i,j) = fomn(i,j) + 0.5_8*( (vbx(i,j)+vbx(i,j+1))*dndx(i,j)&
+          &                            - (ubx(i,j)+ubx(i+1,j))*dmde(i,j) )
+        enddo
       enddo
-    enddo
+    else
+      do j=jstrV-1,jend
+        do i=istrU-1,iend
+          fcr(i,j) = fomn(i,j)
+        enddo
+      enddo
+    endif
     do j=jstr,jend
       do i=istrU,iend
         df = 0.5_8*(wd(i-1,j)+wd(i,j))

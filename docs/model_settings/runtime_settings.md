@@ -48,6 +48,10 @@ Optional: if the group is missing, the reference date is 2000-01-01. ROMS stops 
 |--------|-------------|
 | `grdname` | Grid file path (NetCDF) defining model domain; not used with `ana_grid = .true.` |
 | `ana_grid` | `.true.`: an analytical grid, set by the case's `ana_grid.h` (default `.false.`). Not with `mpi_masking` |
+| `spherical` | A spherical grid (default `.true.`): ROMS reads `lon_rho` and `lat_rho` from the grid file (or `lonr`, `latr` from `ana_grid.h`), computes the Coriolis parameter `f` from the latitude, and writes `lon_rho`, `lat_rho` to its output. With `.false.`, a Cartesian grid: `x_rho`, `y_rho`, `f` and the domain lengths `xl`, `el`. A grid file whose variable `spherical` is `'T'` stops a run with `spherical = .false.`, and so does an analytical grid whose `ana_grid.h` does not set the coordinates of the setting (`lonr`, `latr` or `xr`, `yr`). Parameterized and depth-profile CDR releases and upscaling output need `.true.`. Replaces the cpp key `SPHERICAL` |
+| `curvgrid` | An orthogonal curvilinear grid (default `.true.`): ROMS reads the grid angle `angle` (used by the extraction output) and writes it to its output, and with `uv_adv` ([`NUMERICS_SETTINGS`](#numerics_settings)) adds the curvilinear metric terms to momentum advection. Replaces the cpp key `CURVGRID` |
+
+ROMS prints `spherical` and `curvgrid` at start-up. A case built without the former cpp key `SPHERICAL` or `CURVGRID` must set the matching setting to `.false.`, since they default to `.true.`.
 
 
 
@@ -410,7 +414,7 @@ Output of the carbonate sensitivities `ddic_dco2` (beta) and `ddic_dalk` (eta), 
 ### `UPSCALE_SETTINGS`
 (read by module `upscale_output.F90`)
 
-Optional: without the group there is no such output. ROMS stops on `do_upscale = .true.` unless the run has MARBL tracers (`use_marbl = .true.`) or `CDR_LITE` tracers (`nt_cdr_oae` or `nt_cdr_dor` > 0), and on a grid without `SPHERICAL`. The ALK and DIC fluxes are written only with the MARBL tracers, the `CDR_LITE` fluxes with or without them.
+Optional: without the group there is no such output. ROMS stops on `do_upscale = .true.` unless the run has MARBL tracers (`use_marbl = .true.`) or `CDR_LITE` tracers (`nt_cdr_oae` or `nt_cdr_dor` > 0), and with `spherical = .false.` ([`GRID_SETTINGS`](#grid_settings)). The ALK and DIC fluxes are written only with the MARBL tracers, the `CDR_LITE` fluxes with or without them.
 
 Settings controlling CDR upscaling: recording the fluxes of CDR-relevant tracers through the open boundaries of a child domain, so that its parent domain can be re-run with them as CDR forcing to follow their further propagation. The fluxes cover advection and horizontal mixing, for the ALK and DIC perturbations (relative to their ALT_CO2 analogues) and for any `CDR_LITE` tracers.
 
@@ -529,7 +533,7 @@ Tracer advection through an open-boundary face is upwind on inflow: the correcto
 ### `NUMERICS_SETTINGS`
 (read by module `numerics_settings_mod.F90`)
 
-Optional: without the group (or a key) every setting keeps its default. By default, horizontal tracer advection is fourth-order centred (C4) in the predictor step and third-order upstream (U3) in the corrector step, vertical tracer advection is thickness-aware C4 in the predictor and thickness-aware U3 in the corrector, and the equation of state is nonlinear. ROMS prints the settings at start-up.
+Optional: without the group (or a key) every setting keeps its default. By default, horizontal tracer advection is fourth-order centred (C4) in the predictor step and third-order upstream (U3) in the corrector step, vertical tracer advection is thickness-aware C4 in the predictor and thickness-aware U3 in the corrector, the equation of state is nonlinear, and the momentum equations have advection and the Coriolis force. ROMS prints the settings at start-up.
 
 | Setting | Description |
 |--------|-------------|
@@ -537,6 +541,8 @@ Optional: without the group (or a key) every setting keeps its default. By defau
 | `upstream_ts_land_curv` | Drop the curvature (third-order) term of U3 horizontal tracer advection at faces whose stencil touches land, so those faces are second-order centred (default `.false.`). Masked differences are zero, which otherwise inflates the curvature at the first wet point and can produce large overshoots. Acts only with `MASKING`, and is ignored (with a line at start-up) with `adv_isoneutral`. Replaces the cpp key `UPSTREAM_TS_LAND_CURV` |
 | `parabolic_splines` | Vertical tracer advection with parabolic splines in both steps, the scheme before thickness-aware U3 (default `.false.`). Replaces the cpp key `PARABOLIC_SPLINES` |
 | `eos` | Equation of state: `'nonlinear'` (the default), Jackett and McDougall (1995) in the split form rho1(T,S) + qp1(T,S) \|z\|, so that increasing density with depth is stable stratification in the pressure gradient; or `'linear'`, with the coefficients of [`LIN_RHO_EOS_SETTINGS`](#lin_rho_eos_settings). Any other value stops the run. Replaces the cpp keys `NONLIN_EOS` and `SPLIT_EOS`: a case built without `NONLIN_EOS` must set `eos = 'linear'` |
+| `uv_adv` | Advection of momentum, horizontal and vertical, in the 3-D momentum equations (and in the `w` equation with `nhmg`); with `curvgrid` ([`GRID_SETTINGS`](#grid_settings)) also the curvilinear metric terms (default `.true.`). Replaces the cpp key `UV_ADV`: a case built without it must set `uv_adv = .false.` |
+| `uv_cor` | The Coriolis force in the 3-D momentum equations (default `.true.`). Replaces the cpp key `UV_COR`: a case built without it must set `uv_cor = .false.` |
 
 ### `UBIND_SETTINGS`
 (read by module `scalars.F90`)
@@ -674,7 +680,7 @@ Solver and development settings. They can be added to the group and keep their d
 | `fs_precond` | `'mg'` | Preconditioner: `'mg'` multigrid V-cycle, `'jacobi'` diagonal |
 | `fs_warm` | `1` | Start of the solve: 1 the previous step's increment, 0 zero |
 | `fs_pot_time` | `'af'` | Tidal potential at `n+alpha_f` (`'af'`, where the scheme takes its forcing; with `fs_nsub > 1` the mean of the sub-steps' forcing times) or at `n+1/2` (`'mid'`) |
-| `fs_cor_metric` | `.true.` | Include the curvilinear metric terms in the Coriolis estimate that is kept out of the generalized-alpha memory (`CURVGRID` and `UV_ADV` only) |
+| `fs_cor_metric` | `.true.` | Include the curvilinear metric terms in the Coriolis estimate that is kept out of the generalized-alpha memory (`curvgrid` and `uv_adv` only) |
 | `fs_tang_nudge` | `1.0` | Factor on the inflow nudging rate of the tangential barotropic velocity on open edges |
 | `fs_drag_implicit` | `.false.` | Treat the linear bottom-drag increment implicitly |
 | `fs_selftest` | `0` | 1: solver test with the first step's operator at startup (`FS_TEST` lines) |

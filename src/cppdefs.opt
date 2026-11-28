@@ -3,29 +3,19 @@
 
 !!!!!!!!!!!!!!!!!!!!!!!!! MODEL SETUP OPTIONS !!!!!!!!!!!!!!!!!!!!!!!!!
 
-! Use advection in horizontal momentum equations
-! Usage notes:
-#define UV_ADV
-
-! Use Coriolis term in horizontal momentum equations
-! Usage notes:
-#define UV_COR
+! Not keys here: advection of momentum (uv_adv) and the Coriolis force
+! (uv_cor) are set in the namelist group NUMERICS_SETTINGS.
 
 !----------------------------------------------------------
 
 !!!!!!!!!!!!!!!!!!!!!!!!! GRID OPTIONS !!!!!!!!!!!!!!!!!!!!!!!!!
 
-! Use an orthogonal curvilinear grid
-! Usage notes: Makes slight adjustments to the velocity tendencies due to spatial changes in dx and dy
-#define CURVGRID
+! Not keys here: a spherical grid (spherical) and an orthogonal curvilinear
+! grid (curvgrid) are set in the namelist group GRID_SETTINGS.
 
 ! Use land masks for tracer and velocity points to set values to zero
 ! Usage notes: It is recommended that this flag is always enabled
 #define MASKING
-
-! Use a spherical geometry in the grid setup
-! Usage notes: The model will look for coordinates based on latitude and longitude instead of distance
-#define SPHERICAL
 
 !!!!!!!!!!!!!!!!!!!!!!!!! NUMERICAL ALGORITHMS !!!!!!!!!!!!!!!!!!!!!!!!!
 

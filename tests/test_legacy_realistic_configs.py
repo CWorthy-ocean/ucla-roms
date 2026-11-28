@@ -2,7 +2,6 @@
 from ._assertions import assert_output_matches_reference
 from ._helpers import (
     ADDITIONAL_FILES,
-    REALISTIC_CPP_KEYS,
     UNIVERSAL_CPP_KEYS,
     ROMSConfiguration,
     create_test_namelist_dict,
@@ -10,7 +9,7 @@ from ._helpers import (
 )
 
 def test_rivers_real(tmp_path, input_dir, reference_results):
-    cpp_keys = UNIVERSAL_CPP_KEYS + REALISTIC_CPP_KEYS
+    cpp_keys = UNIVERSAL_CPP_KEYS
     conf = ROMSConfiguration(cpp_keys=cpp_keys, location=tmp_path / "build")
     conf.compile()
 
@@ -29,7 +28,7 @@ def test_rivers_real(tmp_path, input_dir, reference_results):
     assert_output_matches_reference(reference_results, "rivers_real", {"physics": pv})
 
 def test_pipes_real(tmp_path, input_dir, reference_results):
-    cpp_keys = UNIVERSAL_CPP_KEYS + REALISTIC_CPP_KEYS
+    cpp_keys = UNIVERSAL_CPP_KEYS
     conf = ROMSConfiguration(cpp_keys=cpp_keys, location=tmp_path / "build")
     conf.compile()
 
@@ -52,7 +51,7 @@ def test_pipes_real(tmp_path, input_dir, reference_results):
     assert_output_matches_reference(reference_results, "pipes_real", {"physics": pv})
 
 def test_flux_frc(tmp_path, input_dir, reference_results):
-    cpp_keys = UNIVERSAL_CPP_KEYS + REALISTIC_CPP_KEYS
+    cpp_keys = UNIVERSAL_CPP_KEYS
     conf = ROMSConfiguration(cpp_keys=cpp_keys, location=tmp_path / "build")
     conf.compile()
 

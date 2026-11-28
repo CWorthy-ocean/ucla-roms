@@ -5,7 +5,7 @@ module calc_pflx_mod
   use error_handling_mod, only: error_log
   use netcdf, only: nf90_noerr, nf90_inq_varid
   use dimensions, only: nx, ny, nz, i0, i1, j0, j1,x_,x0,x1,y_,y0,y1
-  use scalars, only: dt, knew, nrhs, g, rho0
+  use scalars, only: dt, nrhs, g, rho0
   use param, only: lm, mm, mynode
   use grid, only: pn, pm, umask, vmask, rmask
   use ocean_vars, only: flxu, flxv, u, v, z_r, z_w, hz
@@ -171,13 +171,6 @@ contains
     !local
     integer(kind=4) :: i,j,k
     real(kind=8)  :: grho, z0, rho_z0, hzu, hzv
-
-# ifdef KEEP_CORIOLIS
-    integer(kind=4) :: kbak
-
-    kbak=knew-1
-    if (kbak < 1) kbak=4
-# endif
 
     if (calc_pflx) then
       ! Assign the interior only: a whole-array assignment from these

@@ -7,18 +7,6 @@ module cpp_keys_mod
   implicit none
   private
 
-  ! (a) Switches: each turns one feature on or off.
-#ifdef UV_ADV
-  logical, parameter, public :: key_uv_adv = .true.
-#else
-  logical, parameter, public :: key_uv_adv = .false.
-#endif
-#ifdef SPHERICAL
-  logical, parameter, public :: key_spherical = .true.
-#else
-  logical, parameter, public :: key_spherical = .false.
-#endif
-
   ! (d) Link and build: select libraries or fixed build properties.
 #ifdef MARBL
   logical, parameter, public :: key_marbl = .true.
@@ -46,21 +34,6 @@ module cpp_keys_mod
   logical, parameter, public :: key_masking = .true.
 #else
   logical, parameter, public :: key_masking = .false.
-#endif
-#ifdef CURVGRID
-  logical, parameter, public :: key_curvgrid = .true.
-#else
-  logical, parameter, public :: key_curvgrid = .false.
-#endif
-#ifdef UV_COR
-  logical, parameter, public :: key_uv_cor = .true.
-#else
-  logical, parameter, public :: key_uv_cor = .false.
-#endif
-#ifdef KEEP_CORIOLIS
-  logical, parameter, public :: key_keep_coriolis = .true.
-#else
-  logical, parameter, public :: key_keep_coriolis = .false.
 #endif
 #ifdef NEUMANN_UV
   logical, parameter, public :: key_neumann_uv = .true.

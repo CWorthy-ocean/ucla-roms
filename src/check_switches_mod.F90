@@ -166,16 +166,6 @@ contains
     end if
     cpps(is:ie)='EXTRAP_BAR_FLUXES'
     cpps(ie+1:ie+1)=' '
-#ifdef KEEP_CORIOLIS
-    is=ie+2 ; ie=is+12
-    if (ie >= max_opt_size) then
-      call error_log%raise_global( &
-      &        context=sr_name, &
-      &        info=error_info)
-    end if
-    cpps(is:ie)='KEEP_CORIOLIS'
-    cpps(ie+1:ie+1)=' '
-#endif
     is=ie+2 ; ie=is+21
     if (ie >= max_opt_size) then
       call error_log%raise_global( &

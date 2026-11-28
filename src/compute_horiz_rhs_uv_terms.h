@@ -1,19 +1,41 @@
-#if defined UV_COR || (defined CURVGRID && defined UV_ADV)
+! Coriolis (uv_cor, NUMERICS_SETTINGS) and the curvilinear metric terms of
+! momentum advection (curv_uv_metric: curvgrid and uv_adv), each choice in
+! its own loop.
+if (uv_cor .or. curv_uv_metric) then
+if (uv_cor .and. curv_uv_metric) then
 do j=jstrV-1,jend                ! Add Coriolis terms and
   do i=istrU-1,iend              ! contribution to advection
     cff=0.5_8*Hz(i,j,k)*(&          ! associated with curvilinear
-# ifdef UV_COR
     &fomn(i,j)&            ! horizontal coordinates.
-# endif
-# if (defined CURVGRID && defined UV_ADV)
     &+0.5_8*( (v(i,j,k,nrhs)+v(i,j+1,k,nrhs))*dndx(i,j)&
     &-(u(i,j,k,nrhs)+u(i+1,j,k,nrhs))*dmde(i,j))&
-# endif
     &)
     UFx(i,j)=cff*(v(i,j,k,nrhs)+v(i,j+1,k,nrhs))
     VFe(i,j)=cff*(u(i,j,k,nrhs)+u(i+1,j,k,nrhs))
   enddo
 enddo
+elseif (uv_cor) then
+do j=jstrV-1,jend                ! Coriolis only
+  do i=istrU-1,iend
+    cff=0.5_8*Hz(i,j,k)*(&
+    &fomn(i,j)&
+    &)
+    UFx(i,j)=cff*(v(i,j,k,nrhs)+v(i,j+1,k,nrhs))
+    VFe(i,j)=cff*(u(i,j,k,nrhs)+u(i+1,j,k,nrhs))
+  enddo
+enddo
+else
+do j=jstrV-1,jend                ! curvilinear metric terms only
+  do i=istrU-1,iend
+    cff=0.5_8*Hz(i,j,k)*(&
+    &+0.5_8*( (v(i,j,k,nrhs)+v(i,j+1,k,nrhs))*dndx(i,j)&
+    &-(u(i,j,k,nrhs)+u(i+1,j,k,nrhs))*dmde(i,j))&
+    &)
+    UFx(i,j)=cff*(v(i,j,k,nrhs)+v(i,j+1,k,nrhs))
+    VFe(i,j)=cff*(u(i,j,k,nrhs)+u(i+1,j,k,nrhs))
+  enddo
+enddo
+endif
 do j=jstr,jend
   do i=istrU,iend
     ru(i,j,k)=ru(i,j,k)+0.5_8*(UFx(i,j)+UFx(i-1,j))
@@ -33,11 +55,11 @@ if (CORR_STAGE) then
   endif
 endif
 
-#endif  /* UV_COR */
+endif  ! uv_cor .or. curv_uv_metric
 
 
 
-#ifdef UV_ADV
+if (uv_adv) then
 
 ! Add horizontal advection of momentum: compute diagonal [UFx,VFe]
 ! and off-diagonal [UFe,VFx] components of momentum flux tensor due
@@ -258,4 +280,4 @@ do j=jstrV,jend
     &-VFe(i  ,j)+VFe(i,j-1)
   enddo
 enddo
-#endif /* UV_ADV */
+endif  ! uv_adv

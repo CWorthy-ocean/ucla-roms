@@ -3,7 +3,6 @@ from ._assertions import assert_output_matches_reference
 from ._helpers import (
     ADDITIONAL_FILES,
     CLOSED_BOX,
-    REALISTIC_CPP_KEYS,
     UNIVERSAL_CPP_KEYS,
     ROMSConfiguration,
     create_test_namelist_dict,
@@ -26,7 +25,7 @@ def test_pipes_ana(tmp_path, input_dir, reference_results):
     nml["TIME_STEPPING"]["dt"] = 60
     nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 1200
     nml["OPEN_BOUNDARY_SETTINGS"].update(CLOSED_BOX)
-    nml["GRID_SETTINGS"] = {"grdname": "", "ana_grid": True}
+    nml["GRID_SETTINGS"] = {"grdname": "", "ana_grid": True, "spherical": False, "curvgrid": False}
     nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "none"
     nml["INITIAL_CONDITIONS"] = {"inifile": "", "ana_initial": True}
     nml["FORCING_FILES"] = {"frcfiles": ""}
@@ -58,7 +57,7 @@ def test_rivers_ana(tmp_path, input_dir, reference_results):
     nml["TIME_STEPPING"]["dt"] = 20
     nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 400
     nml["OPEN_BOUNDARY_SETTINGS"].update(CLOSED_BOX)
-    nml["GRID_SETTINGS"] = {"grdname": "", "ana_grid": True}
+    nml["GRID_SETTINGS"] = {"grdname": "", "ana_grid": True, "spherical": False, "curvgrid": False}
     nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "none"
     nml["INITIAL_CONDITIONS"] = {"inifile": "", "ana_initial": True}
     nml["FORCING_FILES"] = {"frcfiles": ""}
@@ -88,7 +87,7 @@ def test_filament(tmp_path, input_dir, reference_results):
     nml["TIME_STEPPING"].update({"dt": 5, "ndtfast": 60})
     nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 50
     nml["PERIODIC_SETTINGS"].update({"ew_periodic": True, "ns_periodic": True})
-    nml["GRID_SETTINGS"] = {"grdname": "", "ana_grid": True}
+    nml["GRID_SETTINGS"] = {"grdname": "", "ana_grid": True, "spherical": False, "curvgrid": False}
     nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "none"
     nml["INITIAL_CONDITIONS"] = {"inifile": "", "ana_initial": True}
     nml["FORCING_FILES"] = {"frcfiles": ""}

@@ -11,7 +11,7 @@ module upscale_output
 
 #include "cppdefs.opt"
 
-  use dimensions, only: i0, i1, j0, j1, inode, jnode, npx, npy, ds_xr, ds_yr, ds_zr
+  use dimensions, only: i0, i1, j0, j1, inode, jnode, npx, npy, ds_xr, ds_yr, ds_zr, spherical
   use param, only: max_name_size, use_marbl
   use param, only: jnorth, jsouth, ieast, iwest, nsub_e, nsub_x, np_xi, np_eta&
   &,mynode, ocean_grid_comm, nt_passive, nt_bgc, nt_cdr_oae, nt_cdr_dor, lm, mm
@@ -172,12 +172,12 @@ contains
       &info='UPSCALE_SETTINGS do_upscale = .true. needs MARBL tracers (use_marbl = .true.)'&
       &//' or CDR_LITE tracers (nt_cdr_oae or nt_cdr_dor > 0)')
     end if
-#ifndef SPHERICAL
-    call error_log%raise_global(&
-    &context = module_name//'/'//sr_name,&
-    &info='UPSCALE_SETTINGS do_upscale = .true. needs the cpp key SPHERICAL'&
-    &//' (the output holds the longitudes and latitudes of the boundaries)')
-#endif
+    if (.not. spherical) then
+      call error_log%raise_global(&
+      &context = module_name//'/'//sr_name,&
+      &info='UPSCALE_SETTINGS do_upscale = .true. needs GRID_SETTINGS spherical = .true.'&
+      &//' (the output holds the longitudes and latitudes of the boundaries)')
+    endif
   end subroutine read_nml_upscale
 
   subroutine init_upscale ![
