@@ -7,7 +7,7 @@
 ! This code is extracted into a special module because it is used
 ! twice, in predictor and corrector substeps for w
 
-#ifdef UV_ADV
+if (uv_adv) then  ! NUMERICS_SETTINGS
 
 # define curv wrk1
 if (WESTERN_EDGE) then       ! Determine extended index
@@ -119,6 +119,6 @@ do j=jstr,jend
     &-(FE(i,j+1)-FE(i,j))
   enddo
 enddo
-#endif
+endif  ! uv_adv
 
 #undef curv

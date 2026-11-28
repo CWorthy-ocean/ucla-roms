@@ -21,7 +21,7 @@ module cdr_frc
   use scalars, only: nt, deg2rad, nz, pi
   use grid, only: rmask, lonr,latr, pm, pn
   use roms_mpi, only: exchange_xxx
-  use dimensions, only: nx, ny, nz
+  use dimensions, only: nx, ny, nz, spherical
   use ocean_vars, only: hz, z_r0, hz0
   use param, only: mynode, lm, mm, ocean_grid_comm, itemp, max_name_size, use_marbl
   use tracers, only: iTandS, t_vname
@@ -303,19 +303,19 @@ contains
       &"cdr_forcing_parameterized = .true.")
     endif
 
-#ifndef SPHERICAL
-    ! Parameterized releases and depth profiles are placed by the great-circle
-    ! distance from cdr_lon/cdr_lat to the grid's lon_rho/lat_rho, which only
-    ! a SPHERICAL grid has (without it the search read unallocated arrays).
-    if (.not. cdr_forcing_3d) then
-      call error_log%raise_global(&
-      &context=module_name//"/"//sr_name,&
-      &info="cdr_forcing_parameterized and cdr_forcing_depth_profiles "//&
-      &"place releases by cdr_lon/cdr_lat and need SPHERICAL "//&
-      &"(lon_rho/lat_rho); this build has no SPHERICAL")
+    if (.not. spherical) then
+      ! Parameterized releases and depth profiles are placed by the great-circle
+      ! distance from cdr_lon/cdr_lat to the grid's lon_rho/lat_rho, which only
+      ! a spherical grid has (without it the search read unallocated arrays).
+      if (.not. cdr_forcing_3d) then
+        call error_log%raise_global(&
+        &context=module_name//"/"//sr_name,&
+        &info="cdr_forcing_parameterized and cdr_forcing_depth_profiles "//&
+        &"place releases by cdr_lon/cdr_lat and need a spherical grid "//&
+        &"(lon_rho/lat_rho): GRID_SETTINGS spherical = .true.")
+      endif
+      call error_log%abort_check()
     endif
-    call error_log%abort_check()
-#endif
 
     if (cdr_forcing_3d .and. .not. use_marbl) then
       call error_log%raise_global(&

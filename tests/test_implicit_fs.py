@@ -14,7 +14,6 @@ import xarray as xr
 
 from ._assertions import assert_output_matches_reference
 from ._helpers import (
-    REALISTIC_CPP_KEYS,
     UNIVERSAL_CPP_KEYS,
     ROMSConfiguration,
     assert_run_rejected,
@@ -24,7 +23,7 @@ from ._helpers import (
     summarize_output,
 )
 
-CPP_KEYS = UNIVERSAL_CPP_KEYS + REALISTIC_CPP_KEYS
+CPP_KEYS = UNIVERSAL_CPP_KEYS
 BULK_PIO_CPP_KEYS = CPP_KEYS  # built with make PIO=yes
 # The inputs of the bulk-forced build, copied to classic netCDF: PIO reads them joined, through PnetCDF.
 BULK_PIO_INPUTS = [

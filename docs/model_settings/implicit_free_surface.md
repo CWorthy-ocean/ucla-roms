@@ -27,7 +27,7 @@ the implicit weights of the pressure gradient and of the divergence are `theta_p
 
 The scheme is second order when its explicit forcing is taken at `t_{n+alpha_f}`. The step therefore evaluates the tidal potential at that time (`fs_pot_time = 'af'`): the equilibrium tide is taken at `time + alpha_f dt` instead of `n+1/2` (`n+1` at `r = 0`, `n+2/3` at `r = 0.5`; with sub-steps, see below). The surface stress, the baroclinic pressure gradient and the other terms of `rufrc` stay at their usual time levels.
 
-Coriolis is explicit (through `rufrc`). To keep the generalized-alpha memory from lagging it, which lets depth-mean inertial oscillations grow in closed basins, an estimate of the depth-integrated Coriolis force on `U^n` (with the curvilinear metric terms with `CURVGRID` and `UV_ADV`) is kept out of the memory.
+Coriolis is explicit (through `rufrc`). To keep the generalized-alpha memory from lagging it, which lets depth-mean inertial oscillations grow in closed basins, an estimate of the depth-integrated Coriolis force on `U^n` (with the curvilinear metric terms with `curvgrid` and `uv_adv`) is kept out of the memory.
 
 The predictor's barotropic transport (`set_HUV1` through `DU_avg_bak`) is the extrapolation `1.5 U^n - 0.5 U^{n-1}`.
 

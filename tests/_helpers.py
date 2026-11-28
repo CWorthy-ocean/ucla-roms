@@ -26,10 +26,7 @@ BOUNDS_CHECK_FFLAGS = (
 # CPP key groups
 # --------------------------------------------------------------------------
 UNIVERSAL_CPP_KEYS = [
-    "UV_ADV", "UV_COR", "MASKING",
-]
-REALISTIC_CPP_KEYS = [
-    "CURVGRID", "SPHERICAL",
+    "MASKING",
 ]
 
 

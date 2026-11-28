@@ -7,22 +7,15 @@ This page describes every switch in `src/cppdefs.opt`, one section per section o
 
 ### `MODEL SETUP OPTIONS`
 
-These switches control core physical processes. The model is always three-dimensional, and tidal forcing is set at run time in the `TIDAL_FRC_SETTINGS` namelist group: the former keys `SOLVE3D` and `TIDES` are no longer needed (defining them does nothing). The equation of state is set at run time with `eos` in [`NUMERICS_SETTINGS`](runtime_settings.md#numerics_settings).
-
-| Switch | Description | Default | Usage notes |
-|--------|-------------|---------|-------------|
-| `UV_ADV` | Use advection in horizontal momentum equations | enabled | |
-| `UV_COR` | Use Coriolis term in horizontal momentum equations | enabled | |
+This section has no keys now. The model is always three-dimensional, and tidal forcing is set at run time in the `TIDAL_FRC_SETTINGS` namelist group: the former keys `SOLVE3D` and `TIDES` are no longer needed (defining them does nothing). Advection of momentum (`uv_adv`), the Coriolis force (`uv_cor`) and the equation of state (`eos`) are set at run time in [`NUMERICS_SETTINGS`](runtime_settings.md#numerics_settings).
 
 ### `GRID OPTIONS`
 
-These switches control the configuration of the model grid, including geometry and masking.
+This switch controls the masking of the model grid. Its geometry, a spherical grid (`spherical`) and an orthogonal curvilinear grid (`curvgrid`), is set at run time in [`GRID_SETTINGS`](runtime_settings.md#grid_settings).
 
 | Switch | Description | Default | Usage notes |
 |--------|-------------|---------|-------------|
-| `CURVGRID` | Use an orthogonal curvilinear grid | enabled | Makes slight adjustments to the velocity tendencies due to spatial changes in dx and dy |
 | `MASKING` | Use land masks for tracer and velocity points to set values to zero | enabled | It is recommended that this flag is always enabled |
-| `SPHERICAL` | Use a spherical geometry in the grid setup | enabled | The model will look for coordinates based on latitude and longitude instead of distance |
 
 ### `NUMERICAL ALGORITHMS`
 
@@ -125,5 +118,9 @@ These keys are no longer keys because the namelist now decides what they decided
 | `LMD_NONLOCAL` | `lmd_nonlocal` in [`VERTICAL_MIXING_SETTINGS`](runtime_settings.md#vertical_mixing_settings) (default `.true.`); a case built without the key must now set `lmd_nonlocal = .false.` |
 | `LMD_RIMIX` | `lmd_rimix` in [`VERTICAL_MIXING_SETTINGS`](runtime_settings.md#vertical_mixing_settings) (default `.true.`); a case built without the key must now set `lmd_rimix = .false.` |
 | `LMD_CONVEC` | `lmd_convec` in [`VERTICAL_MIXING_SETTINGS`](runtime_settings.md#vertical_mixing_settings) (default `.false.`) |
+| `UV_ADV` | `uv_adv` in [`NUMERICS_SETTINGS`](runtime_settings.md#numerics_settings) (default `.true.`); a case built without the key must now set `uv_adv = .false.` |
+| `UV_COR` | `uv_cor` in [`NUMERICS_SETTINGS`](runtime_settings.md#numerics_settings) (default `.true.`); a case built without the key must now set `uv_cor = .false.` |
+| `CURVGRID` | `curvgrid` in [`GRID_SETTINGS`](runtime_settings.md#grid_settings) (default `.true.`); a case built without the key must now set `curvgrid = .false.` |
+| `SPHERICAL` | `spherical` in [`GRID_SETTINGS`](runtime_settings.md#grid_settings) (default `.true.`); a case built without the key must now set `spherical = .false.` |
 
 `NHMG` is no longer a key either, but its code stays: the non-hydrostatic solver (the NHMG library in `NHMG/src`) is now compiled and linked into every build, and the namelist key `nhmg` in the optional group [`NHMG_SETTINGS`](runtime_settings.md#nhmg_settings) switches it on at run time. A `cppdefs.opt` that defines `NHMG` stops the build with an error saying so; delete the line (`#undef NHMG` is harmless). The library is no longer built separately with `make nhmg`.

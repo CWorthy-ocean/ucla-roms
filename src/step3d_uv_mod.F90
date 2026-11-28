@@ -41,9 +41,7 @@ contains
     use surf_flux, only: sustr, svstr
     use coupling, only: r_d, rufrc, rvfrc
     use grid, only:&
-#if (defined CURVGRID && defined UV_ADV)
-    &dmde,dndx,&
-#endif
+    &dmde,dndx, curv_uv_metric,&
     &nx,ny,nz, fomn, umask, vmask, pn, pm, dn_u,&
     &dm_u, dn_v, dm_v, dn_r, dm_r, pn_u, pm_v
     use mixing, only: akv
@@ -54,7 +52,7 @@ contains
     use scalars, only: nz, dt, nnew, nrhs, ntstart
     use roms_mpi, only: exchange_xxx
     use eos_vars, only: drde, drdx   ! adv_isoneutral only
-    use numerics_settings_mod, only: adv_isoneutral
+    use numerics_settings_mod, only: adv_isoneutral, uv_adv, uv_cor
     use instant_output, only: wrt_instant
     implicit none
     integer(kind=4) istr,iend,jstr,jend, imin,imax,jmin,jmax, i,j,k

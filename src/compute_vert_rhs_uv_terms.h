@@ -1,4 +1,4 @@
-#ifdef UV_ADV
+if (uv_adv) then  ! NUMERICS_SETTINGS
 
 ! Compute and add in vertical advection terms:
 
@@ -185,4 +185,4 @@ if (j >= jstrV) then
   enddo
 # endif
 endif !<-- j >= jstrV
-#endif /* UV_ADV */
+endif  ! uv_adv

@@ -337,17 +337,7 @@ contains
     integer(kind=4) istr,iend,jstr,jend, i,j,k
     real(kind=8), dimension(PRIVATE_1D_SCRATCH_ARRAY,0:nz) :: DC,FC
 
-# ifdef KEEP_CORIOLIS
-    real(kind=8) cff
-    integer(kind=4) kbak
-# endif
-
 # include "compute_auxiliary_bounds.h"
-
-# ifdef KEEP_CORIOLIS
-    kbak=knew-1
-    if (kbak < 1) kbak=4
-# endif
 
     do j=jstrR,jendR ! big j-loop
 
@@ -386,19 +376,10 @@ contains
 
       else ! not first time step
         do i=istr,iendR
-#   ifdef KEEP_CORIOLIS
-          cff=1._8/DC(i,0)
-          ubar(i,j,kbak)=cff*( NOW*DU_avg1(i,j)&
-          &-MID*DU_avg2(i,j)&
-          &+BAK*DU_avg_bak(i,j)&
-          &)
-          FC(i,0)=cff*FC(i,0)-ubar(i,j,kbak)  ! now FC(i,0) is mismatch in[m/s]
-#   else
           FC(i,0)=( FC(i,0) -NOW*DU_avg1(i,j)&
           &+MID*DU_avg2(i,j)&
           &-BAK*DU_avg_bak(i,j)&
           &)/DC(i,0)
-#   endif
         enddo
       endif
       !! now FC(i,0) => mismatch between  int(U*dz)/int(dz) and ubar
@@ -433,19 +414,10 @@ contains
 
         else
           do i=istrR,iendR
-#   ifdef KEEP_CORIOLIS
-            cff=1._8/DC(i,0)
-            vbar(i,j,kbak)=cff*( NOW*DV_avg1(i,j)&
-            &-MID*DV_avg2(i,j)&
-            &+BAK*DV_avg_bak(i,j)&
-            &)
-            FC(i,0)=cff*FC(i,0)-vbar(i,j,kbak)
-#   else
             FC(i,0)=( FC(i,0) -NOW*DV_avg1(i,j)&
             &+MID*DV_avg2(i,j)&
             &-BAK*DV_avg_bak(i,j)&
             &)/DC(i,0)
-#   endif
           enddo
         endif
         do k=1,nz
@@ -460,12 +432,7 @@ contains
       endif
     enddo  ! <-- j-loop
 
-#  ifdef KEEP_CORIOLIS
-    call exchange_xxx(FlxU,u(:,:,:,nnew),ubar)
-    call exchange_xxx(FlxV,v(:,:,:,nnew),vbar)
-#  else
     call exchange_xxx(FlxU,FlxV,u(:,:,:,nnew),v(:,:,:,nnew))
-#  endif
 !      call wrt_instant(FlxU, 'FlxU')
 !      call wrt_instant(FlxV, 'FlxV')
 !      call wrt_instant(u(:,:,:,nnew), 'u')

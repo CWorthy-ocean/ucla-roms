@@ -17,7 +17,6 @@ no hashed output and need no reference results.
 import pytest
 
 from ._helpers import (
-    REALISTIC_CPP_KEYS,
     UNIVERSAL_CPP_KEYS,
     ROMSConfiguration,
     assert_run_rejected,
@@ -41,7 +40,7 @@ OPTIONAL_GROUPS = [
 def physics_conf(tmp_path_factory) -> ROMSConfiguration:
     """The realistic physics keys only, compiled once for this module."""
     conf = ROMSConfiguration(
-        cpp_keys=UNIVERSAL_CPP_KEYS + REALISTIC_CPP_KEYS,
+        cpp_keys=UNIVERSAL_CPP_KEYS,
         location=tmp_path_factory.mktemp("namelist_switch_build"),
     )
     conf.compile()
@@ -113,6 +112,8 @@ STOPS = {
     "bad_eos": ("NUMERICS_SETTINGS", {"eos": "nonlinaer"},
                 ["NUMERICS_SETTINGS eos = 'nonlinaer' is not a choice",
                  "use 'nonlinear' or 'linear'"]),
+    "grid_misspelled": ("GRID_SETTINGS", {"sphericl": True},
+                        ["could not read GRID_SETTINGS"]),
     # the group holds only the misspelled key
     "reference_date_misspelled": ("REFERENCE_DATE_SETTINGS", {"referenc_date": [2000, 1, 1]},
                                   ["could not read REFERENCE_DATE_SETTINGS"]),
@@ -168,6 +169,45 @@ def test_linear_eos_without_coefficients(physics_conf, input_dir, tmp_path):
         physics_conf, nml, tmp_path,
         ["eos = 'linear' (NUMERICS_SETTINGS) needs the LIN_RHO_EOS_SETTINGS section"],
         label="linear_eos_without_coefficients", absent=[AFTER_NAMELISTS],
+    )
+
+
+def test_cartesian_setting_with_spherical_grid(physics_conf, input_dir, tmp_path):
+    """spherical = .false. with a spherical grid file stops when the grid is read,
+    naming the setting (before, a build without the cpp key SPHERICAL stopped there)."""
+    nml = _namelist(input_dir)
+    nml["GRID_SETTINGS"]["spherical"] = False
+    assert_run_rejected(
+        physics_conf, nml, tmp_path,
+        ["is spherical (spherical = 'T'), but GRID_SETTINGS spherical = .false.: set spherical = .true."],
+        label="cartesian_setting_with_spherical_grid", absent=[RUN_END],
+    )
+
+
+def test_cartesian_analytical_grid_with_spherical(physics_conf, input_dir, tmp_path):
+    """An analytical grid whose ana_grid.h sets Cartesian coordinates (the default
+    src/ana_grid.h: xr, yr and f), with spherical left at its default .true., stops when
+    the grid is set up, naming the setting."""
+    nml = _namelist(input_dir)
+    nml["GRID_SETTINGS"].update({"grdname": "", "ana_grid": True})
+    assert_run_rejected(
+        physics_conf, nml, tmp_path,
+        ["ana_grid.h did not set lon_rho/lat_rho (lonr, latr); set spherical = .false. in"
+         " GRID_SETTINGS for a Cartesian analytical grid"],
+        label="cartesian_analytical_grid_with_spherical", absent=[RUN_END],
+    )
+
+
+def test_upscale_without_spherical(physics_conf, input_dir, tmp_path):
+    """Upscaling output (longitudes and latitudes of the boundaries) with
+    spherical = .false. stops during the namelist read."""
+    nml = _namelist(input_dir)
+    nml["GRID_SETTINGS"]["spherical"] = False
+    nml["UPSCALE_SETTINGS"]["do_upscale"] = True
+    assert_run_rejected(
+        physics_conf, nml, tmp_path,
+        ["UPSCALE_SETTINGS do_upscale = .true. needs GRID_SETTINGS spherical = .true."],
+        label="upscale_without_spherical", absent=[AFTER_NAMELISTS],
     )
 
 
@@ -247,7 +287,8 @@ def test_nt_bgc_without_use_marbl(physics_conf, input_dir, tmp_path):
 
 
 def test_numerics_all_on(physics_conf, input_dir, tmp_path):
-    """Every NUMERICS_SETTINGS scheme on runs to the end and is reported at start-up;
+    """Every NUMERICS_SETTINGS scheme on runs to the end and is reported at start-up,
+    with the momentum terms and the grid settings at their defaults;
     upstream_ts_land_curv is then ignored (no upstream tracer advection)."""
     nml = _namelist(input_dir)
     nml["NUMERICS_SETTINGS"] = {
@@ -257,6 +298,8 @@ def test_numerics_all_on(physics_conf, input_dir, tmp_path):
     for line in [
         "NUMERICS_SETTINGS: adv_isoneutral = T, upstream_ts_land_curv = T, parabolic_splines = T",
         "NUMERICS_SETTINGS: eos = 'nonlinear'",
+        "NUMERICS_SETTINGS: uv_adv = T, uv_cor = T",
+        "GRID_SETTINGS: spherical = T, curvgrid = T",
         "NUMERICS_SETTINGS: upstream_ts_land_curv ignored (adv_isoneutral uses no upstream tracer advection)",
         "Vertical tracer advection: parabolic splines (parabolic_splines)",
         "Horizontal tracer advection: C4, with isoneutral hyperdiffusion (adv_isoneutral)",
