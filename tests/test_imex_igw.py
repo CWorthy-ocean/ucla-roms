@@ -26,7 +26,6 @@ import pytest
 
 from ._assertions import assert_output_matches_reference
 from ._helpers import (
-    OCEAN_PHYSICS_CPP_KEYS,
     REALISTIC_CPP_KEYS,
     ROMS_ROOT,
     UNIVERSAL_CPP_KEYS,
@@ -38,10 +37,7 @@ from ._helpers import (
 )
 from .test_bgc import _bgcsub_lines, _subcycle_nml, _with_restarts
 
-CPP_KEYS = (
-    UNIVERSAL_CPP_KEYS + OCEAN_PHYSICS_CPP_KEYS + REALISTIC_CPP_KEYS
-    + ["LMD_CONVEC"]
-)
+CPP_KEYS = UNIVERSAL_CPP_KEYS + REALISTIC_CPP_KEYS
 
 IMEX_LINE = re.compile(r"IMEX it pred.*unconverged\s+(\d+)")
 
@@ -64,6 +60,7 @@ def imex_namelist(input_dir, obc_mode="fixed", **imex):
     template's 'auto' selects 'modal' on this grid).
     """
     nml = create_test_namelist_dict(input_dir)
+    nml["VERTICAL_MIXING_SETTINGS"]["lmd_convec"] = True
     nml["V_SPONGE_SETTINGS"]["use_boundary_sponge"] = False  # the references have no sponge
     nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 400
     nml["TIDAL_FRC_SETTINGS"].update({"pot_tides": True, "ntides": 2})
@@ -438,10 +435,7 @@ def test_imex_igw_key_stops(imex_configuration, input_dir, tmp_path, case):
 @pytest.fixture(scope="module")
 def imex_marbl_configuration(tmp_path_factory) -> ROMSConfiguration:
     """The realistic MARBL case of test_bgc.py (run with imex_igw), compiled once for this module."""
-    cpp_keys = (
-        UNIVERSAL_CPP_KEYS + OCEAN_PHYSICS_CPP_KEYS
-        + REALISTIC_CPP_KEYS
-    )
+    cpp_keys = UNIVERSAL_CPP_KEYS + REALISTIC_CPP_KEYS
     conf = ROMSConfiguration(cpp_keys=cpp_keys, location=tmp_path_factory.mktemp("imex_marbl_build"), marbl=True)
     conf.compile()
     return conf
