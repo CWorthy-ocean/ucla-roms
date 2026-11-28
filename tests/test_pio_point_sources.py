@@ -29,7 +29,6 @@ import xarray as xr
 from ._assertions import assert_output_matches_reference
 from ._helpers import (
     CLOSED_BOX,
-    OCEAN_PHYSICS_CPP_KEYS,
     UNIVERSAL_CPP_KEYS,
     ROMSConfiguration,
     create_test_namelist_dict,
@@ -38,7 +37,7 @@ from ._helpers import (
 )
 
 # a realistic grid; all sides are closed (CLOSED_BOX)
-CPP_KEYS = UNIVERSAL_CPP_KEYS + OCEAN_PHYSICS_CPP_KEYS + ["CURVGRID", "SPHERICAL", "LMD_CONVEC"]
+CPP_KEYS = UNIVERSAL_CPP_KEYS + ["CURVGRID", "SPHERICAL"]
 # Joined inputs, copied to classic netCDF for the parallel_io build: PIO reads them through PnetCDF.
 PIO_INPUTS = [
     "example_input_grid.nc",
@@ -84,6 +83,7 @@ def sources_inputs(input_dir, tmp_path_factory) -> dict[str, Path]:
 def _namelist(input_dir: Path, surface_dir: Path) -> dict:
     """The test namelist with the river, the pipe and the extra-record surface file."""
     nml = create_test_namelist_dict(input_dir)
+    nml["VERTICAL_MIXING_SETTINGS"]["lmd_convec"] = True
     nml["TIME_STEPPING"].update(dt=DT, ntimes=NTIMES)
     nml["OPEN_BOUNDARY_SETTINGS"].update(CLOSED_BOX)
     nml["FORCING_FILES"]["frcfiles"] = [

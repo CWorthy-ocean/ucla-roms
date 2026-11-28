@@ -2984,9 +2984,8 @@ contains
       ! lmd_vmix(nrhs)): the largest |q - mean of the 4 neighbours| over wet cells with 4 wet neighbours,
       ! cells with a hot face (1, 3) or not (2, 4); hbls per column (a column with a hot face on any level
       ! counts as hot)
-#ifdef LMD_KPP
-      use mixing, only: hbls
-#endif
+      use mixing, only: hbls            ! lmd_kpp only
+      use scalars, only: lmd_kpp
       use grid, only: rmask
       real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(in) :: rq
       real(kind=8) :: wxc, cwc, dd
@@ -3005,14 +3004,14 @@ contains
               dm_spk(2) = max(dm_spk(2), dd)
             end if
           end do
-#ifdef LMD_KPP
-          dd = abs(hbls(ii,jj) - 0.25_8*(hbls(ii-1,jj)+hbls(ii+1,jj)+hbls(ii,jj-1)+hbls(ii,jj+1)))
-          if (hcol) then
-            dm_spk(3) = max(dm_spk(3), dd)
-          else
-            dm_spk(4) = max(dm_spk(4), dd)
+          if (lmd_kpp) then   ! once per column, in this diagnostic only
+            dd = abs(hbls(ii,jj) - 0.25_8*(hbls(ii-1,jj)+hbls(ii+1,jj)+hbls(ii,jj-1)+hbls(ii,jj+1)))
+            if (hcol) then
+              dm_spk(3) = max(dm_spk(3), dd)
+            else
+              dm_spk(4) = max(dm_spk(4), dd)
+            end if
           end if
-#endif
         end do
       end do
     end subroutine spikes
