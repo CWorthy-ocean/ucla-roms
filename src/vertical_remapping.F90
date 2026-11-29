@@ -3,7 +3,7 @@ module vertical_remapping
   ! vertical remapping module
   ! --------------------
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
 
   use dimensions, only: nz

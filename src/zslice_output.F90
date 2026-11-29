@@ -1,7 +1,7 @@
 module zslice_output
   ! Collection of zslice variables for output
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use namelist_open_mod, only: open_namelist_file
   use grid, only: rmask
   use param, only: max_name_size

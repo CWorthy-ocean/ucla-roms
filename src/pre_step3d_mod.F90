@@ -1,13 +1,11 @@
 module pre_step3d_mod
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use open_boundary_mod, only: obc_west, obc_east, obc_south, obc_north,&
   &  ew_periodic, ns_periodic
   implicit none
   private
 
   public :: pre_step3d
-  public :: check_pre_step_switches
-
 contains
   ! Note that arrays A2d(1,1:4) in
   subroutine pre_step3d (tile)  ! the call just below are repeated
@@ -786,38 +784,4 @@ contains
   end subroutine pre_step3d_tile
 
 !------------------------------------------------------------------------------------------
-  subroutine check_pre_step_switches
-
-! This routine keeps track of the status of local CPP-settings in
-! "pre_step3d4S.F".  It must be placed here rather than a separate
-! file in order to be exposed to the relevant CPP-settings. It does
-! not affect any model results, other than "CPPS" signature saved
-! as a global attribute in output netCDF files.
-
-    use param, only: mynode
-    use strings, only: cpps, max_opt_size
-    use error_handling_mod, only: error_log
-    use utils_mod, only: lenstr
-    implicit none
-    integer(kind=4) is,ie
-    character(len=24) :: sr_name = "check_pre_step_switches"
-    character(len=1024) :: error_info =""
-
-    write(error_info,*)&
-    &'Insufficient length of string "cpps" in file "strings".',&
-    &'Increase parameter "max_opt_size" and recompile.'
-
-    ie=lenstr(cpps)
-    is=ie+2 ; ie=is+15
-    if (ie>max_opt_size) then
-      call error_log%raise_global(&
-      &info=error_info,&
-      &context=sr_name)
-    end if
-    cpps(is:ie)='<pre_step3d4S.F>'
-
-# include "track_advec_switches.h"
-    call error_log%abort_check()
-  end subroutine check_pre_step_switches
-
 end module pre_step3d_mod

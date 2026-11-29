@@ -1,5 +1,5 @@
 module visc3d_mod
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use open_boundary_mod, only: obc_west, obc_east, obc_south, obc_north,&
   &  ew_periodic, ns_periodic
   implicit none

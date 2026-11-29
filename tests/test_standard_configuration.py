@@ -1,44 +1,21 @@
 import pytest
+import xarray as xr
 from ._helpers import create_test_namelist_dict, ROMSConfiguration, ROMS_ROOT, get_summary_value
 
 
 @pytest.fixture()
-def standard_configuration(tmp_path_factory, read_cppdefs) -> ROMSConfiguration:
-    """Generates a session-scoped ROMSConfiguration using the default cppkey set"""
-
-    cpp_keys=read_cppdefs(ROMS_ROOT/"src/cppdefs.opt")
+def standard_configuration(tmp_path_factory) -> ROMSConfiguration:
+    """A ROMSConfiguration of the standard build (make MARBL=yes)"""
     build_dir = tmp_path_factory.mktemp("standard_configuration_build")
-    conf = ROMSConfiguration(location=build_dir, cpp_keys=cpp_keys, marbl=True)
+    conf = ROMSConfiguration(location=build_dir, marbl=True)
     conf.compile()
     return conf
 
-@pytest.fixture()
-def read_cppdefs():
-    """Simple fixture to read a cppdefs.opt file from a ROMS configuration.
 
-    Requires that each key starts with 'define' and that the first character is not a !
-    """
-    def _read_cppdefs(fname):
-        cppkeys = []
-        with open(fname,"r") as cppfile:
-            cpplines = cppfile.readlines()
-        for line in cpplines:
-            thisline = line.lower().strip()
-            if ("define" in thisline) and (thisline[0]!="!"):
-                thiskey = thisline.split("define")[-1].split("!")[0]
-                cppkeys.append(thiskey.strip().upper())
-        return cppkeys
-    return _read_cppdefs
+def test_no_cppdefs_template():
+    """ROMS has no cpp keys: there is no template cppdefs.opt for cases to copy."""
+    assert not (ROMS_ROOT / "src/cppdefs.opt").exists()
 
-
-def test_default_cppkeys(read_cppdefs):
-    """Test that the default cpp key set found at $ROMS_ROOT/src/cppdefs.opt is unchanged.
-
-    Force the user to manually update a list in this test if the change was expected.
-    """
-    expected_cpp_keys=[]
-    default_cpp_keys = read_cppdefs(ROMS_ROOT/"src/cppdefs.opt")
-    assert (expected_cpp_keys == default_cpp_keys)
 
 def test_exact_restart(standard_configuration,input_dir,tmp_path):
     """Test that exact restarts work correctly in ROMS.
@@ -99,4 +76,11 @@ def test_exact_restart(standard_configuration,input_dir,tmp_path):
                                  prefix="roms_rst.20100101001320",
                                  vars_to_exclude=["time_step",])
     assert (run1_val.variables == run2_val.variables)
+
+    # Output files record the settings that replaced the cpp keys, in place of CPPS
+    attrs = xr.open_dataset(run1_val.path).attrs
+    assert "CPPS" not in attrs and "SRCS" not in attrs
+    pairs = dict(p.split("=", 1) for p in attrs["settings"].split())
+    assert pairs["MARBL"] == "yes" and pairs["use_marbl"] == ".true."
+    assert pairs["eos"] == "'nonlinear'" and pairs["lmd_kpp"] == ".true."
 

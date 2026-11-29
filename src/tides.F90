@@ -1,6 +1,6 @@
 module tides
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use namelist_open_mod, only: open_namelist_file
   use dimensions, only: inode, jnode, x_,x0,x1,y_,y0,y1
   use param, only:&

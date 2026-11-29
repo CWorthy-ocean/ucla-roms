@@ -2,7 +2,7 @@ module boundary
 
   ! boundary forcing module
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
 !      use param, only: nt
 !      use param, only:

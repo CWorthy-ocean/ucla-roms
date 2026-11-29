@@ -117,7 +117,7 @@ make <compiler> USEMPI=TRUE
 4. Where `<compiler>` is either `intel` (if your compiler is `ifx` or `ifort`) or `gnu` (if your compiler is `gfortran`).
 If you are unsure, your compiler information should be returned by `mpifort --version`
 
-To compile ROMS with MARBL, run `make MARBL=yes` (the default is `make MARBL=no`, without MARBL), and set `use_marbl = .true.` in the namelist group `MARBL_BIOGEOCHEMISTRY_SETTINGS`. Changing `MARBL` recompiles everything. A `cppdefs.opt` that still has `#define MARBL` stops the build; delete the line.
+To compile ROMS with MARBL, run `make MARBL=yes` (the default is `make MARBL=no`, without MARBL), and set `use_marbl = .true.` in the namelist group `MARBL_BIOGEOCHEMISTRY_SETTINGS`. Changing `MARBL` recompiles everything.
 
 ## Installing ParallelIO
 

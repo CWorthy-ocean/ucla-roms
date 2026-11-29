@@ -1,5 +1,5 @@
 module checkdims_mod
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use utils_mod, only: lenstr
   implicit none

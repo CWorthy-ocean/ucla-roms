@@ -1,6 +1,6 @@
 module coupling
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use param, only: lm, mm
   implicit none

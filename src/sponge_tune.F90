@@ -3,7 +3,7 @@ module sponge_tune
   ! Tunes the sponge values near the boundaries to attempt
   ! to match the incoming baroclinic wave flux from the parent
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use calc_pflx_mod, only: calc_pflx
   use namelist_open_mod, only: open_namelist_file

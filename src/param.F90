@@ -2,7 +2,7 @@ module param
 
   ! Master module containing key roms variables used throughout the code
 ! and by other modules. Direct copy of param.h into module format.
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 #ifdef MPI
   use mpi_f08, only: mpi_comm
 #endif

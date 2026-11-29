@@ -1,5 +1,5 @@
 module lmd_swr_frac_mod
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   implicit none
   private
   public :: swr_frac   ! lmd_kpp only (VERTICAL_MIXING_SETTINGS; lmd_vmix)

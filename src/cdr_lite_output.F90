@@ -3,12 +3,12 @@ module cdr_lite_output
   ! Analogous to cdr_output.F90, but focused on CDR_LITE tracers.
   !
   ! The CDR_LITE tracers exist whenever nt_cdr_oae/nt_cdr_dor (PARAM_SETTINGS) are
-  ! non-zero, with or without MARBL (see CDR_LITE in cppdefs.opt), so this
+  ! non-zero, with or without MARBL (they replaced the cpp key CDR_LITE), so this
   ! module always compiles. Only the *_source fields depend on the cdr_frc
   ! release profiles, which are available with cdr_source (cdr_frc's own
   ! guard); without them wrt_sources has no effect.
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use namelist_open_mod, only: open_namelist_file
   use tracers, only: t, t_units, t_lname, iTandS, cdr_gas_flx

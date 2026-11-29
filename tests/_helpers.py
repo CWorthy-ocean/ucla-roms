@@ -97,24 +97,18 @@ class ROMSConfiguration:
     share one compiled binary while keeping their outputs separate.
     """
 
-    def __init__(self, location: Path, cpp_keys: list[str] | None = None, marbl: bool = False, pio: bool = False):
-        """``cpp_keys`` are written to the case's ``cppdefs.opt`` (none by default: every
-        former template key is now a namelist setting or always on). ``marbl`` builds with MARBL (``make MARBL=yes``); runs switch it on with
+    def __init__(self, location: Path, marbl: bool = False, pio: bool = False):
+        """``marbl`` builds with MARBL (``make MARBL=yes``); runs switch it on with
         ``use_marbl`` in ``MARBL_BIOGEOCHEMISTRY_SETTINGS``. ``pio`` builds with
         ParallelIO (``make PIO=yes``); runs then set ``parallel_io = .true.`` in
-        ``PIO_SETTINGS`` (the template has ``.false.``)."""
+        ``PIO_SETTINGS`` (the template has ``.false.``). ROMS has no cpp keys: a case
+        directory holds no ``cppdefs.opt``."""
         self.location = location
-        self.cpp_keys = list(cpp_keys or [])
         self.marbl = marbl
         self.pio = pio
 
         self.location.mkdir(parents=True, exist_ok=True)
         (self.location / "Makefile").symlink_to(ROMS_ROOT / "Work/Makefile")
-
-        with open(self.location / "cppdefs.opt", "w") as f:
-            for k in self.cpp_keys:
-                f.write(f"#define {k}\n")
-            f.write('#include "set_global_definitions.h"')
 
     def compile(self, make_args: str = ""):
         """Compile with the suite's make command; ``make_args`` are appended (e.g. USER_FFLAGS)."""

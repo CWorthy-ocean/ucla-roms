@@ -1,6 +1,6 @@
 module nc_read_write
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use netcdf, only:&
   &nf90_float, nf90_noerr, nf90_strerror,&
   &nf90_inq_dimid, nf90_def_dim, nf90_def_var, nf90_inq_varid,&

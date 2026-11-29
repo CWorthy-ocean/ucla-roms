@@ -20,13 +20,7 @@ module tracers
   ! of bgc tracers is done to a seperate bgc output file in bgc.F
   !]
 
-#include "cppdefs.opt"
-#ifdef CDR_TRACER
-  ! CDR_TRACER was renamed to CDR_LITE. Without this check, an old cppdefs.opt
-  ! would compile without CDR_LITE: the CDR tracers would still run, but with
-  ! no air-sea CO2 exchange.
-#error "CDR_TRACER was renamed to CDR_LITE: replace it in cppdefs.opt"
-#endif
+#include "set_global_definitions.h"
   use param, only: isalt, itemp, lm, mm, mynode, nt_passive, nt_cdr_oae, nt_cdr_dor&
   &,ieast, iwest, jnorth, jsouth, nt_bgc, cdr_lite_on, salinity, use_marbl
   use dimensions, only: i0, i1, j0, j1, nx, ny, eta_rho, xi_rho&

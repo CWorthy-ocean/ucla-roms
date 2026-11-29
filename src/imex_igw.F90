@@ -88,7 +88,7 @@ module imex_igw
   !     DOCS PAGE: docs/model_settings/implicit_internal_waves.md
   !     (settings, time step, open boundaries, restarts, limitations).
   !-----------------------------------------------------------------------
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use open_boundary_mod, only: obc_west, obc_east, obc_south, obc_north, any_open_side,&
   &  use_m3_boundary_data, use_t_boundary_data, ew_periodic, ns_periodic

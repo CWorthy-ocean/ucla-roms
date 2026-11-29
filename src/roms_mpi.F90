@@ -1,7 +1,7 @@
 
 module roms_mpi
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   ! This module provides mpi based parrallelization to roms
 
 !------------------------------------

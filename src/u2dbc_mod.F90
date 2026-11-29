@@ -1,6 +1,6 @@
 module u2dbc_mod
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use open_boundary_mod, only: obc_west, obc_east, obc_south, obc_north, obc_m2_flather,&
   &  obc_m2_specified, ew_periodic, ns_periodic
   implicit none

@@ -36,7 +36,7 @@ module bgc_subcycle_mod
   ! stock tracer code loops over itrc = 1, nt_step
   ! (tracers module; nt_step = iTandS here, nt when bgc_physics_subcycle is off).
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use open_boundary_mod, only: obc_west, obc_east, obc_south, obc_north, obc_t_orlanski,&
   &  use_t_boundary_data, ew_periodic, ns_periodic
   implicit none

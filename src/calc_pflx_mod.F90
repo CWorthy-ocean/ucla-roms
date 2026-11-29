@@ -1,6 +1,6 @@
 module calc_pflx_mod
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use namelist_open_mod, only: open_namelist_file
   use error_handling_mod, only: error_log
   use netcdf, only: nf90_noerr, nf90_inq_varid

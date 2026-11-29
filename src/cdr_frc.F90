@@ -6,7 +6,7 @@ module cdr_frc
   ! Coding by Jeroen Molemaker (March 2025)
   ! And Scott Bachman (beginning March 2025)
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   ! Parameterized releases (cdr_trcflx, or cdr_volume + cdr_tracer) can
   ! target any tracer -- passive, CDR_LITE or BGC -- and work with or without

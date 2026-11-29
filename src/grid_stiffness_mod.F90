@@ -8,7 +8,7 @@ module grid_stiffness_mod
 
 contains
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
 
   subroutine grid_stiffness (tile)

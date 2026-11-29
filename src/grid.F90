@@ -1,6 +1,6 @@
 module grid
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   ! possible choices for an .opt file
   ! ana_grid
