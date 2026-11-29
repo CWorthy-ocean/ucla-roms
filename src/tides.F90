@@ -306,7 +306,7 @@ contains
 
     use netcdf, only:&
     &nf90_global, nf90_nowrite, nf90_open,&
-    &nf90_inq_varid, nf90_get_var, nf90_get_att
+    &nf90_inq_varid, nf90_get_var, nf90_get_att, nf90_noerr
     use dimensions, only: i0, i1, j0, j1
     use roms_mpi, only: exchange_xxx
     use nc_read_write, only: ncread
@@ -392,9 +392,12 @@ contains
 
     ! add tide info to forcing attributes - embedded in here due to tides init
     if (mynode == 0) then
+      ! a missing data_source left info unset: clear it, and skip a missing attribute
+      ! (as the forcing readers in roms_read_write do)
+      info = ''
       ierr = nf90_get_att(ncid,nf90_global,'data_source',info)
-      if (len(trim(info)) /= 0) then
-        if (index(force_info,info) == 0) then
+      if (ierr == nf90_noerr .and. len_trim(info) /= 0) then
+        if (index(force_info,trim(info)) == 0) then
           frctype = 'TIDES:'
           write(frcstr,'(2A)') trim(adjustl(frctype)),&
           &trim(adjustl(info))

@@ -1,0 +1,1 @@
+In runs with tides, the ``forcing_info`` attribute of output files no longer holds leftover memory after ``TIDES:`` when the tide file has no ``data_source`` attribute: nothing is added then, as for the other forcing files. Before, that entry differed from run to run (seen with gnu). A tide file that has the attribute is named as before.
