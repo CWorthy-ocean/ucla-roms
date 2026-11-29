@@ -88,6 +88,44 @@ def test_implicit_fs_real(implicit_fs_configuration, input_dir, tmp_path, refere
     assert_output_matches_reference(reference_results, "implicit_fs_real", {"physics": pv})
 
 
+@pytest.mark.parametrize("data_source", [None, "TPXO10 atlas v2"], ids=["no_data_source", "data_source"])
+def test_tide_forcing_info(implicit_fs_configuration, input_dir, tmp_path, data_source):
+    """The forcing_info attribute names the tide file's data_source, and nothing else.
+
+    read_tides adds 'TIDES:<data_source>' when the tide file has that global attribute,
+    and nothing when it has none (the suite's tide file has none). Before, it appended
+    whatever its uninitialized buffer held, which differed from run to run. The tides
+    are read at the first step, after the initial history file is written, so only the
+    later files carry the entry: one record per file gives those.
+    """
+    import netCDF4
+
+    nml = implicit_fs_namelist(input_dir)
+    if data_source is not None:
+        # the joined tide file and its per-rank pieces (read without parallel_io), each
+        # with the attribute added
+        for src in input_dir.glob("example_input_tides*.nc"):
+            dst = tmp_path / src.name.replace("example_input_tides", "tides_with_data_source")
+            dst.write_bytes(src.read_bytes())
+            with netCDF4.Dataset(dst, "a") as ds:
+                ds.setncattr("data_source", data_source)
+        nml["FORCING_FILES"]["frcfiles"][-1] = str(tmp_path / "tides_with_data_source.nc")
+    nml["BASIC_OUTPUT_SETTINGS"]["nrpf_his"] = 1
+    implicit_fs_configuration.run(nml, cwd=tmp_path)
+
+    # roms_his.<date>.<rank>.nc; rank 0 records the forcing provenance
+    his = sorted(tmp_path.glob("roms_his.*.nc"))
+    dates = sorted({p.name.split(".")[1] for p in his})
+    assert len(dates) > 1, f"expected history files after the first step, got {[p.name for p in his]}"
+    expected = "" if data_source is None else f"TIDES:{data_source}"
+    for path in his:
+        with xr.open_dataset(path) as ds:
+            info = ds.attrs["forcing_info"]
+        assert all(c.isprintable() for c in info), f"{path.name}: non-printable forcing_info {info!r}"
+        if path.name.split(".")[1] != dates[0] and path.name.endswith(".0.nc"):
+            assert info.strip() == expected, f"{path.name}: forcing_info {info!r}"
+
+
 @pytest.mark.parametrize("fs_nsub, fs_mg_lag", [(1, 4), (2, 3)], ids=["single_step", "two_sub_steps"])
 def test_implicit_fs_exact_restart(implicit_fs_configuration, input_dir, tmp_path, fs_nsub, fs_mg_lag):
     """A restart reproduces the continuous run bit for bit with the implicit free surface.
