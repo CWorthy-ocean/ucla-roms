@@ -326,6 +326,10 @@ Read in every build; without the group, `use_marbl` is `.false.`. The other sett
 | `marbl_timestep` | Desired MARBL timestep (seconds). ROMS solves BGC every `max(1, int(marbl_timestep/dt))` model steps (rounding `marbl_timestep` to that whole multiple of `dt`, max 10800 s); on other steps BGC tracers are advected/diffused but not updated by MARBL. Set `= dt` to update every step. |
 | `use_constant_Fe` | Hold MARBL's dissolved iron (`Fe`) at `constant_Fe_value` at every wet point, from the initial conditions on. MARBL computes with that value, and each step's changes to Fe (MARBL's sources and sinks, iron deposition, transport, boundary and river inputs) are discarded. Default `.false.` |
 | `constant_Fe_value` | Fe concentration imposed when `use_constant_Fe` is on, in Fe's units (mmol/m^3; 1 nM = 1e-3 mmol/m^3). Must be non-negative. Default `3.0e-3` |
+| `groom_negative_tracers` | Before each MARBL step, set the negative values of the tracers in `groom_tracers` to 0 and take the same mass from the positive values of the same column, in proportion to their mass, so column inventories are kept. The mass removed and added per tracer since the last diagnostics line is printed as `GROOM` lines with the step diagnostics. Default `.false.`, which runs bit-for-bit as before |
+| `groom_tracers` | Comma-separated (string) list of the MARBL tracers to groom, up to 40. `""` (the default) grooms `spChl`, `spC`, `spP`, `spFe`, `spCaCO3`, `diatChl`, `diatC`, `diatP`, `diatFe`, `diatSi`, `diazChl`, `diazC`, `diazP`, `diazFe`, `NO3`, `NH4`, `PO4`, `SiO3`, `Fe` and `O2`; names this MARBL configuration lacks are skipped. `DIC`, `ALK`, `DIC_ALT_CO2` and `ALK_ALT_CO2` cannot be groomed |
+| `groom_depth` | Groom, and pay from, only the part of each column shallower than this depth (m); negatives below it are left alone. `0` grooms the whole column. Default `250.0` |
+| `groom_max_debit` | Largest share of the groomed part's positive mass one call may take to pay for its negatives. What the cap does not cover is added (created) and counted in the `GROOM` lines. Default `0.1` |
 
 ### `CDR_FRC_SETTINGS`
 (read by module `cdr_frc.F90`)
