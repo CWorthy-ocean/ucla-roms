@@ -3,7 +3,7 @@
 # running it. Used by CI to keep compile coverage on code paths the pytest
 # suite never builds (e.g. PARALLEL_IO). Also runnable locally:
 #
-#   ROMS_ROOT=/path/to/ucla-roms ci/compile_only.sh /tmp/build KEY [KEY...]
+#   ROMS_ROOT=/path/to/ucla-roms ci/compile_only.sh /tmp/build [KEY...]
 #
 # MARBL and PARALLEL_IO among the keys are not cpp keys: they build with make
 # MARBL=yes and make PIO=yes.
@@ -13,8 +13,8 @@
 # PNETCDFHOME when PARALLEL_IO is among the keys.
 set -euo pipefail
 
-if [ $# -lt 2 ]; then
-    echo "usage: $0 BUILD_DIR CPP_KEY [CPP_KEY...]" >&2
+if [ $# -lt 1 ]; then
+    echo "usage: $0 BUILD_DIR [CPP_KEY...]" >&2
     exit 1
 fi
 
@@ -42,4 +42,4 @@ pio=no
 # default (gnu) applies.
 make -C "$build_dir" BUILD_MODE=test MARBL="$marbl" PIO="$pio" ${COMPILER:+COMPILER="$COMPILER"}
 test -x "$build_dir/roms"
-echo "OK: compiled roms with: $*"
+echo "OK: compiled roms with: ${*:-no keys}"

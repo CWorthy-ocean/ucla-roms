@@ -18,7 +18,6 @@ from ._helpers import (
     ADDITIONAL_FILES,
     BOUNDS_CHECK_FFLAGS,
     CLOSED_BOX,
-    UNIVERSAL_CPP_KEYS,
     ROMSConfiguration,
     assert_run_rejected,
     create_test_namelist_dict,
@@ -37,12 +36,11 @@ MAX_RANKS = 6        # largest tiling of these tests (3x2)
 A_CELL = (8, 24)     # release A's global (i, j)
 A_VOLUME, A_DEPTH, A_VSC = 200.0, 60.0, 5.0
 B_CENTRE = (16.5, 16.5)   # release B's centre in global (i, j) index units
-CPP_KEYS = UNIVERSAL_CPP_KEYS
 
 
 def _box_configuration(tmp_path_factory, name, extra_keys=(), make_args="") -> ROMSConfiguration:
     build_dir = tmp_path_factory.mktemp(name)
-    conf = ROMSConfiguration(cpp_keys=CPP_KEYS + list(extra_keys), location=build_dir)
+    conf = ROMSConfiguration(location=build_dir, cpp_keys=list(extra_keys))
     (build_dir / "ana_grid.h").symlink_to(ADDITIONAL_FILES / "cdr_box_ana_grid.h")
     (build_dir / "ana_init.h").symlink_to(ADDITIONAL_FILES / "cdr_box_ana_init.h")
     conf.compile(make_args)

@@ -249,12 +249,10 @@ contains
         do i=0,nx+1
           if (xr(i,j)>riv_west .and. xr(i,j)<riv_east) then
             ! find 'coastline' masked cells
-# ifdef MASKING
             if (rmask(i,j)==0 .and. rmask(i,j+1)==1) then
               ridx(i,j) = 1
               rfrc(i,j) = 1/riv_cells
             endif
-# endif
           endif
 
 
@@ -409,7 +407,6 @@ contains
 !            write(*,*) 'mynode=',mynode,'i,j',i,j,rflx(i,j),'rflx(i,j)'
           !iriver = floor(rflx(i,j)-1e-5)
           !iriver = ridx(i,j)
-#ifdef MASKING
           faces =  rmask(i-1,j)+rmask(i+1,j)+rmask(i,j-1)+rmask(i,j+1) !! amount of unmasked cells around
           ! Halo cells (outside i0:i1, j0:j1) are validated by the rank
           ! that owns them; reporting them here too would count one bad
@@ -439,7 +436,6 @@ contains
             riv_vflx(i,j+1) = (rfrc(i,j))/faces + 10*ridx(i,j)
             riv_vmask(i,j+1) = 1.0_8
           endif
-#endif
         endif
       enddo
     enddo

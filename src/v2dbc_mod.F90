@@ -53,24 +53,18 @@ contains
             &+cx*vbar(i,jstr+1,kstp)&
             &+vbar_south(i) -hx*(zx-zeta_south(i))&
             &)&
-#   ifdef MASKING
             &*vmask(i,jstr)
-#   endif
           enddo
 
         else if (obc_m2_specified) then
           do i=istr,iend
             vbar(i,jstr,knew)=vbar_south(i)
-#   ifdef MASKING
             vbar(i,jstr,knew)=vbar(i,jstr,knew)*vmask(i,jstr)
-#   endif
           enddo
         else
           do i=istr,iend
             vbar(i,jstr,knew)=vbar(i,jstr+1,knew)&
-#   ifdef MASKING
             &*vmask(i,jstr)
-#   endif
           enddo
         endif
       else
@@ -102,24 +96,18 @@ contains
             &+cx*vbar(i,jend,kstp)&
             &+vbar_north(i) +hx*(zx-zeta_north(i))&
             &)&
-#   ifdef MASKING
             &*vmask(i,jend+1)
-#   endif
           enddo
 
         else if (obc_m2_specified) then
           do i=istr,iend
             vbar(i,jend+1,knew)=vbar_north(i)
-#   ifdef MASKING
             vbar(i,jend+1,knew)=vbar(i,jend+1,knew)*vmask(i,jend+1)
-#   endif
           enddo
         else
           do i=istr,iend
             vbar(i,jend+1,knew)=vbar(i,jend,knew)&
-#   ifdef MASKING
             &*vmask(i,jend+1)
-#   endif
           enddo
         endif
       else
@@ -165,9 +153,7 @@ contains
 
             vbar(istr-1,j,knew)=(1._8-cext)*vbar(istr-1,j,knew)&
             &+cext*vbar_west(j)
-#   ifdef MASKING
             vbar(istr-1,j,knew)=vbar(istr-1,j,knew)*vmask(istr-1,j)
-#   endif
           enddo
         else
           do j=jstrV,jend
@@ -176,9 +162,7 @@ contains
             else
               vbar(istr-1,j,knew)=vbar(istr,j,knew)
             endif
-#   ifdef MASKING
             vbar(istr-1,j,knew)=vbar(istr-1,j,knew)*vmask(istr-1,j)
-#   endif
           enddo
         endif
       else
@@ -186,9 +170,7 @@ contains
         ! Closed BC: free-slip (gamma2=+1)
         do j=J_RANGE               ! ====== ===   no-slip (gamma2=-1)
         vbar(istr-1,j,knew)=gamma2*vbar(istr,j,knew)&
-#  ifdef MASKING
         &*vmask(istr-1,j)
-#  endif
       enddo
 #  undef J_RANGE
       endif
@@ -231,9 +213,7 @@ contains
 
           vbar(iend+1,j,knew)=(1._8-cext)*vbar(iend+1,j,knew)&
           &+cext*vbar_east(j)
-#   ifdef MASKING
           vbar(iend+1,j,knew)=vbar(iend+1,j,knew)*vmask(iend+1,j)
-#   endif
         enddo
       else
         do j=jstrV,jend
@@ -242,9 +222,7 @@ contains
           else
             vbar(iend+1,j,knew)=vbar(iend,j,knew)
           endif
-#   ifdef MASKING
           vbar(iend+1,j,knew)=vbar(iend+1,j,knew)*vmask(iend+1,j)
-#   endif
         enddo
       endif
     else
@@ -252,9 +230,7 @@ contains
       ! Wall: free-slip (gamma2=+1)
       do j=J_RANGE                    ! =====   no-slip (gamma2=-1)
       vbar(iend+1,j,knew)=gamma2*vbar(iend,j,knew)&
-#  ifdef MASKING
       &*vmask(iend+1,j)
-#  endif
     enddo
 #  undef J_RANGE
     endif

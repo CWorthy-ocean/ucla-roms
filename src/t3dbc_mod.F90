@@ -52,14 +52,10 @@ contains
           do j=jstr,jend+1
             grad(istr-1,j)=( t(istr-1,j  ,k,nstp,itrc)&
             &-t(istr-1,j-1,k,nstp,itrc))&
-#   ifdef MASKING
             &*vmask(istr-1,j)
-#   endif
             grad(istr  ,j)=( t(istr  ,j  ,k,nstp,itrc)&
             &-t(istr  ,j-1,k,nstp,itrc))&
-#   ifdef MASKING
             &*vmask(istr,j)
-#   endif
           enddo
           do j=jstr,jend
             cx=-dtfwd*u(istr,j,k,nrhs)*pm(istr-1,j)
@@ -85,19 +81,15 @@ contains
               t(istr-1,j,k,nnew,itrc)=(1._8-cext)*t(istr-1,j,k,nnew,itrc)&
               &+cext*t_west(j,k,itrc)
             endif
-#   ifdef MASKING
             t(istr-1,j,k,nnew,itrc)=t(istr-1,j,k,nnew,itrc)&
             &*rmask(istr-1,j)
-#   endif
           enddo
         enddo
       else
         do k=1,nz
           do j=jstr,jend
             t(istr-1,j,k,nnew,itrc)=t(istr,j,k,nnew,itrc)&
-#   ifdef MASKING
             &*rmask(istr-1,j)
-#   endif
           enddo
         enddo
       endif
@@ -111,14 +103,10 @@ contains
           do j=jstr,jend+1
             grad(iend  ,j)=( t(iend  ,j  ,k,nstp,itrc)&
             &-t(iend  ,j-1,k,nstp,itrc))&
-#   ifdef MASKING
             &*vmask(iend,j)
-#   endif
             grad(iend+1,j)=( t(iend+1,j  ,k,nstp,itrc)&
             &-t(iend+1,j-1,k,nstp,itrc))&
-#   ifdef MASKING
             &*vmask(iend+1,j)
-#   endif
           enddo
           do j=jstr,jend
 
@@ -145,19 +133,15 @@ contains
               t(iend+1,j,k,nnew,itrc)=(1._8-cext)*t(iend+1,j,k,nnew,itrc)&
               &+cext*t_east(j,k,itrc)
             endif
-#   ifdef MASKING
             t(iend+1,j,k,nnew,itrc)=t(iend+1,j,k,nnew,itrc)&
             &*rmask(iend+1,j)
-#   endif
           enddo
         enddo
       else
         do k=1,nz
           do j=jstr,jend
             t(iend+1,j,k,nnew,itrc)=t(iend,j,k,nnew,itrc)&
-#   ifdef MASKING
             &*rmask(iend+1,j)
-#   endif
           enddo
         enddo
       endif
@@ -175,14 +159,10 @@ contains
           do i=istr,iend+1
             grad(i,jstr  )=( t(i  ,jstr  ,k,nstp,itrc)&
             &-t(i-1,jstr  ,k,nstp,itrc))&
-#   ifdef MASKING
             &*umask(i,jstr)
-#   endif
             grad(i,jstr-1)=( t(i  ,jstr-1,k,nstp,itrc)&
             &-t(i-1,jstr-1,k,nstp,itrc))&
-#   ifdef MASKING
             &*umask(i,jstr-1)
-#   endif
           enddo
           do i=istr,iend
             cx=-dtfwd*v(i,jstr,k,nrhs)*pn(i,jstr-1)
@@ -208,19 +188,15 @@ contains
               t(i,jstr-1,k,nnew,itrc)=(1._8-cext)*t(i,jstr-1,k,nnew,itrc)&
               &+cext*t_south(i,k,itrc)
             endif
-#   ifdef MASKING
             t(i,jstr-1,k,nnew,itrc)=t(i,jstr-1,k,nnew,itrc)&
             &*rmask(i,jstr-1)
-#   endif
           enddo
         enddo
       else
         do k=1,nz
           do i=istr,iend
             t(i,jstr-1,k,nnew,itrc)=t(i,jstr,k,nnew,itrc)&
-#   ifdef MASKING
             &*rmask(i,jstr-1)
-#   endif
           enddo
         enddo
       endif
@@ -233,14 +209,10 @@ contains
           do i=istr,iend+1
             grad(i,jend  )=( t(i  ,jend  ,k,nstp,itrc)&
             &-t(i-1,jend  ,k,nstp,itrc))&
-#   ifdef MASKING
             &*umask(i,jend)
-#   endif
             grad(i,jend+1)=( t(i  ,jend+1,k,nstp,itrc)&
             &-t(i-1,jend+1,k,nstp,itrc))&
-#   ifdef MASKING
             &*umask(i,jend+1)
-#   endif
           enddo
           do i=istr,iend
             cx=dtfwd*v(i,jend+1,k,nrhs)*pn(i,jend+1)
@@ -266,19 +238,15 @@ contains
               t(i,jend+1,k,nnew,itrc)=(1._8-cext)*t(i,jend+1,k,nnew,itrc)&
               &+cext*t_north(i,k,itrc)
             endif
-#   ifdef MASKING
             t(i,jend+1,k,nnew,itrc)=t(i,jend+1,k,nnew,itrc)&
             &*rmask(i,jend+1)
-#   endif
           enddo
         enddo
       else
         do k=1,nz
           do i=istr,iend
             t(i,jend+1,k,nnew,itrc)=t(i,jend,k,nnew,itrc)&
-#   ifdef MASKING
             &*rmask(i,jend+1)
-#   endif
           enddo
         enddo
       endif
@@ -293,7 +261,6 @@ contains
 ! corner is/are masked, the use of masked points is avoided.
 
     if (SOUTHERN_EDGE .and. WESTERN_EDGE) then
-#   ifdef MASKING
       cff=rmask(istr,jstr-1)+rmask(istr-1,jstr)
       if (cff > 0._8) then
         cff=1._8/cff
@@ -307,16 +274,9 @@ contains
           t(istr-1,jstr-1,k,nnew,itrc)=0._8
         enddo
       endif
-#   else
-      do k=1,nz
-        t(istr-1,jstr-1,k,nnew,itrc)=0.5_8*( t(istr,jstr-1,k,nnew,&
-        &itrc)+t(istr-1,jstr,k,nnew,itrc))
-      enddo
-#   endif
     endif
 
     if (SOUTHERN_EDGE .and. EASTERN_EDGE) then
-#   ifdef MASKING
       cff=rmask(iend,jstr-1)+rmask(iend+1,jstr)
       if (cff > 0._8) then
         cff=1._8/cff
@@ -330,16 +290,9 @@ contains
           t(iend+1,jstr-1,k,nnew,itrc)=0._8
         enddo
       endif
-#   else
-      do k=1,nz
-        t(iend+1,jstr-1,k,nnew,itrc)=0.5_8*(t(iend,jstr-1,k,nnew,&
-        &itrc)+t(iend+1,jstr,k,nnew,itrc))
-      enddo
-#   endif
     endif
 
     if (NORTHERN_EDGE .and. WESTERN_EDGE) then
-#   ifdef MASKING
       cff=rmask(istr,jend+1)+rmask(istr-1,jend)
       if (cff > 0._8) then
         cff=1._8/cff
@@ -353,16 +306,9 @@ contains
           t(istr-1,jend+1,k,nnew,itrc)=0._8
         enddo
       endif
-#   else
-      do k=1,nz
-        t(istr-1,jend+1,k,nnew,itrc)=0.5_8*( t(istr,jend+1,k,nnew,&
-        &itrc)+t(istr-1,jend,k,nnew,itrc))
-      enddo
-#   endif
     endif
 
     if (NORTHERN_EDGE .and. EASTERN_EDGE) then
-#   ifdef MASKING
       cff=rmask(iend,jend+1)+rmask(iend+1,jend)
       if (cff > 0._8) then
         cff=1._8/cff
@@ -376,12 +322,6 @@ contains
           t(iend+1,jend+1,k,nnew,itrc)=0._8
         enddo
       endif
-#   else
-      do k=1,nz
-        t(iend+1,jend+1,k,nnew,itrc)=0.5_8*( t(iend,jend+1,k,nnew,&
-        &itrc)+t(iend+1,jend,k,nnew,itrc))
-      enddo
-#   endif
     endif
   end subroutine t3dbc_tile
 end module t3dbc_mod

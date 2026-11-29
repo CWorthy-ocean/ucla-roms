@@ -560,9 +560,7 @@ contains
       do k=1,nz
         do i=istrU,iend
           u(i,j,k,nnew)=(u(i,j,k,nnew)-DC(i,0))
-#  ifdef MASKING
           u(i,j,k,nnew)=u(i,j,k,nnew)*umask(i,j)
-#  endif
         enddo
       enddo
       if (diag_uv .and. calc_diag) then
@@ -598,9 +596,7 @@ contains
         do k=1,nz
           do i=istr,iend
             v(i,j,k,nnew)=(v(i,j,k,nnew)-DC(i,0))
-#  ifdef MASKING
             v(i,j,k,nnew)=v(i,j,k,nnew)*vmask(i,j)
-#  endif
           enddo
         enddo       !--> discard DC,CF(:,0)
         if (diag_uv .and. calc_diag) then
@@ -738,9 +734,7 @@ enddo          !--> keep DC(:,0) for later
 do k=nz,1,-1
   do i=IU_RANGE
   u(i,j,k,nnew)=(u(i,j,k,nnew)-FC(i,0))
-# ifdef MASKING
   u(i,j,k,nnew)=u(i,j,k,nnew)*umask(i,j)
-# endif
 !--#define EPSIL 0.125
 !--#define DELTA 0.75
 
@@ -796,9 +790,7 @@ enddo        !--> keep DC(:,0) for later
 do k=nz,1,-1
   do i=IV_RANGE
   v(i,j,k,nnew)=(v(i,j,k,nnew)-FC(i,0))
-# ifdef MASKING
   v(i,j,k,nnew)=v(i,j,k,nnew)*vmask(i,j)
-#endif
 
 ! Daniel add, mask-1  again, remember to check with Yusuke
 !# endif

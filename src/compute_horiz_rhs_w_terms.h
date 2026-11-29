@@ -23,9 +23,7 @@ endif
 do j=jstr,jend
   do i=imin,imax+1
     FX(i,j)=(w(i,j,k,nrhs)-w(i-1,j,k,nrhs))&
-#ifdef MASKING
     &*umask(i,j)
-#endif
   enddo
 enddo
 if (WESTERN_EDGE) then
@@ -74,9 +72,7 @@ endif
 do j=jmin,jmax+1
   do i=istr,iend
     FE(i,j)=(w(i,j,k,nrhs)-w(i,j-1,k,nrhs))&
-#ifdef MASKING
     &*vmask(i,j)
-#endif
   enddo
 enddo
 if (SOUTHERN_EDGE) then

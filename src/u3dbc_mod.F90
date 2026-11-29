@@ -45,13 +45,9 @@ contains
           do k=1,nz                         ! Western edge radiation
             do j=1,ny+1                     ! ======= ==== =========
               grad(1,j)=(u(1,j,k,nstp)-u(1,j-1,k,nstp))&
-#    ifdef MASKING
               &*pmask(1,j)
-#    endif
               grad(2,j)=(u(2,j,k,nstp)-u(2,j-1,k,nstp))&
-#    ifdef MASKING
               &*pmask(2,j)
-#    endif
             enddo
             do j=1,ny
               dft=u(2,j,k,nstp)-u(2,j,k,nnew)
@@ -98,18 +94,14 @@ contains
                 u(istr,j,k,nnew)=(1._8-cext)*u(istr,j,k,nnew)&
                 &+cext*u_west(j,k)
               endif
-#    ifdef MASKING
               u(istr,j,k,nnew)=u(istr,j,k,nnew)*umask(istr,j)
-#    endif
             enddo
           enddo
         else
           do k=1,nz
             do j=jstr,jend
               u(istr,j,k,nnew)=u(istr+1,j,k,nnew)&  ! Gradient: default
-#    ifdef MASKING
               &*umask(istr,j)
-#    endif
             enddo
           enddo
         endif
@@ -129,13 +121,9 @@ contains
           do k=1,nz                            ! Eastern edge radiation
             do j=jstr,jend+1                   ! ======= ==== =========
               grad(iend  ,j)=(u(iend  ,j,k,nstp)-u(iend  ,j-1,k,nstp))&
-#    ifdef MASKING
               &*pmask(iend,j)
-#    endif
               grad(iend+1,j)=(u(iend+1,j,k,nstp)-u(iend+1,j-1,k,nstp))&
-#    ifdef MASKING
               &*pmask(iend+1,j)
-#    endif
             enddo
             do j=jstr,jend
               dft=u(iend,j,k,nstp)-u(iend  ,j,k,nnew)
@@ -181,18 +169,14 @@ contains
                 u(iend+1,j,k,nnew)=(1._8-cext)*u(iend+1,j,k,nnew)&
                 &+cext*u_east(j,k)
               endif
-#    ifdef MASKING
               u(iend+1,j,k,nnew)=u(iend+1,j,k,nnew)*umask(iend+1,j)
-#    endif
             enddo
           enddo
         else
           do k=1,nz
             do j=jstr,jend
               u(iend+1,j,k,nnew)=u(iend,j,k,nnew)&  ! gradient (default)
-#    ifdef MASKING
               &*umask(iend+1,j)
-#    endif
             enddo
           enddo
         endif
@@ -245,18 +229,14 @@ contains
                 u(i,jstr-1,k,nnew)=(1._8-cext)*u(i,jstr-1,k,nnew)&
                 &+cext*u_south(i,k)
               endif
-#    ifdef MASKING
               u(i,jstr-1,k,nnew)=u(i,jstr-1,k,nnew)*umask(i,jstr-1)
-#    endif
             enddo
           enddo
         else
           do k=1,nz
             do i=istrU,iend
               u(i,jstr-1,k,nnew)=u(i,jstr,k,nnew)&  ! gradient (default)
-#    ifdef MASKING
               &*umask(i,jstr-1)
-#    endif
             enddo
           enddo
         endif
@@ -265,9 +245,7 @@ contains
         do k=1,nz                       ! Wall: free-slip (gamma2=+1)
           do i=I_RANGE                  ! =====   no-slip (gamma2=-1)
           u(i,jstr-1,k,nnew)=gamma2*u(i,jstr,k,nnew)&
-#   ifdef MASKING
           &*umask(i,jstr-1)
-#   endif
         enddo
       enddo
 #   undef I_RANGE
@@ -314,18 +292,14 @@ contains
               u(i,jend+1,k,nnew)=(1._8-cext)*u(i,jend+1,k,nnew)&
               &+cext*u_north(i,k)
             endif
-#    ifdef MASKING
             u(i,jend+1,k,nnew)=u(i,jend+1,k,nnew)*umask(i,jend+1)
-#    endif
           enddo
         enddo
       else
         do k=1,nz
           do i=istrU,iend
             u(i,jend+1,k,nnew)=u(i,jend,k,nnew)&  ! gradient (default)
-#    ifdef MASKING
             &*umask(i,jend+1)
-#    endif
           enddo
         enddo
       endif
@@ -334,9 +308,7 @@ contains
       do k=1,nz                        ! Wall: free-slip (gamma2=+1)
         do i=I_RANGE                  ! =====   no-slip (gamma2=-1)
         u(i,jend+1,k,nnew)=gamma2*u(i,jend,k,nnew)&
-#   ifdef MASKING
         &*umask(i,jend+1)
-#   endif
       enddo
     enddo
 #   undef I_RANGE

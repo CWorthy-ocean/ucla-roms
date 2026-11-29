@@ -387,9 +387,7 @@ contains
       do k=1,nz
         do i=istr,iendR
           u(i,j,k,nnew)=(u(i,j,k,nnew)-FC(i,0))& !! removing ubar mismatch from u
-# ifdef MASKING
           &*umask(i,j)
-# endif
           FlxU(i,j,k)=DC(i,k)*( u(i,j,k,nnew))
         enddo
       enddo
@@ -423,9 +421,7 @@ contains
         do k=1,nz
           do i=istrR,iendR
             v(i,j,k,nnew)=(v(i,j,k,nnew)-FC(i,0))&
-# ifdef MASKING
             &*vmask(i,j)
-# endif
             FlxV(i,j,k)=DC(i,k)*( v(i,j,k,nnew))
           enddo
         enddo

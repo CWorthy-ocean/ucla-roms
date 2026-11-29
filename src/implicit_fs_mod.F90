@@ -641,9 +641,7 @@ contains
     &                   zt_avg1, r_d
     use grid, only: h, pm, pn, dn_u, dm_v, fomn
     use grid, only: dndx, dmde, curv_uv_metric
-#ifdef MASKING
     use grid, only: rmask, umask, vmask
-#endif
     use surf_flux, only: swflx
     use pipe_frc, only: pipe_idx, pipe_flx, pipe_source
     use river_frc, only: river_source, nriv_u, riv_u_i, riv_u_j, nriv_v, riv_v_i, riv_v_j,&
@@ -774,9 +772,7 @@ contains
         gam = 0._8
         if (fs_drag_implicit) gam = dts*0.5_8*(r_D(i-1,j)+r_D(i,j))/df
         m = 1._8
-#ifdef MASKING
         m = umask(i,j)
-#endif
         au(i,j) = th*dts*g*dn_u(i,j)*dn_u(i,j)*df*ainv*m/(1._8+gam)
         if (fs_pg_rho) au(i,j) = au(i,j)*fs_rho_fac(h(i-1,j), h(i,j), zeta(i-1,j,ks), zeta(i,j,ks),&
         &                                           rhoS(i-1,j), rhoS(i,j), rhoA(i-1,j), rhoA(i,j))
@@ -801,9 +797,7 @@ contains
         gam = 0._8
         if (fs_drag_implicit) gam = dts*0.5_8*(r_D(i,j-1)+r_D(i,j))/df
         m = 1._8
-#ifdef MASKING
         m = vmask(i,j)
-#endif
         av(i,j) = th*dts*g*dm_v(i,j)*dm_v(i,j)*df*ainv*m/(1._8+gam)
         if (fs_pg_rho) av(i,j) = av(i,j)*fs_rho_fac(h(i,j-1), h(i,j), zeta(i,j-1,ks), zeta(i,j,ks),&
         &                                           rhoS(i,j-1), rhoS(i,j), rhoA(i,j-1), rhoA(i,j))
@@ -868,9 +862,7 @@ contains
       if (obc_west) then
         do j=jstr,jend
           m = 1._8
-#  ifdef MASKING
           m = umask(istr,j)
-#  endif
           df = 0.5_8*(wd(istr-1,j)+wd(istr,j))
           if (obc_m2_specified) then
             ftu(istr,j) = m*(b1*unu(istr,j) + (1._8-b1)*gru(istr,j)&
@@ -896,9 +888,7 @@ contains
       if (obc_east) then
         do j=jstr,jend
           m = 1._8
-#  ifdef MASKING
           m = umask(iend+1,j)
-#  endif
           df = 0.5_8*(wd(iend,j)+wd(iend+1,j))
           if (obc_m2_specified) then
             ftu(iend+1,j) = m*(b1*unu(iend+1,j) + (1._8-b1)*gru(iend+1,j)&
@@ -924,9 +914,7 @@ contains
       if (obc_south) then
         do i=istr,iend
           m = 1._8
-#  ifdef MASKING
           m = vmask(i,jstr)
-#  endif
           df = 0.5_8*(wd(i,jstr-1)+wd(i,jstr))
           if (obc_m2_specified) then
             ftv(i,jstr) = m*(b1*unv(i,jstr) + (1._8-b1)*grv(i,jstr)&
@@ -952,9 +940,7 @@ contains
       if (obc_north) then
         do i=istr,iend
           m = 1._8
-#  ifdef MASKING
           m = vmask(i,jend+1)
-#  endif
           df = 0.5_8*(wd(i,jend)+wd(i,jend+1))
           if (obc_m2_specified) then
             ftv(i,jend+1) = m*(b1*unv(i,jend+1) + (1._8-b1)*grv(i,jend+1)&
@@ -1004,18 +990,14 @@ contains
     do j=jstr-1,jend+1
       do i=istr-1,iend+1
         m = 1._8
-#ifdef MASKING
         m = rmask(i,j)
-#endif
         ar(i,j) = m/(pm(i,j)*pn(i,j))
       enddo
     enddo
     do j=jstr,jend
       do i=istr,iend
         m = 1._8
-#ifdef MASKING
         m = rmask(i,j)
-#endif
         d = ar(i,j) + cu(i,j) + cu(i+1,j) + cv(i,j) + cv(i,j+1) + rb(i,j)
         act(i,j) = 0._8
         if (m > 0._8 .and. d > 0._8) act(i,j) = 1._8
@@ -1155,9 +1137,7 @@ contains
     do j=jstr,jend
       do i=istr,iend
         m = 1._8
-#ifdef MASKING
         m = rmask(i,j)
-#endif
         zn(i,j) = m*( zeta(i,j,ks) - dts*pm(i,j)*pn(i,j)*(fbu(i+1,j)-fbu(i,j)+fbv(i,j+1)-fbv(i,j))&
         &             + dts*qs(i,j) )
       enddo
@@ -1443,9 +1423,7 @@ contains
     use param, only: np_xi, np_eta
     use dimensions, only: inode, jnode
     use ocean_vars, only: zeta
-#ifdef MASKING
     use grid, only: rmask
-#endif
     implicit none
     integer(kind=4), intent(in) :: istr, iend, jstr, jend
     logical, intent(in) :: halo
@@ -1531,9 +1509,7 @@ contains
     subroutine wbc(jj)
       integer(kind=4), intent(in) :: jj
       m = 1._8
-#ifdef MASKING
       m = rmask(istr-1,jj)
-#endif
       if (obc_west .and. .not.obc_m2_specified) then
         zeta(istr-1,jj,kn) = m*(zeta(istr-1,jj,ks) + cxu(istr,jj)*zeta(istr,jj,kn))/(1._8+cxu(istr,jj))
       else
@@ -1543,9 +1519,7 @@ contains
     subroutine ebc(jj)
       integer(kind=4), intent(in) :: jj
       m = 1._8
-#ifdef MASKING
       m = rmask(iend+1,jj)
-#endif
       if (obc_east .and. .not.obc_m2_specified) then
         zeta(iend+1,jj,kn) = m*(zeta(iend+1,jj,ks) + cxu(iend+1,jj)*zeta(iend,jj,kn))/(1._8+cxu(iend+1,jj))
       else
@@ -1555,9 +1529,7 @@ contains
     subroutine sbc(ii)
       integer(kind=4), intent(in) :: ii
       m = 1._8
-#ifdef MASKING
       m = rmask(ii,jstr-1)
-#endif
       if (obc_south .and. .not.obc_m2_specified) then
         zeta(ii,jstr-1,kn) = m*(zeta(ii,jstr-1,ks) + cxv(ii,jstr)*zeta(ii,jstr,kn))/(1._8+cxv(ii,jstr))
       else
@@ -1567,9 +1539,7 @@ contains
     subroutine nbc(ii)
       integer(kind=4), intent(in) :: ii
       m = 1._8
-#ifdef MASKING
       m = rmask(ii,jend+1)
-#endif
       if (obc_north .and. .not.obc_m2_specified) then
         zeta(ii,jend+1,kn) = m*(zeta(ii,jend+1,ks) + cxv(ii,jend+1)*zeta(ii,jend,kn))/(1._8+cxv(ii,jend+1))
       else
@@ -1595,9 +1565,7 @@ contains
     use scalars, only: gamma2
     use ocean_vars, only: ubar, vbar
     use grid, only: pm, pn
-#ifdef MASKING
     use grid, only: umask, vmask
-#endif
     use boundary, only: vbar_west, vbar_east, ubar_south, ubar_north
     implicit none
     integer(kind=4), intent(in) :: istr, iend, jstr, jend, ks, kn
@@ -1619,16 +1587,12 @@ contains
             &  vbar(istr-1,j,ks)-vbar(istr-1,j-1,ks), vbar(istr-1,j+1,ks)-vbar(istr-1,j,ks),&
             &  vbar_west(j), .true.)
           endif
-#  ifdef MASKING
           vbar(istr-1,j,kn) = vbar(istr-1,j,kn)*vmask(istr-1,j)
-#  endif
         enddo
       else
         do j=jstr,jendR
           vbar(istr-1,j,kn) = gamma2*vbar(istr,j,kn)
-#  ifdef MASKING
           vbar(istr-1,j,kn) = vbar(istr-1,j,kn)*vmask(istr-1,j)
-#  endif
         enddo
       endif
     endif
@@ -1646,16 +1610,12 @@ contains
             &  vbar(iend+1,j,ks)-vbar(iend+1,j-1,ks), vbar(iend+1,j+1,ks)-vbar(iend+1,j,ks),&
             &  vbar_east(j), .true.)
           endif
-#  ifdef MASKING
           vbar(iend+1,j,kn) = vbar(iend+1,j,kn)*vmask(iend+1,j)
-#  endif
         enddo
       else
         do j=jstr,jendR
           vbar(iend+1,j,kn) = gamma2*vbar(iend,j,kn)
-#  ifdef MASKING
           vbar(iend+1,j,kn) = vbar(iend+1,j,kn)*vmask(iend+1,j)
-#  endif
         enddo
       endif
     endif
@@ -1673,16 +1633,12 @@ contains
             &  ubar(i,jstr-1,ks)-ubar(i-1,jstr-1,ks), ubar(i+1,jstr-1,ks)-ubar(i,jstr-1,ks),&
             &  ubar_south(i), .true.)
           endif
-#  ifdef MASKING
           ubar(i,jstr-1,kn) = ubar(i,jstr-1,kn)*umask(i,jstr-1)
-#  endif
         enddo
       else
         do i=istr,iendR
           ubar(i,jstr-1,kn) = gamma2*ubar(i,jstr,kn)
-#  ifdef MASKING
           ubar(i,jstr-1,kn) = ubar(i,jstr-1,kn)*umask(i,jstr-1)
-#  endif
         enddo
       endif
     endif
@@ -1700,16 +1656,12 @@ contains
             &  ubar(i,jend+1,ks)-ubar(i-1,jend+1,ks), ubar(i+1,jend+1,ks)-ubar(i,jend+1,ks),&
             &  ubar_north(i), .true.)
           endif
-#  ifdef MASKING
           ubar(i,jend+1,kn) = ubar(i,jend+1,kn)*umask(i,jend+1)
-#  endif
         enddo
       else
         do i=istr,iendR
           ubar(i,jend+1,kn) = gamma2*ubar(i,jend,kn)
-#  ifdef MASKING
           ubar(i,jend+1,kn) = ubar(i,jend+1,kn)*umask(i,jend+1)
-#  endif
         enddo
       endif
     endif
@@ -1775,9 +1727,7 @@ contains
     use dimensions, only: inode, jnode
     use ocean_vars, only: zeta, ubar, vbar
     use grid, only: h, dn_u, dm_v
-#ifdef MASKING
     use grid, only: umask, vmask
-#endif
     use boundary, only: zeta_west, ubar_west, zeta_east, ubar_east,&
     &  zeta_south, vbar_south, zeta_north, vbar_north
     implicit none
@@ -1817,9 +1767,7 @@ contains
       if (WESTERN_EDGE) then
         do j=jstr,jend
           m = 1._8
-#   ifdef MASKING
           m = umask(istr,j)
-#   endif
           if (obc_m2_specified) then
             ubar(istr,j,kn) = m*ubar_west(j)
           else
@@ -1839,9 +1787,7 @@ contains
       if (EASTERN_EDGE) then
         do j=jstr,jend
           m = 1._8
-#   ifdef MASKING
           m = umask(iend+1,j)
-#   endif
           if (obc_m2_specified) then
             ubar(iend+1,j,kn) = m*ubar_east(j)
           else
@@ -1861,9 +1807,7 @@ contains
       if (SOUTHERN_EDGE) then
         do i=istr,iend
           m = 1._8
-#   ifdef MASKING
           m = vmask(i,jstr)
-#   endif
           if (obc_m2_specified) then
             vbar(i,jstr,kn) = m*vbar_south(i)
           else
@@ -1883,9 +1827,7 @@ contains
       if (NORTHERN_EDGE) then
         do i=istr,iend
           m = 1._8
-#   ifdef MASKING
           m = vmask(i,jend+1)
-#   endif
           if (obc_m2_specified) then
             vbar(i,jend+1,kn) = m*vbar_north(i)
           else
@@ -2324,9 +2266,7 @@ contains
     use scalars, only: iic
     use coupling, only: du_avg2, dv_avg2
     use grid, only: pm, pn
-#ifdef MASKING
     use grid, only: rmask
-#endif
     use surf_flux, only: swflx
     use pipe_frc, only: pipe_idx, pipe_flx, pipe_source
     use river_frc, only: river_source, nriv_u, riv_u_i, riv_u_j, nriv_v, riv_v_i, riv_v_j,&
@@ -2336,9 +2276,7 @@ contains
     use scalars, only: knew
     use ocean_vars, only: ubar, vbar
     use coupling, only: du_avg1, dv_avg1
-#ifdef MASKING
     use grid, only: umask, vmask, riv_umask, riv_vmask
-#endif
     implicit none
     integer(kind=4), intent(in) :: istr, iend, jstr, jend
     integer(kind=4) :: i, j, iface, iriv, ierr
@@ -2366,9 +2304,7 @@ contains
     do j=jstr,jend
       do i=istr,iend
         m = 1._8
-#ifdef MASKING
         m = rmask(i,j)
-#endif
         loc(4) = loc(4) + m*swflx(i,j)/(pm(i,j)*pn(i,j))
         if (pipe_source) then
           if (pipe_idx(i,j) > 0._8) loc(3) = loc(3) + pipe_flx(i,j)
@@ -2419,7 +2355,6 @@ contains
         enddo
       endif
     endif
-#ifdef MASKING
     do j=jstr,jend
       do i=istrU,iend
         if (umask(i,j) == 0._8 .and. riv_umask(i,j) == 0._8)&
@@ -2432,7 +2367,6 @@ contains
         &  call wmax(wl(4:6), vbar(i,j,knew), DV_avg1(i,j), DV_avg2(i,j))
       enddo
     enddo
-#endif
     call mpi_allreduce(wl, wg, 6, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
     if (mynode == 0) write(*,'(1x,A,I8,A,3ES10.2,A,3ES10.2)') 'FS_WALL', iic,&
     &  ' closed_edges ubar,DU_avg1,DU_avg2', wg(1:3), ' masked', wg(4:6)

@@ -23,14 +23,6 @@ BOUNDS_CHECK_FFLAGS = (
 )
 
 # --------------------------------------------------------------------------
-# CPP key groups
-# --------------------------------------------------------------------------
-UNIVERSAL_CPP_KEYS = [
-    "MASKING",
-]
-
-
-# --------------------------------------------------------------------------
 # Base namelist
 # --------------------------------------------------------------------------
 _BASE_NAMELIST = nl.read(ROMS_ROOT / "src/namelist.nml")
@@ -105,13 +97,14 @@ class ROMSConfiguration:
     share one compiled binary while keeping their outputs separate.
     """
 
-    def __init__(self, cpp_keys: list[str], location: Path, marbl: bool = False, pio: bool = False):
-        """``marbl`` builds with MARBL (``make MARBL=yes``); runs switch it on with
+    def __init__(self, location: Path, cpp_keys: list[str] | None = None, marbl: bool = False, pio: bool = False):
+        """``cpp_keys`` are written to the case's ``cppdefs.opt`` (none by default: every
+        former template key is now a namelist setting or always on). ``marbl`` builds with MARBL (``make MARBL=yes``); runs switch it on with
         ``use_marbl`` in ``MARBL_BIOGEOCHEMISTRY_SETTINGS``. ``pio`` builds with
         ParallelIO (``make PIO=yes``); runs then set ``parallel_io = .true.`` in
         ``PIO_SETTINGS`` (the template has ``.false.``)."""
         self.location = location
-        self.cpp_keys = cpp_keys
+        self.cpp_keys = list(cpp_keys or [])
         self.marbl = marbl
         self.pio = pio
 

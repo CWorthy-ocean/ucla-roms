@@ -13,9 +13,8 @@
 ! Not keys here: a spherical grid (spherical) and an orthogonal curvilinear
 ! grid (curvgrid) are set in the namelist group GRID_SETTINGS.
 
-! Use land masks for tracer and velocity points to set values to zero
-! Usage notes: It is recommended that this flag is always enabled
-#define MASKING
+! Not a key here: land masking is always on (a grid without land has masks
+! of ones).
 
 !!!!!!!!!!!!!!!!!!!!!!!!! NUMERICAL ALGORITHMS !!!!!!!!!!!!!!!!!!!!!!!!!
 
