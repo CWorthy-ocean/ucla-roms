@@ -6,19 +6,26 @@ or a build option, or was retired with its code. This script carries a case over
 
 Convert (needs the Python package f90nml):
 
-    convert_cppdefs.py cppdefs.opt namelist.nml [-o new.nml] [--force]
+    convert_cppdefs.py cppdefs.opt namelist.nml [-o new.nml] [--since REF] [--force]
 
-reads the case's old cppdefs.opt, from release 0.16.0 or earlier, and its namelist of that
-release, and writes a new namelist (by default
+reads the case's old cppdefs.opt and its namelist, and writes a new namelist (by default
 <namelist>_converted.nml, never over the input) in which every setting that replaced a key
 is set as the old build had it. That includes settings whose default is .true. for a key
 the case did not define (for example eos = 'linear' without NONLIN_EOS, lmd_mixing = .false.
 without LMD_MIXING). Comments and the other values of the namelist are kept. It reports each
 key and what it became, and the build options to use (make MARBL=yes, make PIO=yes). A key
-whose feature was retired stops the conversion (exit 1, no file written) unless --force,
-and so does a case that looks newer than 0.16.0: one whose namelist already has settings that
-replaced keys, or whose cppdefs.opt defines none of the keys every case had then (on such a
-version a missing key no longer meant "off"; delete its cppdefs.opt instead of converting).
+whose feature was retired stops the conversion (exit 1, no file written) unless --force.
+
+By default the case is one of release 0.16.0 or earlier, on which every key decided and a
+key missing from cppdefs.opt meant "off". A case set up on a later ROMS, between 0.16.0 and
+#521, had some keys converted already: give that ROMS with --since, as a ucla-roms pull
+request number (#513) or a commit, and only the keys converted after it are converted (the
+table PRS below lists, for each pull request, the keys it converted or retired). A commit
+that is not in the table is placed by git ancestry when the converter runs in a ucla-roms
+checkout. Without --since, a namelist that already holds settings that replaced keys stops
+the conversion, asking for --since; so does a key defined that ROMS no longer accepted on
+the --since version. When nothing is left to convert, the converter says that cppdefs.opt
+can be deleted.
 
 Check a case directory (used by the case Makefiles before every build; standard library only):
 
@@ -199,6 +206,146 @@ FORMER_KEYS = (set(SWITCHES) | set(MARBL_SWITCHES) | set(PARTNERS) | set(BUILD_O
                | SPECIAL | set(NOOPS) | set(RETIRED)) - STILL_DEFINED
 
 
+# ---------------------------------------------------------------------------------------
+# When each key stopped being a key
+# ---------------------------------------------------------------------------------------
+
+# Release 0.16.0, the last release with cpp keys
+RELEASE_0_16_0 = ("0.16.0", "f83d2ef6cbb0f7391e17dc6eda54673032859db1")
+
+# Keys renamed or retired before 0.16.0: no build of 0.16.0 or later could have them
+BEFORE_0_16_0 = ("CDR_TRACER",)
+
+# Defining these never stopped a build, and has done nothing since #478: harmless on any version
+HARMLESS = {"SOLVE3D", "TIDES", "EXACT_RESTART", "CORR_COUPLED_MODE", "EXTRAP_BAR_FLUXES",
+            "IMPLCT_NO_SLIP_BTTM_BC", "VAR_RHO_2D", "SEA_ICE_NOFLUX", "PARALLEL_FILES",
+            "EXCHANGE", "MPI_SILENT_MODE", "MPI", "DBLEPREC"}
+
+# The pull requests to ucla-roms since 0.16.0, in merge order, per branch: (PR number, the
+# branch's squash-merge commit, the keys it converted into settings or retired). From the
+# merge on, ROMS stopped the build on each of these keys, so a case set up after it has
+# the key's setting in its namelist (or its default) and the key no longer in cppdefs.opt.
+# Every PR of the branch is listed, so that any of them can be given to --since; most
+# have no keys. #521 removed cppdefs.opt itself. The dev branch's PRs are added here by
+# the dev version of this file.
+PRS = {
+    "main": (
+        (475, "8f690674a3e33a002e1f8b4591782cc6c69d6de1", ()),
+        (476, "bf7b5f4d7c91b2bf58168f3166c653ee2c26dcdf", ()),
+        (478, "e283da4d435312b0b20062a6858e279ca08e973a",
+         ("TS_DIF4", "EASTERN_WALL", "WESTERN_WALL", "NORTHERN_WALL", "SOUTHERN_WALL", "MY25_MIXING",
+          "NON_TRADITIONAL", "DIURNAL_SRFLUX", "ALLOW_SINGLE_BLOCK_MODE", "PRINT_TILE_RANGES",
+          "BIO_1ST_USTREAM_TEST", "AKIMA_V", "BBL", "OBC_M2ORLANSKI", "OBC_M3SPECIFIED",
+          "OBC_TSPECIFIED", "ANA_BRY", "TAU_CORRECTION", "TR", "ISWAKE_XXX", "BULK_DIFFERENCE",
+          "INT_AT_W_POINTS", "BIOLOGY_BEC2", "BEC2_DIAG", "DAILYPAR_BEC", "DAILYPAR_PHOTOINHIBITION",
+          "NO3_RESTORE", "Ncycle_SY", "TDEP_REMIN")),
+        (479, "a98cbe46dfa1556cc8e97de7705d16a126f8da64", ("NHMG",)),
+        (484, "87b6e403555349ed6220ec8e7ca639e0b4e3d751",
+         ("SFLX_CORR", "QCORRECTION", "CFLX_CORR", "UV_VIS2", "TS_DIF2", "SPONGE")),
+        (486, "1438200db1b89a98dd00d4d123e2c10e32569f9f",
+         ("SPONGE_TUNE", "DIAGNOSTICS", "CDR_FORCING", "CDR_LITE", "UPSCALING")),
+        (488, "1f80efdf217c8bef1a158176833b5e305ce088c8", ()),
+        (489, "7c529f472238e80ce90e72188c9f2a9d671d5513",
+         ("MARBL_DIAGS", "PCO2AIR_FORCING", "NOX_FORCING", "NHY_FORCING")),
+        (492, "f1f22f42ca5212371128ec1104e72908b15b6e06", ()),
+        (495, "018a971776950037198a10bb522728ca19b2395e",
+         ("LEGACY_ORLANSKI", "OBC_Z2ORLANSKI", "OBC_WSPECIFIED", "W_FRC_BRY", "OBC_WEST", "OBC_EAST",
+          "OBC_SOUTH", "OBC_NORTH", "OBC_M2FLATHER", "OBC_M2SPECIFIED", "OBC_M3ORLANSKI",
+          "OBC_TORLANSKI", "OBC_RAD_NORMAL", "OBC_RAD_NPO", "M3_FRC_BRY", "T_FRC_BRY", "M2_FRC_BRY",
+          "Z_FRC_BRY")),
+        (497, "0b3df786ca8401747c62bf03024c38fff05ee96e", ("EW_PERIODIC", "NS_PERIODIC")),
+        (499, "5e3167eea1558e319787da740ee19664885a1669",
+         ("BULK_FRC", "ANA_SMFLUX", "ANA_STFLUX", "ANA_SSFLUX", "ANA_SRFLUX")),
+        (501, "7f35c876e2bbcb208e976a20a551af85ed6b1b42",
+         ("ANA_GRID", "ANA_INITIAL", "ANA_VMIX", "ANA_PIPES", "ANA_RIVER_USWC", "FILAMENT_IDEAL",
+          "CONST_TRACERS", "PACIFIC", "LINEAR_DRAG_ONLY")),
+        (503, "971d556110135d223a1fac0bc337cc4fd1e84d32", ("SALINITY", "MPI_MASKING")),
+        (505, "7d07af7970f0cd1d5060015600aa2659a0455560", ("MARBL",)),
+        (507, "36abfd6fba7cb6a72cdcaedda1917b108dcea167", ()),
+        (509, "2ab419a7e8ad13611ff2905fb819eeeb04fd9bf3", ("PARALLEL_IO",)),
+        (511, "bad2575e4f34bfb159a2cfa597881b636053dcf0",
+         ("ADV_ISONEUTRAL", "UPSTREAM_TS_LAND_CURV", "PARABOLIC_SPLINES", "AKIMA", "MERGE_OVERLAP",
+          "LMD_DDMIX", "DIAGNOSTICS_NHMG", "NHMGDIAG")),
+        (513, "4227b0722a310accc767242f9c1775beed2c4949", ("NONLIN_EOS", "SPLIT_EOS")),
+        (515, "e20ebfa97e4478ec37d6be3e997ba244bda87911",
+         ("LMD_MIXING", "LMD_KPP", "LMD_BKPP", "LMD_NONLOCAL", "LMD_RIMIX", "LMD_CONVEC")),
+        (517, "1d26b88ea36fc51cd04b242841ec4729e1d00505", ("UV_ADV", "UV_COR", "CURVGRID", "SPHERICAL")),
+        (519, "b9d83b24c267d50905165192a4690d43d5fe9e09", ("MASKING",)),
+        (521, "1e88748a4570cb56ff1263f71aa40ea58222b2b1", ("NEUMANN_UV",)),   # and cppdefs.opt itself
+    ),
+}
+BRANCH = "main"
+
+Since = namedtuple("Since", "label pos given")   # pos: index into PRS[BRANCH]; -1 is 0.16.0
+
+
+def key_pr():
+    """The PR of the branch that converted or retired each key: key -> (index, PR number)."""
+    return {k: (i, n) for i, (n, _, ks) in enumerate(PRS[BRANCH]) for k in ks}
+
+
+def _git(repo, *args):
+    import subprocess
+    try:
+        p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    except OSError:
+        return None
+    return p
+
+
+def resolve_since(value, repo=None):
+    """--since as a Since, or a message saying why it cannot be placed. `value` is 0.16.0, a
+    PR number (#513 or 513) of the branch, or a commit (full or short SHA), placed among the
+    branch's PRs by the table or, in a ucla-roms checkout `repo`, by ancestry."""
+    table = PRS[BRANCH]
+    v = value.strip()
+    if v.lstrip("v") == RELEASE_0_16_0[0]:
+        return Since("release 0.16.0", -1, True), None
+    m = re.fullmatch(r"#?(\d{1,4})", v)
+    if m:
+        n = int(m.group(1))
+        for i, (num, _, _) in enumerate(table):
+            if num == n:
+                return Since(f"#{n}", i, True), None
+        return None, (f"--since {value}: #{n} is not a pull request of ucla-roms {BRANCH} since 0.16.0 that "
+                      f"this converter knows ({', '.join('#' + str(t[0]) for t in table)}); give the "
+                      "commit your case was set up on instead")
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", v):
+        return None, (f"--since {value}: give 0.16.0, a pull request number such as #513, or a "
+                      "commit (a SHA of at least 7 characters)")
+    sha = v.lower()
+    if RELEASE_0_16_0[1].startswith(sha):
+        return Since("release 0.16.0", -1, True), None
+    for i, (num, commit, _) in enumerate(table):
+        if commit.startswith(sha):
+            return Since(f"#{num} ({commit[:8]})", i, True), None
+    # A commit not in the table: place it by ancestry in a ucla-roms checkout
+    ask = (f"--since {value}: commit {sha[:12]} is not in this converter's table of ucla-roms {BRANCH} "
+           "pull requests, and it cannot be placed among them here")
+    if repo is None:
+        return None, ask + " (run the converter from a ucla-roms git checkout); give the number of the " \
+                           "last pull request your case's ROMS included instead"
+    p = _git(repo, "rev-parse", "--verify", "--quiet", sha + "^{commit}")
+    if p is None or p.returncode != 0:
+        return None, ask + f" ({repo} has no such commit); give the number of the last pull request " \
+                           "your case's ROMS included instead"
+    full = p.stdout.strip()
+    def ancestor(a, b):
+        q = _git(repo, "merge-base", "--is-ancestor", a, b)
+        return q is not None and q.returncode == 0
+    if not ancestor(RELEASE_0_16_0[1], full):
+        if ancestor(full, RELEASE_0_16_0[1]):
+            return Since(f"{full[:8]} (before 0.16.0)", -1, True), None
+        return None, ask + f" (it is not on ucla-roms {BRANCH} after 0.16.0); give the number of the last " \
+                           "pull request your case's ROMS included instead"
+    pos = -1
+    for i, (_, commit, _) in enumerate(table):
+        if ancestor(commit, full):
+            pos = i
+    label = f"{full[:8]} (after #{table[pos][0]})" if pos >= 0 else f"{full[:8]} (after 0.16.0)"
+    return Since(label, pos, True), None
+
+
 def replacement_hint(key):
     """One line saying what replaced a former key."""
     if key == "MASKING":
@@ -364,27 +511,41 @@ def _nml_get(nml, group, name):
         return None
 
 
-def convert(defined, nml):
+def convert(defined, nml, since=None):
     """The namelist settings that reproduce an old build with the macros `defined`, for a
-    case whose namelist is `nml` (an f90nml Namelist, or a dict of dicts)."""
+    case whose namelist is `nml` (an f90nml Namelist, or a dict of dicts). `since` (a Since)
+    is the ROMS the case was set up on: only the keys converted after it are converted; by
+    default, release 0.16.0, where every key still decided."""
     r = Result()
     keys = set(defined)
-    marbl = "MARBL" in keys
+    if since is None:
+        since = Since("release 0.16.0", -1, False)
+    prs = key_pr()
+    # The keys that still decided on the case's ROMS: those converted or retired after it
+    active = {k for k, (i, _) in prs.items() if i > since.pos}
+    if "MARBL" in active:
+        marbl = "MARBL" in keys
+    else:   # from #505 on, MARBL is a build option and use_marbl switches it on
+        marbl = bool(_nml_get(nml, "marbl_biogeochemistry_settings", "use_marbl"))
 
     def say(key, text):
         r.lines.append(f"{key:24s} {text}")
 
     for key, s in SWITCHES.items():
+        if key not in active:
+            continue
         on = key in keys
         r.set(s.group, s.name, on)
         say(key, f"{'defined' if on else 'not defined'}: {s.group.upper()} {s.name} = {_fmt(on)}")
     for key, s in MARBL_SWITCHES.items():
-        if not marbl:
+        if not marbl or key not in active:
             continue
         on = key in keys
         r.set(s.group, s.name, on)
         say(key, f"{'defined' if on else 'not defined'}: {s.group.upper()} {s.name} = {_fmt(on)}")
     for key, p in PARTNERS.items():
+        if key not in active:
+            continue
         if key in keys:
             for name in p.names:
                 value = _nml_get(nml, p.group, name)
@@ -409,6 +570,8 @@ def convert(defined, nml):
                     r.remove.setdefault(p.group, []).append(old)
             say(key, f"not defined: {p.group.upper()} {' and '.join(n + ' = .false.' for n in p.names)}")
     for key, b in BUILD_OPTIONS.items():
+        if key not in active:
+            continue
         on = key in keys
         r.set(b.group, b.name, on)
         if on:
@@ -419,14 +582,17 @@ def convert(defined, nml):
 
     # The equation of state
     eos = "nonlinear" if "NONLIN_EOS" in keys else "linear"
-    r.set("numerics_settings", "eos", eos)
-    say("NONLIN_EOS", f"{'defined' if eos == 'nonlinear' else 'not defined'}: NUMERICS_SETTINGS eos = '{eos}'")
+    if "NONLIN_EOS" not in active:
+        eos = None
+    if eos is not None:
+        r.set("numerics_settings", "eos", eos)
+        say("NONLIN_EOS", f"{'defined' if eos == 'nonlinear' else 'not defined'}: NUMERICS_SETTINGS eos = '{eos}'")
     if eos == "linear" and _nml_get(nml, "lin_rho_eos_settings", "tcoef") is None:
         r.warnings.append("eos = 'linear' needs the group LIN_RHO_EOS_SETTINGS (Tcoef, T0, Scoef, S0), "
                           "which the namelist does not have")
 
     # The surface forcing
-    ana = sorted(k for k in ("ANA_SMFLUX", "ANA_STFLUX", "ANA_SSFLUX", "ANA_SRFLUX") if k in keys)
+    ana = [] if "BULK_FRC" not in active else sorted(k for k in ("ANA_SMFLUX", "ANA_STFLUX", "ANA_SSFLUX", "ANA_SRFLUX") if k in keys)
     if ana:
         frc = "none"
         if len(ana) < 4:
@@ -436,35 +602,44 @@ def convert(defined, nml):
         frc = "bulk"
     else:
         frc = "flux"
-    r.set("surf_frc_settings", "surf_frc_type", frc)
-    say("BULK_FRC, ANA_*FLUX", f"SURF_FRC_SETTINGS surf_frc_type = '{frc}'")
+    if "BULK_FRC" in active:
+        r.set("surf_frc_settings", "surf_frc_type", frc)
+        say("BULK_FRC, ANA_*FLUX", f"SURF_FRC_SETTINGS surf_frc_type = '{frc}'")
 
     # The open-boundary schemes
-    if "OBC_M2FLATHER" in keys and "OBC_M2SPECIFIED" in keys:
+    obc = "OBC_M2FLATHER" in active
+    if obc and "OBC_M2FLATHER" in keys and "OBC_M2SPECIFIED" in keys:
         r.errors.append("OBC_M2FLATHER and OBC_M2SPECIFIED are both defined; choose one obc_m2")
     m2 = "flather" if "OBC_M2FLATHER" in keys else "specified" if "OBC_M2SPECIFIED" in keys else "gradient"
     m3 = "orlanski" if "OBC_M3ORLANSKI" in keys else "gradient"
     tt = "orlanski" if "OBC_TORLANSKI" in keys else "gradient"
-    if "OBC_RAD_NORMAL" in keys and "OBC_RAD_NPO" in keys:
+    if obc and "OBC_RAD_NORMAL" in keys and "OBC_RAD_NPO" in keys:
         r.errors.append("OBC_RAD_NORMAL and OBC_RAD_NPO are both defined; choose one obc_rad")
     rad = "normal" if "OBC_RAD_NORMAL" in keys else "npo" if "OBC_RAD_NPO" in keys else "oblique"
     for name, value in (("obc_m2", m2), ("obc_m3", m3), ("obc_t", tt), ("obc_rad", rad)):
-        r.set("open_boundary_settings", name, value)
-    say("OBC_M2*, M3*, T*, RAD*", f"OPEN_BOUNDARY_SETTINGS obc_m2 = '{m2}', obc_m3 = '{m3}', "
+        if obc:
+            r.set("open_boundary_settings", name, value)
+    if obc:
+        say("OBC_M2*, M3*, T*, RAD*", f"OPEN_BOUNDARY_SETTINGS obc_m2 = '{m2}', obc_m3 = '{m3}', "
         f"obc_t = '{tt}', obc_rad = '{rad}'")
 
     # The sponge profile
     profile = "cosine" if "PACIFIC" in keys else "linear"
-    r.set("v_sponge_settings", "sponge_profile", profile)
-    say("PACIFIC", f"V_SPONGE_SETTINGS sponge_profile = '{profile}'")
+    if "PACIFIC" in active:
+        r.set("v_sponge_settings", "sponge_profile", profile)
+        say("PACIFIC", f"V_SPONGE_SETTINGS sponge_profile = '{profile}'")
 
     # Lateral viscosity and diffusion
-    if "UV_VIS2" not in keys:
+    if "UV_VIS2" not in active:
+        pass
+    elif "UV_VIS2" not in keys:
         r.set("lateral_visc_settings", "visc2", 0.0)
         say("UV_VIS2", "not defined: LATERAL_VISC_SETTINGS visc2 = 0.0 (the boundary sponge still acts)")
     else:
         say("UV_VIS2", "defined: LATERAL_VISC_SETTINGS visc2 as the namelist has it")
-    if "TS_DIF2" not in keys:
+    if "TS_DIF2" not in active:
+        pass
+    elif "TS_DIF2" not in keys:
         tnu2 = _nml_get(nml, "tracer_diff2", "tnu2")
         if tnu2 is None:
             say("TS_DIF2", "not defined: the namelist sets no tnu2, whose default is 0")
@@ -476,7 +651,9 @@ def convert(defined, nml):
         say("TS_DIF2", "defined: TRACER_DIFF2 tnu2 as the namelist has it")
 
     # CDR_LITE tracers
-    if "CDR_LITE" not in keys:
+    if "CDR_LITE" not in active:
+        pass
+    elif "CDR_LITE" not in keys:
         for name in ("nt_cdr_oae", "nt_cdr_dor"):
             r.set("param_settings", name, 0)
         say("CDR_LITE", "not defined: PARAM_SETTINGS nt_cdr_oae = 0, nt_cdr_dor = 0")
@@ -489,7 +666,9 @@ def convert(defined, nml):
         say("CDR_LITE", "defined: PARAM_SETTINGS nt_cdr_oae and nt_cdr_dor as the namelist has them")
 
     # MARBL diagnostics
-    if marbl and "MARBL_DIAGS" not in keys:
+    if "MARBL_DIAGS" not in active:
+        pass
+    elif marbl and "MARBL_DIAGS" not in keys:
         for name in ("wrt_bgc_dia_his", "wrt_bgc_dia_avg"):
             r.set("bgc_settings", name, False)
         say("MARBL_DIAGS", "not defined: BGC_SETTINGS wrt_bgc_dia_his = wrt_bgc_dia_avg = .false.")
@@ -497,7 +676,10 @@ def convert(defined, nml):
         say("MARBL_DIAGS", "defined: BGC_SETTINGS wrt_bgc_dia_his and wrt_bgc_dia_avg as the namelist has them")
 
     # Combinations the namelist checks
-    if "ANA_VMIX" in keys and "LMD_MIXING" in keys:
+    if "MASKING" in active and "MASKING" not in keys:
+        say("MASKING", "not defined: land masking is always on now (a build without MASKING no longer "
+            "compiled on recent versions)")
+    if "ANA_VMIX" in keys and "LMD_MIXING" in keys and {"ANA_VMIX", "LMD_MIXING"} <= active:
         r.errors.append("ANA_VMIX and LMD_MIXING are both defined: ana_vmix needs lmd_mixing = .false.")
 
     # A case newer than release 0.16.0: its namelist already has settings that replaced keys
@@ -510,20 +692,33 @@ def convert(defined, nml):
                     ("bgc_settings", "wrt_bgc_dia_his"), ("bgc_settings", "wrt_bgc_dia_avg")})
     newer = sorted(f"{g.upper()} {n}" for g, vals in r.settings.items() for n in vals
                    if (g, n) not in old_names and _nml_get(nml, g, n) is not None)
-    if newer:
+    if newer and not since.given:
         r.errors.append("the namelist already has settings that replaced cpp keys (" + ", ".join(newer)
-                        + "): it was written for a ROMS newer than release 0.16.0, whose cppdefs.opt no "
-                        "longer decided them. If so, do not convert: delete cppdefs.opt (the namelist "
-                        "already holds the settings, and the defaults apply to the rest).")
-    if not (keys & CORE_KEYS):
-        r.errors.append("the cppdefs.opt defines none of " + ", ".join(sorted(CORE_KEYS)) + ", which every "
-                        "case of release 0.16.0 had: it looks like the file of a later ROMS, whose keys had "
-                        "already become settings. Converting it would switch these features off. If so, "
-                        "delete cppdefs.opt instead.")
+                        + "): the case was set up on a ROMS newer than release 0.16.0, on which some keys "
+                        "of cppdefs.opt no longer decided. Give that ROMS with --since <the commit or the "
+                        "number of the last pull request it included>, so that only the keys that still "
+                        "decided are converted.")
+    elif newer:
+        r.errors.append("the namelist already has settings that replaced cpp keys after " + since.label
+                        + " (" + ", ".join(newer) + "): the case was set up on a later ROMS than --since "
+                        "says. Give a later --since.")
+    core = CORE_KEYS & active
+    if core and not (keys & core):
+        r.errors.append("the cppdefs.opt defines none of " + ", ".join(sorted(core)) + ", which every case "
+                        f"of {since.label} had: the case looks newer. Converting it would switch these "
+                        "features off. Give the ROMS the case was set up on with --since <commit or pull "
+                        "request>.")
+    if since.pos >= 0 and since.pos >= len(PRS[BRANCH]) - 1:
+        r.errors.append(f"a case set up after #{PRS[BRANCH][-1][0]} has no cppdefs.opt: there is nothing to "
+                        "convert")
 
     # Keys with nothing to set, retired keys, and the rest
     for key in sorted(keys):
-        if key in NOOPS:
+        if key in prs and key not in active or key in BEFORE_0_16_0 and since.pos >= 0:
+            when = f"#{prs[key][1]}" if key in prs else "before 0.16.0"
+            r.errors.append(f"{key} is defined, but ROMS stopped the build on it from {when} on, so a case "
+                            f"set up on {since.label} cannot have had it: is --since right?")
+        elif key in NOOPS:
             say(key, f"defined: nothing to set now ({NOOPS[key].reason})")
         elif key in RETIRED:
             r.errors.append(f"{key} was retired ({RETIRED[key].reason}); a build can no longer have it")
@@ -610,6 +805,10 @@ def main(argv=None):
     ap.add_argument("--force", action="store_true",
                     help="write the new namelist even if a key cannot be converted")
     ap.add_argument("--overwrite", action="store_true", help="replace an existing output file")
+    ap.add_argument("--since", metavar="REF",
+                    help="the ROMS the case was set up on, if newer than release 0.16.0: a pull request "
+                         "number of ucla-roms (#513 or 513) or a commit; only the keys converted after it "
+                         "are converted (default: 0.16.0)")
     ap.add_argument("--check-case", type=Path, metavar="DIR",
                     help="check a case directory before a build (used by the case Makefiles)")
     a = ap.parse_args(argv)
@@ -628,6 +827,15 @@ def main(argv=None):
     if out.exists() and not a.overwrite:
         ap.error(f"{out} exists; give another -o, or --overwrite")
 
+    since = None
+    if a.since is not None:
+        repo = Path(__file__).resolve().parent.parent
+        p = _git(repo, "rev-parse", "--is-inside-work-tree")
+        since, problem = resolve_since(a.since, repo if p is not None and p.returncode == 0 else None)
+        if problem:
+            print(f"ERROR: {problem}", file=sys.stderr)
+            return 1
+
     warnings = []
     defined = read_cppdefs(a.cppdefs, warnings.append)
     try:
@@ -635,9 +843,11 @@ def main(argv=None):
     except ImportError:
         sys.exit("convert_cppdefs.py needs the Python package f90nml (conda install -c conda-forge f90nml)")
     nml = f90nml.read(str(a.namelist))
-    result = convert(defined, nml)
+    result = convert(defined, nml, since)
     result.warnings[:0] = warnings
 
+    if since is not None:
+        print(f"The case was set up on {since.label}: only the keys converted after it are converted.")
     print(f"Keys of {a.cppdefs} and the settings that replace them:")
     for line in result.lines:
         print("  " + line)
@@ -648,6 +858,10 @@ def main(argv=None):
     if result.errors and not a.force:
         print("No namelist written: fix the errors above, or give --force.", file=sys.stderr)
         return 1
+    if not result.settings and not result.remove and not result.errors:
+        print(f"Nothing to convert: no key of {a.cppdefs} still decided anything on {since.label if since else 'release 0.16.0'}, so the "
+              "namelist needs no change. Delete cppdefs.opt from the case directory.")
+        return 0
     write_namelist(a.namelist, out, result)
     print(f"Wrote {out}.")
     opts = " ".join(result.build_options)
