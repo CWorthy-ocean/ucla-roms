@@ -30,11 +30,6 @@ module cpp_keys_mod
 #endif
 
   ! (e) Inner-loop numerics: change expressions inside the computational loops.
-#ifdef MASKING
-  logical, parameter, public :: key_masking = .true.
-#else
-  logical, parameter, public :: key_masking = .false.
-#endif
 #ifdef NEUMANN_UV
   logical, parameter, public :: key_neumann_uv = .true.
 #else

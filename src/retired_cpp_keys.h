@@ -324,3 +324,6 @@
 #ifdef SPHERICAL
 # error "CPP key SPHERICAL was removed: a spherical grid (longitudes and latitudes) is now spherical = .true. (the default) in the namelist group GRID_SETTINGS; remove SPHERICAL from cppdefs.opt. A case built without it must set spherical = .false."
 #endif
+#ifdef MASKING
+# error "CPP key MASKING was removed: land masking is now always on (a grid without land has masks of ones); remove MASKING from cppdefs.opt"
+#endif

@@ -11,11 +11,7 @@ This section has no keys now. The model is always three-dimensional, and tidal f
 
 ### `GRID OPTIONS`
 
-This switch controls the masking of the model grid. Its geometry, a spherical grid (`spherical`) and an orthogonal curvilinear grid (`curvgrid`), is set at run time in [`GRID_SETTINGS`](runtime_settings.md#grid_settings).
-
-| Switch | Description | Default | Usage notes |
-|--------|-------------|---------|-------------|
-| `MASKING` | Use land masks for tracer and velocity points to set values to zero | enabled | Required; the model does not compile without it |
+This section has no keys now. Land masking is always on: ROMS reads the land mask `mask_rho` from the grid file (a grid without land has masks of ones), and an analytical grid's `ana_grid.h` may set `rmask`, which starts as all ones. The grid's geometry, a spherical grid (`spherical`) and an orthogonal curvilinear grid (`curvgrid`), is set at run time in [`GRID_SETTINGS`](runtime_settings.md#grid_settings).
 
 ### `NUMERICAL ALGORITHMS`
 
@@ -123,5 +119,6 @@ These keys are no longer keys because the namelist now decides what they decided
 | `UV_COR` | `uv_cor` in [`NUMERICS_SETTINGS`](runtime_settings.md#numerics_settings) (default `.true.`); a case built without the key must now set `uv_cor = .false.` |
 | `CURVGRID` | `curvgrid` in [`GRID_SETTINGS`](runtime_settings.md#grid_settings) (default `.true.`); a case built without the key must now set `curvgrid = .false.` |
 | `SPHERICAL` | `spherical` in [`GRID_SETTINGS`](runtime_settings.md#grid_settings) (default `.true.`); a case built without the key must now set `spherical = .false.` |
+| `MASKING` | None: land masking is always on. A case's own `ana_*.h` may keep its `#ifdef MASKING` blocks, which still compile in |
 
 `NHMG` is no longer a key either, but its code stays: the non-hydrostatic solver (the NHMG library in `NHMG/src`) is now compiled and linked into every build, and the namelist key `nhmg` in the optional group [`NHMG_SETTINGS`](runtime_settings.md#nhmg_settings) switches it on at run time. A `cppdefs.opt` that defines `NHMG` stops the build with an error saying so; delete the line (`#undef NHMG` is harmless). The library is no longer built separately with `make nhmg`.

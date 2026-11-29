@@ -178,9 +178,7 @@ contains
         endif
 
 
-#ifdef MASKING
         zeta_new(i,j)=zeta_new(i,j)*rmask(i,j) ! not sure this is needed
-#endif
         Dnew(i,j)=zeta_new(i,j)+h(i,j)
 
         zwrk(i,j)=bkw_new*zeta_new(i,j) +bkw*zeta(i,j,kstp)&
@@ -397,9 +395,7 @@ contains
 !<<     &     +cff*iA_u(i,j)
         &*(rubar(i,j)+rufrc(i,j))&
         &)&
-#ifdef MASKING
         &*umask(i,j)
-#endif
         ubar(i,j,knew)=DUnew/( Dnew(i,j)+Dnew(i-1,j)&
         &)
 
@@ -414,9 +410,7 @@ contains
 !<<     &     +cff*iA_v(i,j)
         &*(rvbar(i,j)+rvfrc(i,j))&
         &)&
-#ifdef MASKING
         &*vmask(i,j)
-#endif
         vbar(i,j,knew)=DVnew/( Dnew(i,j)+Dnew(i,j-1)&
         &)
 

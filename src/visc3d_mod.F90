@@ -53,9 +53,7 @@ contains
     use scalars, only: dt, nz, nstp
     use imex_igw, only: imex_on, imex_mix_split, imex_solver_enabled
     use scalars, only: gamma2
-#ifdef MASKING
     use grid, only: umask, vmask
-#endif
     use diagnostics, only: calc_diag, udiag, vdiag,&
     &dxdyi_u, dxdyi_v, ihmix, diag_uv
     implicit none
@@ -131,20 +129,16 @@ contains
         do j=jstr-1,jend+1
           do i=istrU-1,iend+1
             Uk(i,j)=u(i,j,k,indx)/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))-dUb(i,j)
-#  ifdef MASKING
             ! land faces: u(indx) is not masked before step3d_uv2 and carries the
             ! explicit rhs there (pressure gradient against the land cell's T = S = 0,
             ! Coriolis, advection); stock's u(nstp) is masked, so the stress sees 0
             Uk(i,j)=Uk(i,j)*umask(i,j)
-#  endif
           enddo
         enddo
         do j=jstrV-1,jend+1
           do i=istr-1,iend+1
             Vk(i,j)=v(i,j,k,indx)/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))-dVb(i,j)
-#  ifdef MASKING
             Vk(i,j)=Vk(i,j)*vmask(i,j)
-#  endif
           enddo
         enddo
         if (WESTERN_EDGE) then
@@ -156,9 +150,7 @@ contains
               Vk(istr-1,j)=v(istr-1,j,k,nstp)
             else
               Vk(istr-1,j)=gamma2*Vk(istr,j)
-#   ifdef MASKING
               Vk(istr-1,j)=Vk(istr-1,j)*vmask(istr-1,j)
-#   endif
             endif
           enddo
         endif
@@ -171,9 +163,7 @@ contains
               Vk(iend+1,j)=v(iend+1,j,k,nstp)
             else
               Vk(iend+1,j)=gamma2*Vk(iend,j)
-#   ifdef MASKING
               Vk(iend+1,j)=Vk(iend+1,j)*vmask(iend+1,j)
-#   endif
             endif
           enddo
         endif
@@ -186,9 +176,7 @@ contains
               Uk(i,jstr-1)=u(i,jstr-1,k,nstp)
             else
               Uk(i,jstr-1)=gamma2*Uk(i,jstr)
-#   ifdef MASKING
               Uk(i,jstr-1)=Uk(i,jstr-1)*umask(i,jstr-1)
-#   endif
             endif
           enddo
         endif
@@ -201,9 +189,7 @@ contains
               Uk(i,jend+1)=u(i,jend+1,k,nstp)
             else
               Uk(i,jend+1)=gamma2*Uk(i,jend)
-#   ifdef MASKING
               Uk(i,jend+1)=Uk(i,jend+1)*umask(i,jend+1)
-#   endif
             endif
           enddo
         endif
@@ -367,18 +353,14 @@ contains
           do i=istrU-1,iend+1
             UFx(i,j)=0.5_8*(z_r(i,j,k+1)-z_r(i-1,j,k+1))&
             &*(pm(i-1,j)+pm(i,j))&
-# ifdef MASKING
             &*umask(i,j)
-# endif
           enddo
         enddo
         do j=jstrV-1,jend+1
           do i=istr-1,iend+1
             VFe(i,j)=0.5_8*(z_r(i,j,k+1)-z_r(i,j-1,k+1))&
             &*(pn(i,j-1)+pn(i,j))&
-# ifdef MASKING
             &*vmask(i,j)
-# endif
           enddo
         enddo
         do j=jstrV-1,jend
@@ -386,15 +368,11 @@ contains
             dnUdx(i,j,k2)=0.5_8*pm(i,j)*(&
             &(pn(i  ,j)+pn(i+1,j))*u(i+1,j,k+1,nstp)&
             &-(pn(i-1,j)+pn(i  ,j))*u(i  ,j,k+1,nstp))&
-# ifdef MASKING
             &*rmask(i,j)
-# endif
             dmVde(i,j,k2)=0.5_8*pn(i,j)*(&
             &(pm(i,j  )+pm(i,j+1))*v(i,j+1,k+1,nstp)&
             &-(pm(i,j-1)+pm(i,j  ))*v(i,j  ,k+1,nstp))&
-# ifdef MASKING
             &*rmask(i,j)
-# endif
             dZdx_r(i,j,k2)=0.5_8*(UFx(i,j)+UFx(i+1,j))
             dZde_r(i,j,k2)=0.5_8*(VFe(i,j)+VFe(i,j+1))
           enddo
@@ -405,16 +383,12 @@ contains
             &+pn(i-1,j-1))&
             &*( (pm(i-1,j  )+pm(i,j  ))*u(i,j  ,k+1,nstp)&
             &-(pm(i-1,j-1)+pm(i,j-1))*u(i,j-1,k+1,nstp))&
-# ifdef MASKING
             &*pmask(i,j)
-# endif
             dnVdx(i,j,k2)=0.125_8*(pm(i,j)+pm(i-1,j)+pm(i,j-1)&
             &+pm(i-1,j-1))&
             &*( (pn(i  ,j-1)+pn(i  ,j))*v(i  ,j,k+1,nstp)&
             &-(pn(i-1,j-1)+pn(i-1,j))*v(i-1,j,k+1,nstp))&
-# ifdef MASKING
             &*pmask(i,j)
-# endif
             dZde_p(i,j,k2)=0.5_8*(VFe(i-1,j)+VFe(i,j))
             dZdx_p(i,j,k2)=0.5_8*(UFx(i,j-1)+UFx(i,j))
           enddo
@@ -478,9 +452,7 @@ contains
             &min(dZde_r(i,j,k1),0._8)*(dVdz(i,j,k1)+dVdz(i,j+1,k2))&
             &+max(dZde_r(i,j,k1),0._8)*(dVdz(i,j,k2)+dVdz(i,j+1,k1))&
             &)))&
-# ifdef MASKING
             &*rmask(i,j)
-# endif
             UFx(i,j)=dn_r(i,j)*dn_r(i,j)*cff
             VFe(i,j)=dm_r(i,j)*dm_r(i,j)*cff
           enddo
@@ -499,9 +471,7 @@ contains
             &*( min(dZde_p(i,j,k1),0._8)*(dUdz(i,j-1,k1)+dUdz(i,j,k2))&
             &+max(dZde_p(i,j,k1),0._8)*(dUdz(i,j-1,k2)+dUdz(i,j,k1))&
             &)))&
-# ifdef MASKING
             &*pmask(i,j)
-# endif
             UFe(i,j)=dm_p(i,j)*dm_p(i,j)*cff
             VFx(i,j)=dn_p(i,j)*dn_p(i,j)*cff
           enddo

@@ -247,9 +247,7 @@ if (kbls(i) > 0) then
 else
   hbl(i,j)=z_w(i,j,nz)-z_w(i,j,0)
 endif
-#   ifdef MASKING
 hbl(i,j)=hbl(i,j)*rmask(i,j)
-#   endif
 enddo
 #   undef swdk_r
 #  endif   /* KPP_SURF */
@@ -277,9 +275,7 @@ if (kbbl(i) > 0) then
 else
   bbl(i,j)=z_w(i,j,nz)-z_w(i,j,0) ! total depth
 endif
-#   ifdef MASKING
 bbl(i,j)=bbl(i,j)*rmask(i,j)
-#   endif
 enddo     !--> discard FC, Cr and kbbl
 #  endif   /* KPP_BOT */
 
@@ -460,9 +456,7 @@ do j=jstr,jend   !--> restart j-loop till the very end
 
 
   do i=istr,iend
-# ifdef MASKING
     if (rmask(i,j) > 0.5_8) then
-# endif
       if (FIRST_TIME_STEP) then
         do k=0,nz
           Akv(i,j,k)=Kv(i,j,k)
@@ -480,7 +474,6 @@ do j=jstr,jend   !--> restart j-loop till the very end
         enddo
 
       endif  !<-- FIRST_TIME_STEP
-# ifdef MASKING
     else
       do k=0,nz
         Akv(i,j,k)=0._8
@@ -488,7 +481,6 @@ do j=jstr,jend   !--> restart j-loop till the very end
         if (with_salt) Akt(i,j,k,isalt)=0._8
       enddo
     endif
-# endif
   enddo
 enddo
 

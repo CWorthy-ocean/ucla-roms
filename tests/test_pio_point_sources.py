@@ -29,16 +29,14 @@ import xarray as xr
 from ._assertions import assert_output_matches_reference
 from ._helpers import (
     CLOSED_BOX,
-    UNIVERSAL_CPP_KEYS,
     ROMSConfiguration,
     create_test_namelist_dict,
     join_output,
     summarize_output,
 )
 
-# a realistic grid (spherical, curvgrid, uv_adv and uv_cor at their default .true.); all sides
-# are closed (CLOSED_BOX)
-CPP_KEYS = UNIVERSAL_CPP_KEYS
+# a realistic grid (spherical, curvgrid, uv_adv and uv_cor at their default .true.; masking is
+# always on); all sides are closed (CLOSED_BOX)
 # Joined inputs, copied to classic netCDF for the parallel_io build: PIO reads them through PnetCDF.
 PIO_INPUTS = [
     "example_input_grid.nc",
@@ -101,7 +99,6 @@ def _run(build: str, sources_inputs, input_dir, tmp_path_factory) -> tuple[Path,
     """Compile and run one build; return the run directory and its log."""
     pio = build == "parallel_io"
     conf = ROMSConfiguration(
-        cpp_keys=CPP_KEYS,
         location=tmp_path_factory.mktemp(f"sources_build_{build}"),
         pio=pio,
     )

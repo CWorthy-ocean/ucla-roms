@@ -1852,9 +1852,7 @@ contains
     use scalars, only: g, rho0, iic
     use ocean_vars, only: hz, flxu, flxv, we, wi
     use grid, only: pm, pn
-#  ifdef MASKING
     use grid, only: umask, vmask
-#  endif
     use roms_mpi, only: exchange_xxx
     use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_sum, mpi_max
     implicit none
@@ -2038,9 +2036,7 @@ contains
         enddo
         do kk=1,nz
           mk = 1._8
-#  ifdef MASKING
           mk = umask(ii,jj)
-#  endif
           fus(ii,kk) = FlxU(ii,jj,kk)*mk
           fur(ii,kk) = 0._8
           if (cx(ii,jj) > 0._8) fur(ii,kk) = FlxU(ii,jj,kk) - 0.5_8*(Hz(ii,jj,kk)+Hz(ii-1,jj,kk))*sf*rshu(ii,jj)
@@ -2063,27 +2059,21 @@ contains
       if (e_edge) ib = ib1+1
       do ii=ia,ib                           ! masked differences at the faces
         mk = 1._8
-#  ifdef MASKING
         mk = umask(ii,jj)
-#  endif
         dd(ii) = (q(ii,jj,kk) - q(ii-1,jj,kk))*mk
       enddo
       if (w_edge) dd(ib0-1) = dd(ib0)
       if (e_edge) dd(ib1+2) = dd(ib1+1)
-#  ifdef MASKING
       if (upstream_ts_land_curv) then       ! two copies of the loop: no test inside
         do ii=ib0-1,ib1+1                   ! curvature at the cells
           cv(ii) = dd(ii+1) - dd(ii)
           cv(ii) = cv(ii)*umask(ii,jj)*umask(ii+1,jj)
         enddo
       else
-#  endif
       do ii=ib0-1,ib1+1                     ! curvature at the cells
         cv(ii) = dd(ii+1) - dd(ii)
       enddo
-#  ifdef MASKING
       end if
-#  endif
       do ii=ib0,ib1+1
         fx(ii) = 0.5_8*(q(ii,jj,kk)+q(ii-1,jj,kk))*f(ii) - c6*( cv(ii-1)*max(f(ii),0._8) + cv(ii)*min(f(ii),0._8) )
       enddo
@@ -2106,9 +2096,7 @@ contains
         enddo
         do kk=1,nz
           mk = 1._8
-#  ifdef MASKING
           mk = vmask(ii,jf)
-#  endif
           fvs(ii,kk,sl) = FlxV(ii,jf,kk)*mk
           fvr(ii,kk,sl) = 0._8
           if (cy(ii,jf) > 0._8) fvr(ii,kk,sl) = FlxV(ii,jf,kk) - 0.5_8*(Hz(ii,jf,kk)+Hz(ii,jf-1,kk))*sf*rshv(ii,jf)
@@ -2133,19 +2121,15 @@ contains
       integer(kind=4), intent(in) :: ii, jf, jm, jp, kk
       real(kind=8) :: fe, m0, mmm, mmp, d0, dm, dp, cl, cr
       m0 = 1._8 ; mmm = 1._8 ; mmp = 1._8
-#  ifdef MASKING
       m0 = vmask(ii,jf) ; mmm = vmask(ii,jm) ; mmp = vmask(ii,jp)
-#  endif
       d0 = (q(ii,jf,kk) - q(ii,jf-1,kk))*m0
       dm = (q(ii,jm,kk) - q(ii,jm-1,kk))*mmm
       dp = (q(ii,jp,kk) - q(ii,jp-1,kk))*mmp
       cl = d0 - dm                          ! curvature at cell jf-1
       cr = dp - d0                          ! curvature at cell jf
-#  ifdef MASKING
       if (upstream_ts_land_curv) then
         cl = cl*vmask(ii,jf-1)*m0 ; cr = cr*m0*vmask(ii,jf+1)
       end if
-#  endif
       fe = 0.5_8*(q(ii,jf,kk)+q(ii,jf-1,kk))*ff - c6*( cl*max(ff,0._8) + cr*min(ff,0._8) )
       if (obc_south) then
         if (s_edge .and. jf == jb0) fe = fe + 0.5_8*(q(ii,jb0-1,kk)-q(ii,jb0,kk))*max(ff,0._8)
@@ -2187,9 +2171,7 @@ contains
     !DIR$ ATTRIBUTES NOINLINE :: imex_correct_fused
     use param, only: lm, mm, nz
     use grid, only: dm_u, dn_v
-# ifdef MASKING
     use grid, only: umask, vmask
-# endif
     use ocean_vars, only: u, v, hz
     use scalars, only: nnew
     implicit none
@@ -2230,9 +2212,7 @@ contains
         do i=iu0,ib1
           fm = merge(1._8, 0._8, cxo(i,j) > 0._8)
           du = -tdt*fm*(g(i,k) - sg(i))/dm_u(i,j)
-# ifdef MASKING
           du = du*umask(i,j)
-# endif
           if (pred) then
             u(i,j,k,nnew) = u(i,j,k,nnew) + du
           else
@@ -2260,9 +2240,7 @@ contains
           do i=ib0,ib1
             fm = merge(1._8, 0._8, cyo(i,j) > 0._8)
             du = -tdt*fm*(g(i,k) - sg(i))/dn_v(i,j)
-# ifdef MASKING
             du = du*vmask(i,j)
-# endif
             if (pred) then
               v(i,j,k,nnew) = v(i,j,k,nnew) + du
             else
@@ -2390,9 +2368,7 @@ contains
     use param, only: ieast, iwest, jnorth, jsouth, np_xi, np_eta, lm, mm, nz
     use dimensions, only: inode, jnode
     use grid, only: dn_u, dm_v
-#  ifdef MASKING
     use grid, only: umask, vmask
-#  endif
     use ocean_vars, only: u, v, hz, flxu, flxv
     use coupling, only: du_avg1, du_avg2, dv_avg1, dv_avg2
     use coupling, only: du_avg_bak, dv_avg_bak
@@ -2422,9 +2398,7 @@ contains
       do k=1,nz
         do i=istr,iendR
           pb = u(i,j,k,nnew) - mis(i)
-#  ifdef MASKING
           pb = pb*umask(i,j)
-#  endif
           FlxU(i,j,k)=0.5_8*(Hz(i,j,k)+Hz(i-1,j,k))*dn_u(i,j)&
           &*( w(1)*pb + w(2)*u(i,j,k,nstp) + w(3)*u_nm1(i,j,k) )
         enddo
@@ -2448,9 +2422,7 @@ contains
       do k=1,nz
         do i=istrR,iendR
           pb = v(i,j,k,nnew) - mis(i)
-#  ifdef MASKING
           pb = pb*vmask(i,j)
-#  endif
           FlxV(i,j,k)=0.5_8*(Hz(i,j,k)+Hz(i,j-1,k))*dm_v(i,j)&
           &*( w(1)*pb + w(2)*v(i,j,k,nstp) + w(3)*v_nm1(i,j,k) )
         enddo
@@ -3053,9 +3025,7 @@ contains
     use param, only: np_xi, np_eta
     use dimensions, only: inode, jnode
     use grid, only: dn_u, dm_u, dm_v, dn_v, pm, pn
-# ifdef MASKING
     use grid, only: rmask, umask, vmask
-# endif
     implicit none
     integer(kind=4), intent(in) :: istr, iend, jstr, jend
     integer(kind=4) :: i, j
@@ -3069,26 +3039,18 @@ contains
     n_edge = NORTHERN_EDGE
 
     cx = 0._8 ; cy = 0._8 ; act = 0._8
-    ! With MASKING the metric ratio is formed only on open faces: with mpi_masking the faces
+    ! The metric ratio is formed only on open faces: with mpi_masking the faces
     ! towards a dropped all-land tile (iend+1, jend+1) have halo metrics that are never filled
     ! (dm_v = dn_v = Inf there), and Inf/Inf*0 gave NaN in cy (PCG breakdown at the first solve).
     ! Same values otherwise (x*1 and x*0 = +0 for x > 0).
     do j=jstr,jend
       do i=istr,iend+1
-# ifdef MASKING
         if (umask(i,j) > 0._8) cx(i,j) = dn_u(i,j)/dm_u(i,j)*umask(i,j)
-# else
-        cx(i,j) = dn_u(i,j)/dm_u(i,j)
-# endif
       enddo
     enddo
     do j=jstr,jend+1
       do i=istr,iend
-# ifdef MASKING
         if (vmask(i,j) > 0._8) cy(i,j) = dm_v(i,j)/dn_v(i,j)*vmask(i,j)
-# else
-        cy(i,j) = dm_v(i,j)/dn_v(i,j)
-# endif
       enddo
     enddo
     ! Closed edges: no flux through the boundary face. Open edges keep the
@@ -3111,9 +3073,7 @@ contains
     do j=jstr,jend
       do i=istr,iend
         if (cx(i,j)+cx(i+1,j)+cy(i,j)+cy(i,j+1) > 0._8) act(i,j) = 1._8
-# ifdef MASKING
         act(i,j) = act(i,j)*rmask(i,j)
-# endif
         darea(i,j) = act(i,j)/(pm(i,j)*pn(i,j))
       enddo
     enddo
@@ -3894,9 +3854,7 @@ contains
     use param, only: lm, mm, nz, isw_corn, jsw_corn, mynode, ocean_grid_comm
     use ocean_vars, only: hz, z_r
     use grid, only: pm, pn, h
-#  ifdef MASKING
     use grid, only: rmask
-#  endif
     use scalars, only: iic, dt
     use roms_mpi, only: exchange_xxx
     use mpi_f08, only: mpi_allreduce, mpi_wtime, mpi_double_precision, mpi_max, mpi_min, mpi_sum
@@ -3916,9 +3874,7 @@ contains
     end if
     b0 = ad_bb
     wet = 1._8
-#  ifdef MASKING
     wet = rmask
-#  endif
     i0 = ib0 ; i1 = ib1 ; j0 = jb0 ; j1 = jb1
     if (w_edge) i0 = ib0-1
     if (e_edge) i1 = ib1+1
@@ -5308,9 +5264,7 @@ contains
     use grid, only: dn_u, dm_v
     use coupling, only: du_avg1, du_avg2, dv_avg1, dv_avg2
     use coupling, only: du_avg_bak, dv_avg_bak
-#  ifdef MASKING
     use grid, only: umask, vmask
-#  endif
     implicit none
     logical, intent(in), optional :: add_mean
     integer(kind=4) :: e, l, la, lb, i, j, fi, fj, gi, gj, k
@@ -5351,14 +5305,10 @@ contains
         do k=1,nz
           if (e <= 2) then
             u(fi,fj,k,nnew) = ob_ub(k,l,e) + ubt
-#  ifdef MASKING
             u(fi,fj,k,nnew) = u(fi,fj,k,nnew)*umask(fi,fj)
-#  endif
           else
             v(fi,fj,k,nnew) = ob_ub(k,l,e) + ubt
-#  ifdef MASKING
             v(fi,fj,k,nnew) = v(fi,fj,k,nnew)*vmask(fi,fj)
-#  endif
           end if
         enddo
       enddo
@@ -6058,9 +6008,7 @@ contains
     use scalars, only: g, rho0, iic
     use ocean_vars, only: hz
     use grid, only: pm, pn
-#  ifdef MASKING
     use grid, only: umask, vmask
-#  endif
     use roms_mpi, only: exchange_xxx
     use param, only: lm, mm, nz, ocean_grid_comm
     use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_sum
@@ -6318,9 +6266,7 @@ contains
     ! UPSTREAM_TS (edge extrapolation and masks as there) at the faces
     ! ib0:ib1+1 x jb0:jb1 and ib0:ib1 x jb0:jb1+1. Linear in bb.
     use ocean_vars, only: hz
-#  ifdef MASKING
     use grid, only: umask, vmask
-#  endif
     use param, only: lm, mm, nz
     implicit none
     real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(in)    :: bb
@@ -6364,9 +6310,7 @@ contains
       do j=jb0,jb1
         do i=i0,i1
           fd(i,j) = bb(i,j,k)-bb(i-1,j,k)
-#  ifdef MASKING
           fd(i,j) = fd(i,j)*umask(i,j)
-#  endif
         enddo
         if (w_edge) fd(ib0-1,j) = fd(ib0,j)
         if (e_edge) fd(ib1+2,j) = fd(ib1+1,j)
@@ -6380,9 +6324,7 @@ contains
       do j=j0,j1
         do i=ib0,ib1
           fd(i,j) = bb(i,j,k)-bb(i,j-1,k)
-#  ifdef MASKING
           fd(i,j) = fd(i,j)*vmask(i,j)
-#  endif
         enddo
       enddo
       if (s_edge) fd(ib0:ib1,jb0-1) = fd(ib0:ib1,jb0)
@@ -10199,9 +10141,7 @@ contains
     !DIR$ ATTRIBUTES NOINLINE :: imex_sf_fin8
     use param, only: lm, mm, nz
     use grid, only: dm_u, dn_v
-# ifdef MASKING
     use grid, only: umask, vmask
-# endif
     use ocean_vars, only: u, v, hz
     use scalars, only: nnew
     implicit none
@@ -10246,9 +10186,7 @@ contains
         do i=iu0,ib1
           fm = merge(1._8, 0._8, cxo(i,j) > 0._8)
           du = -tdt*fm*(g(i,k) - sg(i))/dm_u(i,j)
-# ifdef MASKING
           du = du*umask(i,j)
-# endif
           if (pred) then
             u(i,j,k,nnew) = u(i,j,k,nnew) + du
           else
@@ -10275,9 +10213,7 @@ contains
           do i=ib0,ib1
             fm = merge(1._8, 0._8, cyo(i,j) > 0._8)
             du = -tdt*fm*(g(i,k) - sg(i))/dn_v(i,j)
-# ifdef MASKING
             du = du*vmask(i,j)
-# endif
             if (pred) then
               v(i,j,k,nnew) = v(i,j,k,nnew) + du
             else
@@ -10549,9 +10485,7 @@ contains
     !DIR$ ATTRIBUTES NOINLINE :: imex_sf_fin4
     use param, only: lm, mm, nz
     use grid, only: dm_u, dn_v
-# ifdef MASKING
     use grid, only: umask, vmask
-# endif
     use ocean_vars, only: u, v, hz
     use scalars, only: nnew
     implicit none
@@ -10596,9 +10530,7 @@ contains
         do i=iu0,ib1
           fm = merge(1._8, 0._8, cxo(i,j) > 0._8)
           du = -tdt*fm*(g(i,k) - sg(i))/dm_u(i,j)
-# ifdef MASKING
           du = du*umask(i,j)
-# endif
           if (pred) then
             u(i,j,k,nnew) = u(i,j,k,nnew) + du
           else
@@ -10625,9 +10557,7 @@ contains
           do i=ib0,ib1
             fm = merge(1._8, 0._8, cyo(i,j) > 0._8)
             du = -tdt*fm*(g(i,k) - sg(i))/dn_v(i,j)
-# ifdef MASKING
             du = du*vmask(i,j)
-# endif
             if (pred) then
               v(i,j,k,nnew) = v(i,j,k,nnew) + du
             else
@@ -10760,9 +10690,7 @@ contains
     !DIR$ ATTRIBUTES NOINLINE :: imex_selftest_dw
     use param, only: lm, mm, nz, llm, mmm, isw_corn, jsw_corn, mynode, ocean_grid_comm
     use grid, only: pm, pn, dn_u, dm_u, dn_v, dm_v, h
-#  ifdef MASKING
     use grid, only: rmask, umask, vmask
-#  endif
     use ocean_vars, only: hz, we, wi
     use roms_mpi, only: exchange_xxx
     use mpi_f08, only: mpi_allreduce, mpi_allgather, mpi_comm_size, mpi_double_precision,&
@@ -10830,13 +10758,11 @@ contains
         if (s_edge) dist = min(dist, j-jb0)
         if (n_edge) dist = min(dist, jb1-j)
         coast = .false.
-#  ifdef MASKING
         do jj=max(j-2,jb0-2),min(j+2,jb1+2)
           do ii=max(i-2,ib0-2),min(i+2,ib1+2)
             if (rmask(ii,jj) <= 0._8) coast = .true.
           enddo
         enddo
-#  endif
         wb = 0._8 ; wv = 0._8
         do k=1,nz
           wbm = wb ; wvm = wv
@@ -10873,10 +10799,8 @@ contains
             &  + ad_cv(i,j+1,k)*wk_fv(i,j+1,k) - ad_cv(i,j,k)*wk_fv(i,j,k) )
             dv = -ad_en2(i,j,k)*( ad_czt(i,j,k)*wv - ad_czb(i,j,k)*wvm )
             rm = 1._8 ; fm = 1._8
-#  ifdef MASKING
             rm = [rmask(i-1,j), rmask(i+1,j), rmask(i,j-1), rmask(i,j+1)]
             fm = [umask(i,j), umask(i+1,j), vmask(i,j), vmask(i,j+1)]
-#  endif
             n = ntop
             do while (n > 1)
               if (abs(e) <= top(1,n-1)) exit

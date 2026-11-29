@@ -3,16 +3,14 @@ from ._assertions import assert_output_matches_reference
 from ._helpers import (
     ADDITIONAL_FILES,
     CLOSED_BOX,
-    UNIVERSAL_CPP_KEYS,
     ROMSConfiguration,
     create_test_namelist_dict,
     get_summary_value,
 )
 
 def test_pipes_ana(tmp_path, input_dir, reference_results):
-    cpp_keys = UNIVERSAL_CPP_KEYS
     build_dir = tmp_path / "build"
-    conf = ROMSConfiguration(cpp_keys=cpp_keys, location=build_dir)
+    conf = ROMSConfiguration(location=build_dir)
 
     (build_dir / "ana_grid.h").symlink_to(ADDITIONAL_FILES / "pipes_ana_grid.h")
     (build_dir / "ana_init.h").symlink_to(ADDITIONAL_FILES / "pipes_ana_init.h")
@@ -41,9 +39,8 @@ def test_pipes_ana(tmp_path, input_dir, reference_results):
     assert_output_matches_reference(reference_results, "pipes_ana", {"physics": pv})
 
 def test_rivers_ana(tmp_path, input_dir, reference_results):
-    cpp_keys = UNIVERSAL_CPP_KEYS
     build_dir = tmp_path / "build"
-    conf = ROMSConfiguration(cpp_keys=cpp_keys, location=build_dir)
+    conf = ROMSConfiguration(location=build_dir)
 
     # Analytical headers must be present before compilation.
     (build_dir / "ana_grid.h").symlink_to(ADDITIONAL_FILES / "rivers_ana_grid.h")
@@ -73,9 +70,8 @@ def test_rivers_ana(tmp_path, input_dir, reference_results):
     assert_output_matches_reference(reference_results, "rivers_ana", {"physics": pv})
 
 def test_filament(tmp_path, input_dir, reference_results):
-    cpp_keys = UNIVERSAL_CPP_KEYS
     build_dir = tmp_path / "build"
-    conf = ROMSConfiguration(cpp_keys=cpp_keys, location=build_dir)
+    conf = ROMSConfiguration(location=build_dir)
 
     (build_dir / "ana_grid.h").symlink_to(ADDITIONAL_FILES / "filament_grid.h")
     (build_dir / "ana_init.h").symlink_to(ADDITIONAL_FILES / "filament_init.h")

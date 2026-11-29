@@ -53,11 +53,9 @@ do j=-1,ny+2
   enddo
 enddo
 
-# ifdef MASKING
 do j=-1,ny+2
   do i=-1,nx+2
     ! default is water
     rmask(i,j) = 1
   enddo
 enddo
-# endif

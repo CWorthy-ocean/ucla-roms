@@ -60,9 +60,7 @@ contains
           &*pmon_u(i,j)*(Hz(i,j,k)+Hz(i-1,j,k))*(&
           &t(i,j,k,nrhs,itrc)-t(i-1,j,k,nrhs,itrc)&
           &)&
-#  ifdef MASKING
           &*umask(i,j)
-#  endif
         enddo
       enddo
       do j=jstr,jend+1
@@ -71,9 +69,7 @@ contains
           &*pnom_v(i,j)*(Hz(i,j,k)+Hz(i,j-1,k))*(&
           &t(i,j,k,nrhs,itrc)-t(i,j-1,k,nrhs,itrc)&
           &)&
-#  ifdef MASKING
           &*vmask(i,j)
-#  endif
         enddo
       enddo
       if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
@@ -149,11 +145,7 @@ contains
 
 # include "compute_auxiliary_bounds.h"
 
-# ifdef MASKING
 #  define SWITCH *
-# else
-#  define SWITCH !
-# endif
 
     !!! WARNING: RECURSIVE
 ! Compute horizontal (along geopotential     !!!   BLOCKING SEQUENCE

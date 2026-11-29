@@ -8,7 +8,7 @@ def standard_configuration(tmp_path_factory, read_cppdefs) -> ROMSConfiguration:
 
     cpp_keys=read_cppdefs(ROMS_ROOT/"src/cppdefs.opt")
     build_dir = tmp_path_factory.mktemp("standard_configuration_build")
-    conf = ROMSConfiguration(cpp_keys=cpp_keys, location=build_dir, marbl=True)
+    conf = ROMSConfiguration(location=build_dir, cpp_keys=cpp_keys, marbl=True)
     conf.compile()
     return conf
 
@@ -36,7 +36,7 @@ def test_default_cppkeys(read_cppdefs):
 
     Force the user to manually update a list in this test if the change was expected.
     """
-    expected_cpp_keys=['MASKING']
+    expected_cpp_keys=[]
     default_cpp_keys = read_cppdefs(ROMS_ROOT/"src/cppdefs.opt")
     assert (expected_cpp_keys == default_cpp_keys)
 

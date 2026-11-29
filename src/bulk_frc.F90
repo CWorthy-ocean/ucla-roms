@@ -763,10 +763,8 @@ contains
           ! This is the old way of adding salt flux
 !          stflx(i,j,isalt)=(evap(i,j)- ( prate(i,j)/(100._8*3600._8*24._8) ) )*t(i,j,N,nrhs,isalt)
         endif
-# ifdef MASKING
         stflx(i,j,itemp)=stflx(i,j,itemp)*rmask(i,j)
         if (with_salt) stflx(i,j,isalt)=stflx(i,j,isalt)*rmask(i,j)
-# endif
 !
 !  Save for the calculation of wind stress
 !
@@ -780,13 +778,9 @@ contains
 
 ! BULK_SM_UPDATE removed as it is always needed
         sustr_r(i,j)=aer(i,j)*cer(i,j)*uwnd(i,j)&
-#  ifdef MASKING
         &*rmask(i,j)
-#  endif
         svstr_r(i,j)=aer(i,j)*cer(i,j)*vwnd(i,j)&
-#  ifdef MASKING
         &*rmask(i,j)
-#  endif
 
 !
 !  Store fluxes for diagnostics
@@ -805,14 +799,10 @@ contains
         if (qcorrection) then
           stflx(i,j,itemp)=stflx(i,j,itemp) -dSSTdt*(&
           &t(i,j,nz,nrhs,itemp) - sst(i,j)  )&
-# ifdef MASKING
           &*rmask(i,j)
-# endif
           if (wrt_rstflx) then
             shflx_rst(i,j)= -dSSTdt*(t(i,j,nz,nrhs,itemp) - sst(i,j))
-# ifdef MASKING
             shflx_rst(i,j)=shflx_rst(i,j)*rmask(i,j)
-# endif
           endif
         endif
 
@@ -823,9 +813,7 @@ contains
         if (sflx_corr) then
           stflx(i,j,isalt)= -dSSSdt*(&
           &t(i,j,nz,nrhs,isalt)-sss(i,j))&
-# ifdef MASKING
           &*rmask(i,j)
-# endif
           if (wrt_rstflx) ssflx_rst(i,j)=stflx(i,j,isalt)
         endif
 
@@ -837,26 +825,18 @@ contains
           ! both tracers of a pair restore with the _ALT_CO2 tracer's value
           stflx(i,j,itrc_dic_alt)= -dCdt*(&
           &t(i,j,nz,nrhs,itrc_dic_alt) - sDIC(i,j)  )&
-# ifdef MASKING
           &*rmask(i,j)
-# endif
           stflx(i,j,itrc_dic)= -dCdt*(&
           &t(i,j,nz,nrhs,itrc_dic_alt) - sDIC(i,j)  )&
-# ifdef MASKING
           &*rmask(i,j)
-# endif
           if (wrt_rstflx) dicflx_rst(i,j)=stflx(i,j,itrc_dic)
 
           stflx(i,j,itrc_alk_alt)= -dCdt*(&
           &t(i,j,nz,nrhs,itrc_alk_alt) - sALK(i,j)  )&
-# ifdef MASKING
           &*rmask(i,j)
-# endif
           stflx(i,j,itrc_alk)= -dCdt*(&
           &t(i,j,nz,nrhs,itrc_alk_alt) - sALK(i,j)  )&
-# ifdef MASKING
           &*rmask(i,j)
-# endif
           if (wrt_rstflx) alkflx_rst(i,j)=stflx(i,j,itrc_alk)
         endif
 
@@ -929,10 +909,8 @@ contains
         ! index i-1 below which is out of array bounds at tile's western boundary.
         if (i >= istrR+1) then
           sustr(i,j) = ( sustr_r(i-1,j) + sustr_r(i,j) ) / 2&
-# ifdef MASKING
           !! JM: I don't think that this is actually doing anything useful
           &*umask(i,j)
-# endif
         end if
 
       enddo
@@ -963,9 +941,7 @@ contains
         ! index j-1 below which is out of array bounds at tile's southern boundary.
         if (j >= jstrR+1) then
           svstr(i,j) = ( svstr_r(i,j-1) + svstr_r(i,j) ) / 2&
-# ifdef MASKING
           &*vmask(i,j)
-# endif
         end if
       enddo
     enddo
