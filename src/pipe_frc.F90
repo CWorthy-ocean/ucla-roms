@@ -8,7 +8,7 @@ module pipe_frc
 
   ! Initial coding by Jeroen Molemaker & Devin Dollery (2020 Nov)
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 ! we have no PIPE_SOURCE flag here anymore, since we are moving away from cpp flags.
 !     Variables still need to be visible within code even when pipes are not used.
   use namelist_open_mod, only: open_namelist_file

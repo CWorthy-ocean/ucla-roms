@@ -38,9 +38,9 @@ A_VOLUME, A_DEPTH, A_VSC = 200.0, 60.0, 5.0
 B_CENTRE = (16.5, 16.5)   # release B's centre in global (i, j) index units
 
 
-def _box_configuration(tmp_path_factory, name, extra_keys=(), make_args="") -> ROMSConfiguration:
+def _box_configuration(tmp_path_factory, name, make_args="") -> ROMSConfiguration:
     build_dir = tmp_path_factory.mktemp(name)
-    conf = ROMSConfiguration(location=build_dir, cpp_keys=list(extra_keys))
+    conf = ROMSConfiguration(location=build_dir)
     (build_dir / "ana_grid.h").symlink_to(ADDITIONAL_FILES / "cdr_box_ana_grid.h")
     (build_dir / "ana_init.h").symlink_to(ADDITIONAL_FILES / "cdr_box_ana_init.h")
     conf.compile(make_args)
@@ -258,7 +258,7 @@ def test_output_is_cdf5(box_conf, box_cdr_file, input_dir, tmp_path):
 @pytest.fixture(scope="module")
 def box_diag_conf(tmp_path_factory) -> ROMSConfiguration:
     """The box, compiled with array bounds checking."""
-    return _box_configuration(tmp_path_factory, "cdr_box_diag_build", [],
+    return _box_configuration(tmp_path_factory, "cdr_box_diag_build",
                               make_args=f'USER_FFLAGS="{BOUNDS_CHECK_FFLAGS}"')
 
 

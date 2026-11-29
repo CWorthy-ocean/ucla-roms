@@ -118,11 +118,11 @@ USEMARBL := $(call yes_no_option,MARBL)
 USEPIO := $(call yes_no_option,PIO)
 # The build options are kept in build_options.txt, rewritten only when they
 # change; every object depends on it (see Makefile), so changing an option
-# recompiles everything, as editing cppdefs.opt does.
-# (Only in a ROMS build directory, which has a cppdefs.opt: Tools-Roms includes
+# recompiles everything.
+# (Only in a ROMS build directory, which has main.F90: Tools-Roms includes
 # this file too.)
 BUILD_OPTIONS := MARBL=$(MARBL) PIO=$(PIO)
-ifeq ($(wildcard cppdefs.opt),cppdefs.opt)
+ifeq ($(wildcard main.F90),main.F90)
 $(shell [ "$$(cat build_options.txt 2>/dev/null)" = "$(BUILD_OPTIONS)" ] || echo "$(BUILD_OPTIONS)" > build_options.txt)
 endif
 
@@ -139,8 +139,7 @@ else
         CPP = /usr/bin/cpp
 	CPPFLAGS =  -traditional -D__IFC -Wno-invalid-pp-token -I${MPIHOME}/include -I${NETCDFHOME}/include -I${NETCDFFHOME}/include
 endif
-# MARBL=yes: set_global_definitions.h defines MARBL from ROMS_BUILD_MARBL (after
-# retired_cpp_keys.h, which stops a cppdefs.opt that still defines MARBL)
+# MARBL=yes: set_global_definitions.h defines MARBL from ROMS_BUILD_MARBL
 ifeq ($(USEMARBL),true)
 	CPPFLAGS += -DROMS_BUILD_MARBL
 endif

@@ -1,6 +1,6 @@
 # ROMS simulation settings (runtime)
 
-Most ROMS settings are read at runtime from a namelist file. Features of the code are switched on and off at compile time with CPP keys (see [compile-time settings](compile_time_settings.md)).
+ROMS settings are read at runtime from a namelist file. ROMS has no compile-time switches (CPP keys) now: the only compile-time choices are the build options `make MARBL=yes` and `make PIO=yes`, and a case that still has a `cppdefs.opt` can be converted into namelist settings (see [compile-time settings](compile_time_settings.md)). ROMS prints the settings that replaced the CPP keys at start-up (`Settings: ...`) and writes them as the global attribute `settings` of its output files, as `key=value` pairs separated by blanks, for example `MARBL=yes PIO=no salinity=.true. ... eos='nonlinear' ...`.
 
 Pass the namelist file to the ROMS executable as its first argument:
 

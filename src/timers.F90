@@ -31,7 +31,7 @@ module timers
   &  '  halo exch comm (nested)','  MARBL (in step3d_t)']
   real(kind=8) :: reg_t(nreg) = 0._8, reg_t0(nreg) = 0._8
   public :: reg_tic, reg_toc, print_region_timers
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 ! Most modern compilers recognize "cpu_time" and OpenMP "omp_get_wtime"
 ! functions as intrinsics, so the above switch should never be defined.
 ! Otherwise, stub functions for start/stop_timers are provided for

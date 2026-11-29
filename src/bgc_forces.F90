@@ -1,7 +1,7 @@
 module bgc_forces
   ! formerly bgc_forces.h
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 #ifdef MARBL
 
   use param, only: lm, mm

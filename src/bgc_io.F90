@@ -6,7 +6,7 @@ module bgc_io
   ! Initial coding by Jeroen Molemaker & Devin Dollery (2020 Dec)
   ! Refactoring of ETH Zurich roms code with BEC2, code which has been used
   ! by Pierre Damien to run full pacific models.
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
 #ifdef MARBL
 

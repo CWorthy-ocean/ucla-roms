@@ -1,6 +1,6 @@
 module scalars
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use param, only: nt, nz, mynode
   use open_boundary_mod, only: ubind_used, ew_periodic, ns_periodic

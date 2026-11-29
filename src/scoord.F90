@@ -1,6 +1,6 @@
 module scoord
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use param, only: nz, isw_corn, iwest, jsouth, jsw_corn, mynode
   implicit none
   character(len=6) :: module_name = "scoord"

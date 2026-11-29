@@ -7,7 +7,7 @@ module river_frc
   ! riv_uflx, riv_vflx should be on faces between a masked and unmasked cell,
   ! in the direction of the unmasked cell.
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use namelist_open_mod, only: open_namelist_file
   use roms_read_write, only: ncforce, frcfiles, set_frc_data, get_frc_dim_len
   use nc_read_write, only: nccreate, ncread, ncwrite

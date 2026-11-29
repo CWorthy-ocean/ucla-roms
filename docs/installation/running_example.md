@@ -1,7 +1,7 @@
 # Compiling and running an example configuration
 
 ## Compiling
-ROMS does not have a single, central executable, and each configuration must be compiled individually. This is because ROMS takes advantage of several configuration-dependent compile-time optimizations. A configuration lives in its own directory, which holds a `Makefile`, a `cppdefs.opt` with its CPP keys and a `namelist.nml` with its runtime settings.
+ROMS does not have a single, central executable, and each configuration must be compiled individually. This is because ROMS takes advantage of several configuration-dependent compile-time optimizations. A configuration lives in its own directory, which holds a `Makefile` and a `namelist.nml` with its settings, and any source files of its own (an analytical case's `ana_grid.h`, for example).
 
 ROMS includes one example, a nested simulation off the northwest coast of Iceland, in `$ROMS_ROOT/Examples/Iceland/`. To verify everything has gone as expected up to this point, compile its parent domain. It uses MARBL, so `MARBL_ROOT` must be set (see {doc}`dependencies`):
 
@@ -10,9 +10,9 @@ cd $ROMS_ROOT/Examples/Iceland/Iceland_parent
 make MARBL=yes
 ```
 
-With Intel compilers, use `make COMPILER=intel MARBL=yes` (see {doc}`compilation`). `make` copies `$ROMS_ROOT/src` into a `Compile/` subdirectory, adds the directory's own `cppdefs.opt` and any source files it contains, and compiles there. You should now have an executable, `roms`, in the directory.
+With Intel compilers, use `make COMPILER=intel MARBL=yes` (see {doc}`compilation`). `make` copies `$ROMS_ROOT/src` into a `Compile/` subdirectory, adds any source files of the directory's own, and compiles there. You should now have an executable, `roms`, in the directory.
 
-To set up your own configuration, make a new directory with a copy of `$ROMS_ROOT/Work/Makefile` (the same `Makefile` the example uses), `$ROMS_ROOT/src/cppdefs.opt` and `$ROMS_ROOT/src/namelist.nml`, and edit the copies (see {doc}`../model_settings/index`).
+To set up your own configuration, make a new directory with a copy of `$ROMS_ROOT/Work/Makefile` (the same `Makefile` the example uses) and `$ROMS_ROOT/src/namelist.nml`, and edit the namelist (see {doc}`../model_settings/index`).
 
 ## Running
 The example needs input files (grid, initial conditions and forcing) in its `input_data/` directory. Part 1 of the {doc}`nested CDR tutorial <../tutorials/nested_cdr_tutorial/index>` generates them with roms-tools and splits them into one file per MPI rank with `partit`. With the inputs in place, run the model with

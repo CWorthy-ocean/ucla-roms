@@ -1,37 +1,33 @@
-# ROMS simulation settings (compile-time)
-Most ROMS settings are read at runtime from a namelist file (see [runtime settings](runtime_settings.md)). Features of the model are switched on and off at compile time with CPP keys, which include or exclude large blocks of code. They are set in a file called `cppdefs.opt` (`#define <CPPKEY>` to enable a key, `#undef <CPPKEY>` to disable it).
+# ROMS build options (compile-time)
+ROMS settings are read at runtime from a namelist file (see [runtime settings](runtime_settings.md)). ROMS has no compile-time switches: the CPP keys that a case's `cppdefs.opt` used to set are namelist settings now, or were retired, and there is no `cppdefs.opt`. ROMS prints the settings that replaced the keys at start-up (`Settings: ...`) and writes them as the global attribute `settings` of its output files, in place of the attribute `CPPS`.
 
-Put your `cppdefs.opt` in the directory where you compile the case, next to its `Makefile`. Start from a copy of `$ROMS_ROOT/src/cppdefs.opt`: the build copies `src/` into the case's `Compile/` directory and then overlays the files in the case directory, so your copy is the one used. Don't edit the file in `src/`, which every case shares.
+Two choices remain at compile time, the build options of `make` below. Each case still compiles in its own directory, because it may bring source files of its own (an analytical case's `ana_grid.h`, `ana_init.h` and so on): the build copies `src/` into the case's `Compile/` directory and overlays the case's own `*.h`, `*.F` and `*.F90` files.
 
-This page describes every switch in `src/cppdefs.opt`, one section per section of the file. The Default column says whether the switch is enabled or disabled in `src/cppdefs.opt`.
+### Biogeochemistry (MARBL)
 
-### `MODEL SETUP OPTIONS`
-
-This section has no keys now. The model is always three-dimensional, and tidal forcing is set at run time in the `TIDAL_FRC_SETTINGS` namelist group: the former keys `SOLVE3D` and `TIDES` are no longer needed (defining them does nothing). Advection of momentum (`uv_adv`), the Coriolis force (`uv_cor`) and the equation of state (`eos`) are set at run time in [`NUMERICS_SETTINGS`](runtime_settings.md#numerics_settings).
-
-### `GRID OPTIONS`
-
-This section has no keys now. Land masking is always on: ROMS reads the land mask `mask_rho` from the grid file (a grid without land has masks of ones), and an analytical grid's `ana_grid.h` may set `rmask`, which starts as all ones. The grid's geometry, a spherical grid (`spherical`) and an orthogonal curvilinear grid (`curvgrid`), is set at run time in [`GRID_SETTINGS`](runtime_settings.md#grid_settings).
-
-### `NUMERICAL ALGORITHMS`
-
-This section has no keys now: the tracer advection schemes (isoneutral advection, the land curvature of upstream advection, parabolic splines) and the equation of state are set at run time in [`NUMERICS_SETTINGS`](runtime_settings.md#numerics_settings).
-
-### `MIXING OPTIONS`
-
-This section has no keys now: the vertical mixing of Large et al. (1994) and its parts (the KPP surface and bottom boundary layers, the nonlocal flux, shear-instability mixing, convective adjustment) are set at run time in [`VERTICAL_MIXING_SETTINGS`](runtime_settings.md#vertical_mixing_settings).
-
-### `BIOGEOCHEMICAL OPTIONS`
-
-The biogeochemical (BGC) model, MARBL, is not a key: build with `make MARBL=yes` (needs `MARBL_ROOT`; the default is `MARBL=no`) and set `use_marbl = .true.` in [`MARBL_BIOGEOCHEMISTRY_SETTINGS`](runtime_settings.md#marbl_biogeochemistry_settings). (The BEC2 model was retired; see [Retired keys](#retired-keys).)
+The biogeochemical (BGC) model, MARBL, is a build option: build with `make MARBL=yes` (needs `MARBL_ROOT`; the default is `MARBL=no`) and set `use_marbl = .true.` in [`MARBL_BIOGEOCHEMISTRY_SETTINGS`](runtime_settings.md#marbl_biogeochemistry_settings). (The BEC2 model was retired; see [Retired keys](#retired-keys).)
 
 ### Parallel I/O
 
-Parallel I/O is not a key: build with `make PIO=yes` (the default is `PIO=no`) and keep `parallel_io = .true.`, its default, in [`PIO_SETTINGS`](runtime_settings.md#pio_settings); a build without PIO needs `parallel_io = .false.`. With PIO, ROMS reads and writes NetCDF files with the ParallelIO library: input files are read whole, so skip `partit`, and output is written to joined files, so skip `ncjoin` (particle output is the exception: it stays one file per rank). Write input files in a classic NetCDF format (for example `NETCDF3_64BIT_OFFSET`): PIO reads input through PnetCDF, which cannot read NetCDF-4 files. Building needs `PIO_ROOT` and `PNETCDFHOME` (see [Installing ParallelIO](../installation/dependencies.md#installing-parallelio)).
+Parallel I/O is a build option: build with `make PIO=yes` (the default is `PIO=no`) and keep `parallel_io = .true.`, its default, in [`PIO_SETTINGS`](runtime_settings.md#pio_settings); a build without PIO needs `parallel_io = .false.`. With PIO, ROMS reads and writes NetCDF files with the ParallelIO library: input files are read whole, so skip `partit`, and output is written to joined files, so skip `ncjoin` (particle output is the exception: it stays one file per rank). Write input files in a classic NetCDF format (for example `NETCDF3_64BIT_OFFSET`): PIO reads input through PnetCDF, which cannot read NetCDF-4 files. Building needs `PIO_ROOT` and `PNETCDFHOME` (see [Installing ParallelIO](../installation/dependencies.md#installing-parallelio)).
+
+### Converting a case that has a cppdefs.opt
+
+`make` stops in a case directory that still has a `cppdefs.opt`. Convert the file into namelist settings with the converter that comes with ROMS (it needs the Python package `f90nml`):
+
+```
+$ROMS_ROOT/Tools-Roms/convert_cppdefs.py cppdefs.opt namelist.nml
+```
+
+It reads the case's `cppdefs.opt` of release 0.16.0 or earlier (with its `#if`, `#ifdef`, `#else` and `#undef` lines, and files it includes next to it) and its namelist of that release, and writes a new namelist, `namelist_converted.nml` (`-o` names another file; it never writes over its input). The new namelist keeps the comments and the other values of the old one, and sets every setting that replaced a key as the old build had it, including the settings whose default is `.true.` for a key the case did not define: a case built without `NONLIN_EOS` gets `eos = 'linear'`, one built without `LMD_MIXING` gets `lmd_mixing = .false.`, and so on (see the tables below). It lists each key and what it became, and the build options to use (`make MARBL=yes`, `make PIO=yes`). A key whose feature was retired stops the conversion, and no namelist is written, unless you give `--force`. Then delete `cppdefs.opt`.
+
+The converter is for cases of release 0.16.0 and earlier, in which a key missing from `cppdefs.opt` meant that its feature was off. A case already set up for a later development version of ROMS, whose namelist holds settings that replaced keys or whose `cppdefs.opt` has none of the template's keys left, needs no conversion: delete its `cppdefs.opt`. The converter recognizes such a case and stops, saying so.
+
+`make` also stops when the case's own source files still use a former key in a preprocessor line (`#ifdef MASKING`, `#if defined SALINITY`, ...), include `cppdefs.opt`, or pass a former key with `-D` in the case's own `Makedefs.inc`: ROMS defines none of the keys now, so the code they guard would silently drop out. The message names the file, the line and what to write instead: for `MASKING`, delete the `#ifdef MASKING` and `#endif` lines and keep the code between them; for `SALINITY`, write `if (salinity)`. ROMS still defines `MPI`, `SOLVE3D`, `EXACT_RESTART` and, with the build options, `MARBL` and `PARALLEL_IO`, so case files may keep testing those.
 
 ### Retired keys
 
-These keys were removed together with their code: most of them no longer compiled, `AKIMA_V` and `BBL` had no effect, `BULK_DIFFERENCE` and `INT_AT_W_POINTS` were broken, `TR` and `ISWAKE_XXX` were experiments that changed the results, the BEC2 biogeochemical model was retired in favour of `MARBL`, and `AKIMA`, `LMD_DDMIX`, `MERGE_OVERLAP`, `DIAGNOSTICS_NHMG` and `NHMGDIAG` were unused (the two NHMG diagnostics were unfinished: their arrays were never allocated, so ROMS stopped at start-up). The build stops with an error that names the key if your `cppdefs.opt` still defines one of them (`#undef` lines are harmless); delete it from the file.
+These keys were removed together with their code, so a case that defined one cannot be reproduced: most of them no longer compiled, `AKIMA_V` and `BBL` had no effect, `BULK_DIFFERENCE` and `INT_AT_W_POINTS` were broken, `TR` and `ISWAKE_XXX` were experiments that changed the results, the BEC2 biogeochemical model was retired in favour of `MARBL`, and `AKIMA`, `LMD_DDMIX`, `MERGE_OVERLAP`, `NEUMANN_UV`, `DIAGNOSTICS_NHMG` and `NHMGDIAG` were unused (the two NHMG diagnostics were unfinished: their arrays were never allocated, so ROMS stopped at start-up). The converter reports each of them, and writes no namelist unless you give `--force`.
 
 | Switch | What it was |
 |--------|-------------|
@@ -69,9 +65,12 @@ These keys were removed together with their code: most of them no longer compile
 | `AKIMA` | Fourth-order Akima interpolation (harmonic averaging of the differences) for horizontal tracer advection in the predictor step |
 | `LMD_DDMIX` | Double-diffusive mixing (Large et al., 1994) |
 | `MERGE_OVERLAP` | Set the KPP surface and bottom boundary layers both to the whole water column where they overlap |
+| `NEUMANN_UV` | Neumann conditions at the surface and the bottom for the spline vertical advection of `u` and `v` (`compute_vert_rhs_uv_terms.h`); never in the template `cppdefs.opt` |
 | `DIAGNOSTICS_NHMG`, `NHMGDIAG` | Diagnostics of the non-hydrostatic vertical momentum equation (NHMG); not finished. NHMG itself is the namelist key `nhmg` |
 
-These keys are no longer keys because the namelist now decides what they decided. Defining one stops the build with an error that names the setting (`#undef` lines are harmless).
+### Keys that became settings
+
+These keys are namelist settings now (or build options). The converter writes each setting as the old build had it.
 
 | Switch | Namelist setting |
 |--------|------------------|
@@ -118,6 +117,10 @@ These keys are no longer keys because the namelist now decides what they decided
 | `UV_COR` | `uv_cor` in [`NUMERICS_SETTINGS`](runtime_settings.md#numerics_settings) (default `.true.`); a case built without the key must now set `uv_cor = .false.` |
 | `CURVGRID` | `curvgrid` in [`GRID_SETTINGS`](runtime_settings.md#grid_settings) (default `.true.`); a case built without the key must now set `curvgrid = .false.` |
 | `SPHERICAL` | `spherical` in [`GRID_SETTINGS`](runtime_settings.md#grid_settings) (default `.true.`); a case built without the key must now set `spherical = .false.` |
-| `MASKING` | None: land masking is always on. A case's own `ana_*.h` may keep its `#ifdef MASKING` blocks, which still compile in |
+| `MASKING` | None: land masking is always on (a grid without land has masks of ones). A case's own `ana_*.h` must lose its `#ifdef MASKING` and `#endif` lines (keep the code between them): `make` stops otherwise |
 
-`NHMG` is no longer a key either, but its code stays: the non-hydrostatic solver (the NHMG library in `NHMG/src`) is now compiled and linked into every build, and the namelist key `nhmg` in the optional group [`NHMG_SETTINGS`](runtime_settings.md#nhmg_settings) switches it on at run time. A `cppdefs.opt` that defines `NHMG` stops the build with an error saying so; delete the line (`#undef NHMG` is harmless). The library is no longer built separately with `make nhmg`.
+`NHMG` is no longer a key either, but its code stays: the non-hydrostatic solver (the NHMG library in `NHMG/src`) is now compiled and linked into every build, and the namelist key `nhmg` in the optional group [`NHMG_SETTINGS`](runtime_settings.md#nhmg_settings) switches it on at run time. The library is no longer built separately with `make nhmg`.
+
+### Keys with no effect now
+
+`SOLVE3D` (the model is always three-dimensional), `TIDES` (set in `TIDAL_FRC_SETTINGS`), `EXACT_RESTART`, `CORR_COUPLED_MODE`, `EXTRAP_BAR_FLUXES`, `IMPLCT_NO_SLIP_BTTM_BC`, `VAR_RHO_2D`, `SEA_ICE_NOFLUX`, `PARALLEL_FILES`, `EXCHANGE`, `MPI_SILENT_MODE`, `MPI` and `DBLEPREC` are always on; `SPLIT_EOS`, `M2_FRC_BRY` and `Z_FRC_BRY` are decided by `eos` and `obc_m2`; `AKIMA_V` and `BBL` had no effect, and an analytical grid can always place pipes and use `LLm` and `MMm` (`ANA_PIPES`, `ANA_RIVER_USWC`). The converter drops these. Any other name a `cppdefs.opt` defines had no effect on ROMS's own code either; the converter warns about it.

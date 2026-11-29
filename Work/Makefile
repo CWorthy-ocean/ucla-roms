@@ -14,14 +14,18 @@
 .PHONY: all clean depend
 
 all:
+	@# Stop on a leftover cppdefs.opt, or a former cpp key in the case's own files
+	@$(ROMS_ROOT)/Tools-Roms/convert_cppdefs.py --check-case .
 	rsync -a --ignore-missing-args $(ROMS_ROOT)/src/*.F $(ROMS_ROOT)/src/*.F90 $(ROMS_ROOT)/src/*.h Compile
 	make show_tag
-	@rsync -a $(ROMS_ROOT)/src/*.opt Compile
 	@rsync -a $(ROMS_ROOT)/src/Makedefs.inc Compile
 	@rsync -a $(ROMS_ROOT)/src/Make.depend Compile
 	@rsync -a $(ROMS_ROOT)/src/Makefile Compile
 	@rm Compile/*.f	2>/dev/null || :
-	cp -p *.h *.F *.F90 *.opt Makedefs.inc Compile 2>/dev/null || :
+	@# Files of the cpp-key era that a Compile/ from an older build may still hold
+	@cd Compile && rm -f cppdefs.opt retired_cpp_keys.h strings.F90 cpp_keys_mod.F90 \
+	  srcscheck.F check_switches1.F check_srcs.F track_advec_switches.h 2>/dev/null || :
+	cp -p *.h *.F *.F90 Makedefs.inc Compile 2>/dev/null || :
 	cd Compile; make depend 2>/dev/null || :
 	cd Compile; make -j6; mv roms ..
 
@@ -29,8 +33,7 @@ all:
 # note: "2>/dev/null || :" above is needed to suppress error
 #       stop if no .h or .F files in current directory.
 #       Also, makedepf90 in make depend can throw out strange
-#       errors for .h files for inexplicable changes made to
-#       cppdefs.opt.
+#       errors for .h files.
 
 # for adding git hash:
 tag := $(shell git rev-parse HEAD)

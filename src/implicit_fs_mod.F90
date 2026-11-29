@@ -30,7 +30,7 @@ module implicit_fs_mod
   !     held; DU_avg1 = U of the last sub-step, DU_avg2 = the mean flux of the
   !     sub-steps (section 2).
   !-----------------------------------------------------------------------
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use mpi_f08, only: mpi_comm
   use open_boundary_mod, only: obc_west, obc_east, obc_south, obc_north, obc_m2_flather,&

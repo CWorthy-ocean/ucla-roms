@@ -1,0 +1,383 @@
+"""Tools-Roms/convert_cppdefs.py: an old case's cppdefs.opt into namelist settings, and the
+check of a case directory that the case Makefiles run before every build.
+
+The unit tests need no build. The two end-to-end tests compile an analytical case as the
+suite does, convert the case's cppdefs.opt of release 0.16.0 together with a namelist that
+leaves the converted settings at the template's values, and run the converted namelist: its
+output must match the reference of the test that sets those settings by hand.
+"""
+import importlib.util
+import subprocess
+import sys
+
+import f90nml
+import pytest
+
+from ._assertions import assert_output_matches_reference
+from ._helpers import (
+    ADDITIONAL_FILES,
+    ROMS_ROOT,
+    ROMSConfiguration,
+    create_test_namelist_dict,
+    get_summary_value,
+)
+
+CONVERTER = ROMS_ROOT / "Tools-Roms" / "convert_cppdefs.py"
+OLD_CPPDEFS = ADDITIONAL_FILES / "old_cppdefs"
+
+_spec = importlib.util.spec_from_file_location("convert_cppdefs", CONVERTER)
+cc = importlib.util.module_from_spec(_spec)
+sys.modules["convert_cppdefs"] = cc
+_spec.loader.exec_module(cc)
+
+# The cpp keys of the suite's cases at release 0.16.0 (tests/_helpers.py and
+# tests/test_legacy_analytical_configs.py there)
+UNIVERSAL = ["SOLVE3D", "UV_ADV", "UV_COR", "UV_VIS2", "TS_DIF2", "MASKING"]
+OCEAN_PHYSICS = ["SALINITY", "NONLIN_EOS", "SPLIT_EOS",
+                 "LMD_MIXING", "LMD_KPP", "LMD_BKPP", "LMD_RIMIX", "LMD_NONLOCAL"]
+ANALYTICAL = ["ANA_GRID", "ANA_INITIAL", "ANA_SMFLUX", "ANA_SRFLUX", "ANA_STFLUX", "ANA_SSFLUX"]
+RIVERS_KEYS = UNIVERSAL + OCEAN_PHYSICS + ANALYTICAL + ["LMD_CONVEC", "ANA_RIVER_USWC"]
+FILAMENT_KEYS = UNIVERSAL + ANALYTICAL + ["ANA_VMIX", "NS_PERIODIC", "EW_PERIODIC", "FILAMENT_IDEAL"]
+
+
+def _write_cppdefs(path, keys):
+    path.write_text("".join(f"#define {k}\n" for k in keys) + '#include "set_global_definitions.h"\n')
+    return path
+
+
+def _defined(text, tmp_path):
+    p = tmp_path / "cppdefs.opt"
+    p.write_text(text)
+    warnings = []
+    return cc.read_cppdefs(p, warnings.append), warnings
+
+
+def _assert_consistent(result, nml):
+    """Every converted setting that the namelist already has, it has with that value."""
+    for group, values in result.settings.items():
+        for name, value in values.items():
+            if group in nml and name in nml[group]:
+                assert nml[group][name] == value, (group, name, nml[group][name], value)
+
+
+# --- reading cppdefs.opt --------------------------------------------------------------
+
+
+def test_read_cppdefs_conditionals(tmp_path):
+    """#define and #undef in order, #ifdef/#ifndef/#if/#elif/#else, C and ! comments, and
+    nothing after the include of set_global_definitions.h."""
+    defined, warnings = _defined(
+        "/* a comment\n#define IN_COMMENT\n*/\n"
+        "! #define BANG_COMMENT\n"
+        "#define REGIONAL\n#define A\n#undef A\n"
+        "#if defined REGIONAL && !defined(OTHER)\n# define B\n#elif defined OTHER\n# define C\n#else\n# define D\n#endif\n"
+        "#ifndef B\n# define E\n#else\n# define F 3\n#endif\n"
+        "#if F > 2\n# define G\n#endif\n"
+        '#include "set_global_definitions.h"\n#define AFTER\n',
+        tmp_path,
+    )
+    assert set(defined) == {"REGIONAL", "B", "F", "G"}
+    assert defined["F"] == "3"
+    assert warnings == []
+
+
+def test_read_cppdefs_include(tmp_path):
+    """An include next to the file is read in place."""
+    (tmp_path / "cppdefs_UP.h").write_text("#define FROM_INCLUDE\n#undef SPONGE\n")
+    defined, _ = _defined('#define SPONGE\n#include "cppdefs_UP.h"\n#define LAST\n', tmp_path)
+    assert set(defined) == {"FROM_INCLUDE", "LAST"}
+
+
+# --- conversion -----------------------------------------------------------------------
+
+
+def test_template_0_16_0():
+    """The 0.16.0 template cppdefs.opt with the 0.16.0 template namelist gives the settings
+    of today's template namelist."""
+    warnings = []
+    defined = cc.read_cppdefs(OLD_CPPDEFS / "template_0.16.0.opt", warnings.append)
+    r = cc.convert(defined, f90nml.read(OLD_CPPDEFS / "namelist_0.16.0.nml"))
+    nml = f90nml.read(ROMS_ROOT / "src/namelist.nml")
+    assert not r.errors and not warnings
+    assert r.build_options == ["MARBL=yes"]
+    s = r.settings
+    assert s["numerics_settings"] == {
+        "adv_isoneutral": False, "upstream_ts_land_curv": False, "parabolic_splines": False,
+        "uv_adv": True, "uv_cor": True, "eos": "nonlinear"}
+    assert s["grid_settings"] == {"ana_grid": False, "curvgrid": True, "spherical": True}
+    assert all(s["vertical_mixing_settings"][k] for k in
+               ("lmd_mixing", "lmd_kpp", "lmd_bkpp", "lmd_nonlocal", "lmd_rimix"))
+    assert s["vertical_mixing_settings"]["lmd_convec"] is False
+    assert s["surf_frc_settings"]["surf_frc_type"] == "bulk"
+    assert s["open_boundary_settings"]["obc_m2"] == "flather"
+    assert s["marbl_biogeochemistry_settings"]["use_marbl"] is True
+    assert s["bgc_settings"]["use_xco2air_forcing"] is True
+    _assert_consistent(r, nml)
+
+
+def test_iceland_0_16_0():
+    """The 0.16.0 cppdefs.opt and namelist of the Iceland example with upscaling give the
+    settings its namelist now has (CDR forcing on, upscaling off, MARBL with diagnostics)."""
+    warnings = []
+    defined = cc.read_cppdefs(OLD_CPPDEFS / "Iceland_parent_with_upscaling_0.16.0.opt", warnings.append)
+    r = cc.convert(defined, f90nml.read(OLD_CPPDEFS / "Iceland_parent_with_upscaling_namelist_0.16.0.nml"))
+    nml = f90nml.read(ROMS_ROOT / "Examples/Iceland/Iceland_parent_with_upscaling/namelist.nml")
+    assert not r.errors and not warnings
+    assert r.settings["cdr_frc_settings"]["cdr_source"] is True
+    assert r.settings["upscale_settings"]["do_upscale"] is False
+    assert r.settings["sponge_tune_settings"]["apply_sponge_tune"] is False
+    _assert_consistent(r, nml)
+
+
+def test_newer_case_stops():
+    """A case newer than 0.16.0 stops the conversion: a namelist that already has settings
+    that replaced keys (today's template), or a cppdefs.opt without any of the keys every
+    0.16.0 case had (one of a later main, where a missing key no longer meant off)."""
+    defined = cc.read_cppdefs(OLD_CPPDEFS / "template_0.16.0.opt", print)
+    r = cc.convert(defined, f90nml.read(ROMS_ROOT / "src/namelist.nml"))
+    assert any(e.startswith("the namelist already has settings that replaced cpp keys") for e in r.errors)
+    r = cc.convert({"SOLVE3D": "", "TIDES": ""}, f90nml.read(OLD_CPPDEFS / "namelist_0.16.0.nml"))
+    assert any(e.startswith("the cppdefs.opt defines none of") for e in r.errors)
+
+
+def test_analytical_filament():
+    """A filament case: linear equation of state, no LMD mixing, periodic, analytical
+    grid, state and mixing, zero surface fluxes, no salinity; FILAMENT_IDEAL is an error."""
+    nml = f90nml.read(OLD_CPPDEFS / "namelist_0.16.0.nml")
+    r = cc.convert({k: "" for k in FILAMENT_KEYS}, nml)
+    s = r.settings
+    assert s["numerics_settings"]["eos"] == "linear"
+    assert s["vertical_mixing_settings"]["lmd_mixing"] is False
+    assert s["vertical_mixing_settings"]["ana_vmix"] is True
+    assert s["grid_settings"] == {"ana_grid": True, "curvgrid": False, "spherical": False}
+    assert s["initial_conditions"]["ana_initial"] is True
+    assert s["periodic_settings"] == {"ew_periodic": True, "ns_periodic": True}
+    assert not any(s["open_boundary_settings"][k] for k in ("obc_west", "obc_east", "obc_south", "obc_north"))
+    assert s["surf_frc_settings"]["surf_frc_type"] == "none"
+    assert s["param_settings"]["salinity"] is False
+    assert s["marbl_biogeochemistry_settings"]["use_marbl"] is False
+    assert "bgc_settings" not in s   # read only with MARBL
+    assert [e for e in r.errors if e.startswith("FILAMENT_IDEAL")]
+
+
+def test_marbl_without_diagnostics_and_forcing():
+    """MARBL without MARBL_DIAGS and the BGC forcing keys: the diagnostics and the forcing
+    switches are off."""
+    nml = {"bgc_settings": {"wrt_bgc_dia_his": True}}
+    r = cc.convert({k: "" for k in ["MARBL", "NONLIN_EOS"]}, nml)
+    assert not r.errors
+    b = r.settings["bgc_settings"]
+    assert b["wrt_bgc_dia_his"] is False and b["wrt_bgc_dia_avg"] is False
+    assert not (b["use_xco2air_forcing"] or b["use_nox_forcing"] or b["use_nhy_forcing"])
+
+
+def test_gated_switches():
+    """A key that gated a namelist switch keeps the namelist's value when defined, and sets it
+    .false. when not; SPONGE_TUNE's old switch ub_tune is renamed; TS_DIF2 and UV_VIS2
+    without the key set the coefficients to zero."""
+    nml = {"diagnostics_settings": {"diag_uv": True, "diag_trc": False},
+           "sponge_tune_settings": {"ub_tune": True},
+           "tracer_diff2": {"tnu2": [10.0, 10.0]}}
+    r = cc.convert({"DIAGNOSTICS": "", "SPONGE_TUNE": ""}, nml)
+    assert r.settings["diagnostics_settings"] == {"diag_uv": True, "diag_trc": False}
+    assert r.settings["sponge_tune_settings"] == {"apply_sponge_tune": True}
+    assert r.remove == {"sponge_tune_settings": ["ub_tune"]}
+    assert r.settings["tracer_diff2"]["tnu2"] == [0.0, 0.0]
+    assert r.settings["lateral_visc_settings"]["visc2"] == 0.0
+    r = cc.convert({}, nml)
+    assert r.settings["diagnostics_settings"] == {"diag_uv": False, "diag_trc": False}
+
+
+def test_conflicts_and_unknown_keys():
+    r = cc.convert({k: "" for k in ["OBC_M2FLATHER", "OBC_M2SPECIFIED", "ANA_VMIX", "LMD_MIXING",
+                                    "TS_DIF4", "NEUMANN_UV", "MY_OWN_SWITCH"]}, {})
+    assert any("OBC_M2FLATHER and OBC_M2SPECIFIED" in e for e in r.errors)
+    assert any("ANA_VMIX and LMD_MIXING" in e for e in r.errors)
+    assert any(e.startswith("TS_DIF4 was retired") for e in r.errors)
+    assert any(e.startswith("NEUMANN_UV was retired") for e in r.errors)
+    assert any("MY_OWN_SWITCH is not a ROMS key" in w for w in r.warnings)
+
+
+# --- the command line -----------------------------------------------------------------
+
+
+def _cli(*args, cwd):
+    return subprocess.run([sys.executable, str(CONVERTER), *map(str, args)], cwd=cwd,
+                          capture_output=True, text=True)
+
+
+def test_cli_writes_a_new_file(tmp_path):
+    """The new namelist keeps the input's comments, sets the converted values, drops the old
+    name of a renamed switch, and leaves the input untouched; the input itself, or an
+    existing output, is refused."""
+    src = tmp_path / "namelist.nml"
+    src.write_text("! my case\n&GRID_SETTINGS\n  grdname = 'g.nc' ! the grid\n/\n"
+                   "&SPONGE_TUNE_SETTINGS\n  ub_tune = .true.\n  sponge_timescale = 3600.\n/\n")
+    before = src.read_text()
+    cpp = _write_cppdefs(tmp_path / "cppdefs.opt", ["UV_ADV", "SPONGE_TUNE", "MASKING"])
+    p = _cli(cpp, src, cwd=tmp_path)
+    assert p.returncode == 0, p.stdout + p.stderr
+    out = tmp_path / "namelist_converted.nml"
+    text = out.read_text()
+    assert src.read_text() == before
+    assert "! my case" in text and "! the grid" in text
+    new = f90nml.read(out)
+    assert new["grid_settings"]["spherical"] is False and new["grid_settings"]["grdname"] == "g.nc"
+    assert new["numerics_settings"]["eos"] == "linear" and new["numerics_settings"]["uv_adv"] is True
+    assert new["sponge_tune_settings"]["apply_sponge_tune"] is True
+    assert "ub_tune" not in new["sponge_tune_settings"]
+    assert _cli(cpp, src, cwd=tmp_path).returncode != 0                   # output exists
+    assert _cli(cpp, src, "-o", src, "--overwrite", cwd=tmp_path).returncode != 0   # the input
+    assert src.read_text() == before
+
+
+def test_cli_retired_key(tmp_path):
+    """A retired key stops the conversion, and nothing is written, unless --force."""
+    src = tmp_path / "namelist.nml"
+    src.write_text("&GRID_SETTINGS\n  grdname = 'g.nc'\n/\n")
+    cpp = _write_cppdefs(tmp_path / "cppdefs.opt", ["MASKING", "BIOLOGY_BEC2"])
+    p = _cli(cpp, src, cwd=tmp_path)
+    assert p.returncode == 1 and "BIOLOGY_BEC2 was retired" in p.stderr
+    assert not (tmp_path / "namelist_converted.nml").exists()
+    p = _cli(cpp, src, "--force", cwd=tmp_path)
+    assert p.returncode == 1 and (tmp_path / "namelist_converted.nml").exists()
+
+
+# --- the check of a case directory ----------------------------------------------------
+
+
+def test_check_case(tmp_path):
+    """A leftover cppdefs.opt, a former key in a case file's preprocessor lines, an include
+    of cppdefs.opt, and a -D of a former key in the case's Makedefs.inc stop the build;
+    names ROMS still defines, comments and ordinary code do not."""
+    ok = tmp_path / "ok"
+    ok.mkdir()
+    (ok / "ana_grid.h").write_text("#ifdef MPI\n#endif\n#if defined MARBL\n#endif\n"
+                                   "! #ifdef MASKING\n      rmask = 1. ! MASKING\n")
+    assert cc.check_case(ok) == []
+    assert _cli("--check-case", ok, cwd=tmp_path).returncode == 0
+
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    (bad / "cppdefs.opt").write_text("#define LMD_KPP\n")
+    (bad / "ana_grid.h").write_text("#ifdef MASKING\n      rmask = 0.\n#endif\n#if defined SALINITY || defined MPI\n#endif\n")
+    (bad / "my_mod.F90").write_text('#include "cppdefs.opt"\n')
+    (bad / "Makedefs.inc").write_text("CPPFLAGS += -DLMD_KPP\n")
+    problems = cc.check_case(bad)
+    assert len(problems) == 5
+    assert problems[0].startswith("cppdefs.opt is no longer used")
+    assert any("ana_grid.h:1" in p and "masking is always on" in p for p in problems)
+    assert any("ana_grid.h:4" in p and "SALINITY" in p for p in problems)
+    assert any("my_mod.F90:1" in p for p in problems)
+    assert any("Makedefs.inc:1" in p for p in problems)
+    p = _cli("--check-case", bad, cwd=tmp_path)
+    assert p.returncode == 1 and "convert_cppdefs.py cppdefs.opt" in p.stderr
+
+
+def test_make_stops_on_old_case_files(tmp_path):
+    """make in a case directory stops before building when the check fails."""
+    (tmp_path / "Makefile").symlink_to(ROMS_ROOT / "Work/Makefile")
+    (tmp_path / "cppdefs.opt").write_text("#define LMD_KPP\n")
+    p = subprocess.run(["make"], cwd=tmp_path, capture_output=True, text=True)
+    assert p.returncode != 0 and "cppdefs.opt is no longer used" in p.stderr
+    assert not (tmp_path / "Compile").exists()
+
+
+# --- end to end: convert an old case and run it ---------------------------------------
+
+
+def _as_0_16_0(nml, keys):
+    """``nml`` (of today) as a namelist of release 0.16.0 would have it: without the settings
+    that replaced cpp keys, which the conversion is to set (the switches that were namelist
+    keys at 0.16.0 already stay)."""
+    r = cc.convert({k: "" for k in keys}, nml)
+    old_names = {(p.group, n) for p in cc.PARTNERS.values() for n in p.names}
+    lower = {g.lower(): g for g in nml}
+    for group, values in r.settings.items():
+        g = lower.get(group)
+        if g is None:
+            continue
+        for name in values:
+            key = next((k for k in nml[g] if k.lower() == name), None)
+            if key is not None and (group, name) not in old_names:
+                del nml[g][key]
+    return nml
+
+
+def _for_run(nml):
+    """A namelist read back by f90nml (lower-case names) in the form ROMSConfiguration.run
+    takes: upper-case groups, and NP_XI and NP_ETA in PARAM_SETTINGS."""
+    d = {group.upper(): dict(values) for group, values in nml.todict().items()}
+    for name in ("np_xi", "np_eta"):
+        d["PARAM_SETTINGS"][name.upper()] = d["PARAM_SETTINGS"].pop(name)
+    return d
+
+
+def _convert(tmp_path, keys, nml, force=False):
+    nml = _as_0_16_0(nml, keys)
+    old = tmp_path / "old"
+    old.mkdir()
+    cpp = _write_cppdefs(old / "cppdefs.opt", keys)
+    f90nml.write(nml, old / "namelist.nml")
+    p = _cli(cpp, old / "namelist.nml", "-o", old / "converted.nml", *(["--force"] if force else []),
+             cwd=old)
+    assert (old / "converted.nml").exists(), p.stdout + p.stderr
+    return f90nml.read(old / "converted.nml"), p
+
+
+def test_converted_rivers(tmp_path, input_dir, reference_results):
+    """test_rivers_ana's case from its keys at 0.16.0: the converted namelist gives
+    test_rivers_ana's reference output."""
+    build_dir = tmp_path / "build"
+    conf = ROMSConfiguration(location=build_dir)
+    (build_dir / "ana_grid.h").symlink_to(ADDITIONAL_FILES / "rivers_ana_grid.h")
+    (build_dir / "ana_init.h").symlink_to(ADDITIONAL_FILES / "rivers_ana_init.h")
+    (build_dir / "ana_frc_river.h").symlink_to(ADDITIONAL_FILES / "rivers_ana_frc_river.h")
+    conf.compile()
+
+    # test_rivers_ana's namelist without what the keys decide (left at the template's values)
+    nml = create_test_namelist_dict(input_dir)
+    nml["TIME_STEPPING"]["dt"] = 20
+    nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 400
+    nml["GRID_SETTINGS"]["grdname"] = ""
+    nml["INITIAL_CONDITIONS"]["inifile"] = ""
+    nml["FORCING_FILES"] = {"frcfiles": ""}
+    nml["PARAM_SETTINGS"].update({"NP_XI": 2, "NP_ETA": 2, "LLm": 100, "MMm": 100, "nz": 10})
+    nml["RIVER_FRC_SETTINGS"] = {"river_source": True, "river_analytical": True, "nriv": 1}
+    converted, p = _convert(tmp_path, RIVERS_KEYS, nml)
+    assert p.returncode == 0, p.stdout + p.stderr
+
+    conf.run(_for_run(converted))
+    pv = get_summary_value(conf.location, prefix="roms_his.20000101000000")
+    assert_output_matches_reference(reference_results, "rivers_ana", {"physics": pv})
+
+
+def test_converted_filament(tmp_path, input_dir, reference_results):
+    """test_filament's case from its keys at 0.16.0 (FILAMENT_IDEAL, retired, needs --force:
+    the case's ana_init.h declares hd): the converted namelist gives test_filament's
+    reference output."""
+    build_dir = tmp_path / "build"
+    conf = ROMSConfiguration(location=build_dir)
+    (build_dir / "ana_grid.h").symlink_to(ADDITIONAL_FILES / "filament_grid.h")
+    (build_dir / "ana_init.h").symlink_to(ADDITIONAL_FILES / "filament_init.h")
+    (build_dir / "ana_vmix.h").symlink_to(ADDITIONAL_FILES / "filament_vmix.h")
+    conf.compile()
+
+    nml = create_test_namelist_dict(input_dir)
+    nml["TIME_STEPPING"].update({"dt": 5, "ndtfast": 60})
+    nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 50
+    nml["GRID_SETTINGS"]["grdname"] = ""
+    nml["INITIAL_CONDITIONS"]["inifile"] = ""
+    nml["FORCING_FILES"] = {"frcfiles": ""}
+    nml["PARAM_SETTINGS"].update({"NP_XI": 2, "NP_ETA": 2, "LLm": 64, "MMm": 64, "nz": 32})
+    nml["VERTICAL_MIXING_SETTINGS"] = {"akv_bak": 0., "akt_bak": 0.}
+    nml["TRACER_DIFF2"] = {"tnu2": 0.}
+    nml["LIN_RHO_EOS_SETTINGS"] = {"Tcoef": 0.2, "T0": 1.0}
+    nml["RHO0_SETTINGS"]["rho0"] = 1000
+    nml["S_COORD"]["theta_b"] = 2.0
+    converted, p = _convert(tmp_path, FILAMENT_KEYS, nml, force=True)
+    assert p.returncode == 1 and "FILAMENT_IDEAL was retired" in p.stderr
+
+    conf.run(_for_run(converted))
+    pv = get_summary_value(conf.location, prefix="roms_his.20000101000000")
+    assert_output_matches_reference(reference_results, "filament", {"physics": pv})

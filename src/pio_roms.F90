@@ -1,6 +1,6 @@
 module pio_roms
 #include "pio_config.h"
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
 #ifdef PARALLEL_IO
   use pio, only : PIO_init, PIO_rearr_subset, PIO_rearr_box, iosystem_desc_t, file_desc_t

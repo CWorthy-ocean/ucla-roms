@@ -5,7 +5,7 @@ module flux_frc
   ! initial coding: Devin Dollery & Jeroen Molemaker (2020 Oct)
   ! (only refactoring old code's get/set _st/sm/srflux into module)
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
 ! Modules needed:
   use tracers, only: t
@@ -70,7 +70,7 @@ contains
     endif
 
     ! Print user options (flux_frc.opt) to netcdf attributes
-    ! Note: to turn flux forces off, edit cppdefs!
+    ! (surf_frc_type in SURF_FRC_SETTINGS chooses flux forcing)
     flux_frc_opt = ''
     if (interp_flux_frc) then
       call store_string_att(flux_frc_opt, 'Interpolation ON')

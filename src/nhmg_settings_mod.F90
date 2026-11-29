@@ -8,7 +8,7 @@ module nhmg_settings_mod
   ! "nhmg_namelist" (group nhparam, NHMG/src/mg_namelist.f90), read by
   ! nhmg_init only when nhmg = .true.
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   implicit none
   private

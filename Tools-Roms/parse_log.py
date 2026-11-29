@@ -261,20 +261,15 @@ def parse_job_id(log, i):
 
     return i
 
-@register_logparser("cppdefs")
-def parse_cppdefs(log: ROMSSimulationLog, current_line: int) -> int:
-    """Get the list of C preprocessor keys from the logfile."""
-    line = log.lines[current_line]
-    if "<cppdefs.opt>" not in line:
+@register_logparser("settings")
+def parse_settings(log: ROMSSimulationLog, current_line: int) -> int:
+    """Get the build options and the settings that replaced the cpp keys: the line
+    'Settings: MARBL=no PIO=no salinity=.true. ...' that ROMS prints at start-up."""
+    line = log.lines[current_line].strip()
+    if not line.startswith("Settings:"):
         return current_line
-    j = current_line + 1
-    while j < len(log.lines):
-        l = log.lines[j].strip()
-        if not l or (l.startswith("<") and l.endswith(">")):
-            break
-        log.cppdefs.extend(l.split())
-        j += 1
-    return j
+    log.settings = dict(p.split("=", 1) for p in line[len("Settings:"):].split() if "=" in p)
+    return current_line + 1
 
 
 KV_PARAMS = {"ntimes", "dt", "ndtfast", "ninfo", "theta_s", "theta_b", "hc", "rho0","visc2"}

@@ -9,7 +9,7 @@ module get_init_mod
 
 contains
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   subroutine get_init(req_rec, tindx)    ! Reads initial conditions
     ! from netCDF file.

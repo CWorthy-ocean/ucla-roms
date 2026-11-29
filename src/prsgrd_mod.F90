@@ -25,7 +25,7 @@ module prsgrd_mod
 
 contains
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   subroutine prsgrd
     use param, only: ieast, iwest, jnorth, jsouth, nsub_e, nsub_x

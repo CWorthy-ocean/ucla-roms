@@ -58,7 +58,7 @@ module error_handling_mod
   !     DATE: 2026-01-23
   !-----------------------------------------------------------------------
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use param, only: mynode, nnodes, ocean_grid_comm
   use utils_mod, only: replace_string

@@ -1,5 +1,5 @@
 module namelist_read_mod
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   !-----------------------------------------------------------------------
   !     MODULE: namelist_read_mod
   !

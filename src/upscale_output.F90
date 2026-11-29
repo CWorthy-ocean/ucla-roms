@@ -9,7 +9,7 @@ module upscale_output
 ! ALK/DIC additionality needs the MARBL tracers, the CDR_LITE fluxes do not: a run
 ! without MARBL writes the CDR_LITE tracers only.
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use dimensions, only: i0, i1, j0, j1, inode, jnode, npx, npy, ds_xr, ds_yr, ds_zr, spherical
   use param, only: max_name_size, use_marbl

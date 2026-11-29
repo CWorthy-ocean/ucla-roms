@@ -7,7 +7,7 @@ AI disclosure: <!-- Required. "none", or "<tool>; <what it did>", e.g. "Claude C
 <!-- Feel free to remove check-list items irrelevant to this PR -->
 - [ ] Closes #xxxx
 - [ ] Release note added as `docs/changes/+<name>.<type>.rst`, or the PR is labeled `no-changelog`
-- [ ] Any updates to namelist options or cppdefs are being propagated to C-Star/Forge
+- [ ] Any updates to namelist options or build options are being propagated to C-Star/Forge
 - [ ] New functionality has documentation and tests
 - [ ] Tests and `pre-commit run --all-files` are passing
 

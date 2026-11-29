@@ -3,17 +3,12 @@ if (uv_adv) then  ! NUMERICS_SETTINGS
 ! Compute and add in vertical advection terms:
 
 # define SPLINE_UV
-!#define NEUMANN_UV
 
 # ifdef SPLINE_UV
 do i=istrU,iend
   DC(i,1)=0.5625_8*(Hz(i  ,j,1)+Hz(i-1,j,1))&
   &-0.0625_8*(Hz(i+1,j,1)+Hz(i-2,j,1))
-#  if defined NEUMANN_UV
-  CF(i,1)=0.5_8 ;  FC(i,0)=1.5_8*u(i,j,1,nrhs)
-#  else
   CF(i,1)=1._8  ;  FC(i,0)=2.0_8*u(i,j,1,nrhs)
-#  endif
 enddo
 do k=1,nz-1,+1    !--> recursive
   do i=istrU,iend
@@ -28,11 +23,7 @@ do k=1,nz-1,+1    !--> recursive
   enddo
 enddo               !--> discard DC, keep CF,FC
 do i=istrU,iend
-#  if defined NEUMANN_UV
-  FC(i,nz)=(3._8*u(i,j,nz,nrhs)-FC(i,nz-1))/(2._8-CF(i,nz))
-#  else
   FC(i,nz)=(2._8*u(i,j,nz,nrhs)-FC(i,nz-1))/(1._8-CF(i,nz))
-#  endif
   DC(i,nz)=0._8        !<-- uppermost W*U flux
 enddo
 do k=nz-1,1,-1       !--> recursive
@@ -94,11 +85,7 @@ if (j >= jstrV) then
   do i=istr,iend
     DC(i,1)=0.5625_8*(Hz(i  ,j,1)+Hz(i,j-1,1))&
     &-0.0625_8*(Hz(i,j+1,1)+Hz(i,j-2,1))
-#  if defined NEUMANN_UV
-    CF(i,1)=0.5_8 ;  FC(i,0)=1.5_8*v(i,j,1,nrhs)
-#  else
     CF(i,1)=1._8  ;  FC(i,0)=2.0_8*v(i,j,1,nrhs)
-#  endif
   enddo
   do k=1,nz-1,+1       !--> recursive
     do i=istr,iend
@@ -113,11 +100,7 @@ if (j >= jstrV) then
     enddo
   enddo               !--> discard DC, keep CF,FC
   do i=istr,iend
-#  if defined NEUMANN_UV
-    FC(i,nz)=(3._8*v(i,j,nz,nrhs)-FC(i,nz-1))/(2._8-CF(i,nz))
-#  else
     FC(i,nz)=(2._8*v(i,j,nz,nrhs)-FC(i,nz-1))/(1._8-CF(i,nz))
-#  endif
     DC(i,nz)=0._8        !<-- uppermost W*V flux
   enddo
   do k=nz-1,1,-1       !--> recursive

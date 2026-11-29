@@ -2,7 +2,7 @@ module analytical
 
   ! all analytical routines contained in this module
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use ocean_vars, only: zeta, ubar, vbar, u, v, z_w, hz
   use grid, only: xr, pm, f
   use roms_mpi, only: exchange_xxx
