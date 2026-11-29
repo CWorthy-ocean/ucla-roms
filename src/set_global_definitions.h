@@ -5,6 +5,12 @@
  ------------------------------------------------------------------ */
 
 #include "retired_cpp_keys.h"
+/* MASKING: land masking is always on, and ROMS's own code no longer tests
+   the key (a cppdefs.opt that defines it was stopped by retired_cpp_keys.h).
+   It stays defined for a case's own header files (ana_grid.h and the like)
+   written for builds with the key, so that their #ifdef MASKING blocks, which
+   set the land masks, still compile in. */
+#define MASKING
 /* MARBL: the build option make MARBL=yes passes ROMS_BUILD_MARBL; a
    cppdefs.opt that defines MARBL itself was stopped by retired_cpp_keys.h */
 #ifdef ROMS_BUILD_MARBL

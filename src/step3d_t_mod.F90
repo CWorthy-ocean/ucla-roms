@@ -257,9 +257,7 @@ contains
         do i=imin,imax+1
           dTdx(i,j,k2)=0.5_8*(pm(i,j)+pm(i-1,j))*(&
           &t(i,j,k+1,ntdf,itrc)-t(i-1,j,k+1,ntdf,itrc) )
-#  ifdef MASKING
           dTdx(i,j,k2)=dTdx(i,j,k2)*umask(i,j)
-#  endif
         enddo
       enddo
 
@@ -267,9 +265,7 @@ contains
         do i=imin,imax
           dTde(i,j,k2)=0.5_8*(pn(i,j)+pn(i,j-1))*(&
           &t(i,j,k+1,ntdf,itrc)-t(i,j-1,k+1,ntdf,itrc) )
-#  ifdef MASKING
           dTde(i,j,k2)=dTde(i,j,k2)*vmask(i,j)
-#  endif
         enddo
       enddo
     endif  !<-- k < N
@@ -462,18 +458,14 @@ contains
         do i=istr,iend+1
           dTdx(i,j,k2)=0.5_8*(pm(i,j)+pm(i-1,j))*( LapT(i,j,k+1)&
           &-LapT(i-1,j,k+1))
-#  ifdef MASKING
           dTdx(i,j,k2)=dTdx(i,j,k2)*umask(i,j)
-#  endif
         enddo
       enddo
       do j=jstr,jend+1
         do i=istr,iend
           dTde(i,j,k2)=0.5_8*(pn(i,j)+pn(i,j-1))*( LapT(i,j,k+1)&
           &-LapT(i,j-1,k+1))
-#  ifdef MASKING
           dTde(i,j,k2)=dTde(i,j,k2)*vmask(i,j)
-#  endif
         enddo
       enddo
     endif
@@ -873,17 +865,13 @@ enddo     !<-- itrc (horizontal advection and sources)
       t(i,j,nz,nnew,itrc)=( t(i,j,nz,nnew,itrc) +DC(i,nz-1)*(&
       &FC(i,nz-1)+max(WC(i,nz-1),0._8) )&
       &)/cff&
-# ifdef MASKING
       &*rmask(i,j)
-# endif
       if (itrc == iTandS) td_top(i)=cff
     enddo
     do k=nz-1,1,-1
       do i=istr,iend
         t(i,j,k,nnew,itrc)=(DC(i,k)+CF(i,k)*t(i,j,k+1,nnew,itrc))&
-# ifdef MASKING
         &*rmask(i,j)
-# endif
       enddo
     enddo           !--> discard FC,WC,CF,DC
 
@@ -899,16 +887,12 @@ enddo     !<-- itrc (horizontal advection and sources)
     do i=istr,iend
       t(i,j,nz,nnew,itrc)=( t(i,j,nz,nnew,itrc) +DC(i,nz-1)*td_a(i,nz-1)&
       &)/td_top(i)&
-# ifdef MASKING
       &*rmask(i,j)
-# endif
     enddo
     do k=nz-1,1,-1
       do i=istr,iend
         t(i,j,k,nnew,itrc)=(DC(i,k)+td_cf(i,k)*t(i,j,k+1,nnew,itrc))&
-# ifdef MASKING
         &*rmask(i,j)
-# endif
       enddo
     enddo
     endif  ! itrc <= iTandS

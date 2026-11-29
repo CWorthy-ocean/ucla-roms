@@ -17,7 +17,6 @@ no hashed output and need no reference results.
 import pytest
 
 from ._helpers import (
-    UNIVERSAL_CPP_KEYS,
     ROMSConfiguration,
     assert_run_rejected,
     create_test_namelist_dict,
@@ -38,9 +37,8 @@ OPTIONAL_GROUPS = [
 
 @pytest.fixture(scope="module")
 def physics_conf(tmp_path_factory) -> ROMSConfiguration:
-    """The realistic physics keys only, compiled once for this module."""
+    """The realistic physics build, compiled once for this module."""
     conf = ROMSConfiguration(
-        cpp_keys=UNIVERSAL_CPP_KEYS,
         location=tmp_path_factory.mktemp("namelist_switch_build"),
     )
     conf.compile()

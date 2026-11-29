@@ -39,15 +39,10 @@ do k=nz-1,1,-1       !--> recursive
   do i=istrU,iend
     FC(i,k)=FC(i,k)-CF(i,k+1)*FC(i,k+1)
 
-#  ifdef MASKING
     DC(i,k)=FC(i,k) * 0.5_8*( We(i,j,k)+We(i-1,j,k) -0.125_8*(&
     &(We(i+1,j,k)-We(i  ,j,k))*umask(i+1,j)&
     &-(We(i-1,j,k)-We(i-2,j,k))*umask(i-1,j)&
     &))
-#  else
-    DC(i,k)=FC(i,k)*( 0.5625_8*(We(i  ,j,k)+We(i-1,j,k))&
-    &-0.0625_8*(We(i+1,j,k)+We(i-2,j,k)))
-#  endif
 
     ru(i,j,k+1)=ru(i,j,k+1) -DC(i,k+1)+DC(i,k)
   enddo
@@ -129,15 +124,10 @@ if (j >= jstrV) then
     do i=istr,iend
       FC(i,k)=FC(i,k)-CF(i,k+1)*FC(i,k+1)
 
-#  ifdef MASKING
       DC(i,k)=FC(i,k) * 0.5_8*( We(i,j,k)+We(i,j-1,k) -0.125_8*(&
       &(We(i,j+1,k)-We(i,j  ,k))*vmask(i,j+1)&
       &-(We(i,j-1,k)-We(i,j-2,k))*vmask(i,j-1)&
       &))
-#  else
-      DC(i,k)=FC(i,k)*( 0.5625_8*(We(i,j  ,k)+We(i,j-1,k))&
-      &-0.0625_8*(We(i,j+1,k)+We(i,j-2,k)))
-#  endif
 
       rv(i,j,k+1)=rv(i,j,k+1) -DC(i,k+1)+DC(i,k)
     enddo

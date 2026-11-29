@@ -232,7 +232,6 @@ contains
 ! corner is/are masked, the use of masked points is avoided.
 
     if (SOUTHERN_EDGE .and. WESTERN_EDGE) then
-#   ifdef MASKING
       cff=rmask(istr,jstr-1)+rmask(istr-1,jstr)
       if (cff > 0._8) then
         cff=1._8/cff
@@ -246,16 +245,9 @@ contains
           w(istr-1,jstr-1,k,nnew)=0._8
         enddo
       endif
-#   else
-      do k=1,nz
-        w(istr-1,jstr-1,k,nnew)=0.5_8*( w(istr,jstr-1,k,nnew)&
-        &+ w(istr-1,jstr,k,nnew))
-      enddo
-#   endif
     endif
 
     if (SOUTHERN_EDGE .and. EASTERN_EDGE) then
-#   ifdef MASKING
       cff=rmask(iend,jstr-1)+rmask(iend+1,jstr)
       if (cff > 0._8) then
         cff=1._8/cff
@@ -269,16 +261,9 @@ contains
           w(iend+1,jstr-1,k,nnew)=0._8
         enddo
       endif
-#   else
-      do k=1,nz
-        w(iend+1,jstr-1,k,nnew)=0.5_8*( w(iend,jstr-1,k,nnew)&
-        &+ w(iend+1,jstr,k,nnew) )
-      enddo
-#   endif
     endif
 
     if (NORTHERN_EDGE .and. WESTERN_EDGE) then
-#   ifdef MASKING
       cff=rmask(istr,jend+1)+rmask(istr-1,jend)
       if (cff > 0._8) then
         cff=1._8/cff
@@ -292,16 +277,9 @@ contains
           w(istr-1,jend+1,k,nnew)=0._8
         enddo
       endif
-#   else
-      do k=1,nz
-        w(istr-1,jend+1,k,nnew)=0.5_8*( w(istr,jend+1,k,nnew)&
-        &+ w(istr-1,jend,k,nnew))
-      enddo
-#   endif
     endif
 
     if (NORTHERN_EDGE .and. EASTERN_EDGE) then
-#   ifdef MASKING
       cff=rmask(iend,jend+1)+rmask(iend+1,jend)
       if (cff > 0._8) then
         cff=1._8/cff
@@ -315,12 +293,6 @@ contains
           w(iend+1,jend+1,k,nnew)=0._8
         enddo
       endif
-#   else
-      do k=1,nz
-        w(iend+1,jend+1,k,nnew)= 0.5_8*( w(iend,jend+1,k,nnew)&
-        &+ w(iend+1,jend,k,nnew))
-      enddo
-#   endif
     endif
   end subroutine w3dbc_tile
 

@@ -28,9 +28,7 @@
   do j=jstr,jend
     do i=imin,imax+1
       FX(i,j)=(t(i,j,k,nrhs,itrc)-t(i-1,j,k,nrhs,itrc))&
-#ifdef MASKING
       &*umask(i,j)
-#endif
     enddo
   enddo
   if (WESTERN_EDGE) then
@@ -43,7 +41,7 @@
       FX(iend+2,j)=FX(iend+1,j)
     enddo
   endif
-#if defined UPSTREAM_TS && defined MASKING
+#if defined UPSTREAM_TS
   if (upstream_ts_land_curv) then   ! two copies of the loop: no test inside
     do j=jstr,jend
       do i=istr-1,iend+1
@@ -65,7 +63,7 @@
 #endif
     enddo
   enddo             !--> discard FX
-#if defined UPSTREAM_TS && defined MASKING
+#if defined UPSTREAM_TS
   endif
 #endif
   do j=jstr,jend
@@ -128,9 +126,7 @@
   do j=jmin,jmax+1
     do i=istr,iend
       FE(i,j)=(t(i,j,k,nrhs,itrc)-t(i,j-1,k,nrhs,itrc))&
-#ifdef MASKING
       &*vmask(i,j)
-#endif
     enddo
   enddo
   if (SOUTHERN_EDGE) then
@@ -143,7 +139,7 @@
       FE(i,jend+2)=FE(i,jend+1)
     enddo
   endif
-#if defined UPSTREAM_TS && defined MASKING
+#if defined UPSTREAM_TS
   if (upstream_ts_land_curv) then
     do j=jstr-1,jend+1
       do i=istr,iend
@@ -162,7 +158,7 @@
 #endif
     enddo
   enddo            !--> discard FE
-#if defined UPSTREAM_TS && defined MASKING
+#if defined UPSTREAM_TS
   endif
 #endif
 

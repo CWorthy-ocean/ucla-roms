@@ -193,18 +193,14 @@ contains
           &r13+Tt*r14 )))&
           &+sqrtTs*(rS0+Tt*(rS1+Tt*rS2))&
           &+Ts*r20 ) )
-#  ifdef MASKING
           rho1(i,j,k)=rho1(i,j,k)*rmask(i,j)
-#  endif
           K0= Tt*( K01+Tt*( K02+Tt*( K03+Tt*K04 )))&
           &+Ts*( K10+Tt*( K11+Tt*( K12+Tt*K13 ))&
           &+sqrtTs*( KS0+Tt*( KS1+Tt*KS2 )))
 
           qp1(i,j,k)= 0.1D0*(rho0+rho1(i,j,k))*(K0_Duk-K0)&
           &/((K00+K0)*(K00+K0_Duk))
-#  ifdef MASKING
           qp1(i,j,k)=qp1(i,j,k)*rmask(i,j)
-#  endif
         enddo
       enddo
 
@@ -220,9 +216,7 @@ contains
           &+(qp1(i,j,k+1)-qp1(i,j,k))& ! adiabatic
           &*dpth*(1._8- qp2*dpth)&   ! difference
           &)/(z_r(i,j,k+1)-z_r(i,j,k))
-#   ifdef MASKING
           bvf(i,j,k)=bvf(i,j,k)*rmask(i,j)
-#   endif
         enddo
       enddo
       do i=istrR,iendR
@@ -239,9 +233,7 @@ contains
           do i=istrR,iendR
             rho(i,j,k)=cff  -Tcoef*t(i,j,k,tidx,itemp)
             rho(i,j,k)=rho(i,j,k)+Scoef*t(i,j,k,tidx,isalt)
-#  ifdef MASKING
             rho(i,j,k)=rho(i,j,k)*rmask(i,j)
-#  endif
           enddo
         enddo
       else
@@ -249,9 +241,7 @@ contains
         do k=1,nz
           do i=istrR,iendR
             rho(i,j,k)=cff  -Tcoef*t(i,j,k,tidx,itemp)
-#  ifdef MASKING
             rho(i,j,k)=rho(i,j,k)*rmask(i,j)
-#  endif
           enddo
         enddo
       endif

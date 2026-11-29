@@ -182,9 +182,7 @@
       do j=jstr,jend
         do i=imin,imax
            FC(i,j)=(z_r(i,j,k)-z_r(i-1,j,k))
-# ifdef MASKING
            FC(i,j)=FC(i,j)*umask(i,j)
-# endif
 # ifdef PRSGRD_SPLIT
 !**         dpth=0.5_8*( z_w(i,j,N)+z_w(i-1,j,N)
 !**   &               -z_r(i,j,k)-z_r(i-1,j,k))
@@ -197,9 +195,7 @@
 # else
           rx(i,j)=(rho(i,j,k)-rho(i-1,j,k))
 # endif
-# ifdef MASKING
           rx(i,j)=rx(i,j)*umask(i,j)
-# endif
         enddo
       enddo
 
@@ -273,9 +269,7 @@
 !    &        -0.75_8*rx(i,j)-0.125_8*(rx(i-1,j)+rx(i+1,j))
 
             &)&
-#  ifdef MASKING
             &*umask(i,j)
-#  endif
           enddo
         enddo
       endif
@@ -289,9 +283,7 @@
       do j=jmin,jmax
         do i=istr,iend
           FC(i,j)=(z_r(i,j,k)-z_r(i,j-1,k))
-# ifdef MASKING
           FC(i,j)=FC(i,j)*vmask(i,j)
-# endif
 # ifdef PRSGRD_SPLIT
 !**         dpth=0.5_8*( z_w(i,j,N)+z_w(i,j-1,N)
 !**  &                -z_r(i,j,k)-z_r(i,j-1,k))
@@ -304,9 +296,7 @@
 # else
           rx(i,j)=(rho(i,j,k)-rho(i,j-1,k))
 # endif
-# ifdef MASKING
           rx(i,j)=rx(i,j)*vmask(i,j)
-# endif
         enddo
       enddo
 
@@ -383,9 +373,7 @@
 !    &            -0.75_8*rx(i,j)-0.125_8*(rx(i,j-1)+rx(i,j+1))
 
             &)&
-#  ifdef MASKING
             &*vmask(i,j)
-#  endif
           enddo
         enddo
       endif

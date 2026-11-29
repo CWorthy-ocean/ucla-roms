@@ -58,9 +58,7 @@ contains
 
     do j=jstr,jend
       do i=istrU,iend
-# ifdef MASKING
         if (umask(i,j)>0.5_8) then
-# endif
           my_rx0=max(my_rx0, abs( (z_w(i,j,0)-z_w(i-1,j,0))&
           &/(z_w(i,j,0)+z_w(i-1,j,0))&
           &))
@@ -70,17 +68,13 @@ contains
             &/(z_w(i,j,k)+z_w(i-1,j,k)-z_w(i,j,k-1)-z_w(i-1,j,k-1))&
             &))
           enddo
-# ifdef MASKING
         endif
-# endif
       enddo
     enddo
 
     do j=jstrV,jend
       do i=istr,iend
-# ifdef MASKING
         if (vmask(i,j)>0.5_8) then
-# endif
           my_rx0=max(my_rx0, abs( (z_w(i,j,0)-z_w(i,j-1,0))&
           &/(z_w(i,j,0)+z_w(i,j-1,0))&
           &))
@@ -90,9 +84,7 @@ contains
             &/(z_w(i,j,k)+z_w(i,j-1,k)-z_w(i,j,k-1)-z_w(i,j-1,k-1))&
             &))
           enddo
-# ifdef MASKING
         endif
-# endif
       enddo
     enddo
 
