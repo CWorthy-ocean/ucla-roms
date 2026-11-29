@@ -11,7 +11,7 @@
       implicit none
       private
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
       integer,parameter, public :: gnx = LLm
       integer,parameter, public :: gny = MMm

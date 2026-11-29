@@ -1,5 +1,5 @@
 module set_scoord_mod
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   implicit none
   private
 

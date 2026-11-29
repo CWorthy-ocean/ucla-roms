@@ -1,6 +1,6 @@
 module lmd_kpp_mod
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use open_boundary_mod, only: ew_periodic, ns_periodic
   ! The modules of lmd_kpp_tile.h: here, so that the build's dependency scan sees them
@@ -25,8 +25,6 @@ module lmd_kpp_mod
 
   ! Called only with lmd_kpp or lmd_bkpp (VERTICAL_MIXING_SETTINGS; lmd_vmix).
   public :: lmd_kpp_tile
-  public :: check_kpp_switches
-
 contains
 
   subroutine lmd_kpp_tile (istr,iend,jstr,jend,       Kv,Kt,Ks,&
@@ -99,50 +97,4 @@ contains
 #undef KPP_BOT
 
 
-subroutine check_kpp_switches
-
-! This routine is to keep track of the status of CPP-switches defined
-! locally in this file above. It must be placed here rather than stored
-! in a separate file in order to be exposed to relevant CPP-settings.
-! This routine does not affect model results, other than signature in
-! global attribute "CPPS" in output netCDF files.
-  use strings, only: cpps, max_opt_size
-  use param, only: mynode
-  use error_handling_mod, only: error_log
-  use utils_mod, only: lenstr
-
-  implicit none
-  integer(kind=4) is,ie
-  character(len=19) :: sr_name = "check_kpp_switches"
-  character(len=1024) :: error_info = ""
-
-  ie=lenstr(cpps)
-  is=ie+2 ; ie=is+10
-
-  write(error_info,*)&
-  &'Insufficient length of string "cpps" in file "strings".',&
-  &'Increase parameter "max_opt_size" it and recompile.'
-
-  if (ie > max_opt_size) then
-    call error_log%raise_global(&
-    &info=error_info,&
-    &context=sr_name)
-  end if
-  cpps(is:ie)='<lmd_kpp.F>'
-  is=ie+2 ; ie=is+16
-  if (ie > max_opt_size) then
-    call error_log%raise_global(&
-    &info=error_info,&
-    &context=sr_name)
-  end if
-  cpps(is:ie)='INT_AT_RHO_POINTS'
-  is=ie+2 ; ie=is+9
-  if (ie > max_opt_size) then
-    call error_log%raise_global(&
-    &info=error_info,&
-    &context=sr_name)
-  end if
-  cpps(is:ie)='SMOOTH_HBL'
-  call error_log%abort_check()
-end subroutine check_kpp_switches
 end module lmd_kpp_mod

@@ -1,12 +1,12 @@
 
 module step3d_t_mod
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use open_boundary_mod, only: obc_west, obc_east, obc_south, obc_north,&
   &  ew_periodic, ns_periodic
   implicit none
   private
 
-  public :: step3d_t, check_step_t_switches
+  public :: step3d_t
 contains
 ! The corrector's horizontal tracer advection is third-order upstream
 ! (UPSTREAM_TS in compute_horiz_tracer_fluxes.h), or, with adv_isoneutral
@@ -958,40 +958,4 @@ end if
   if (.not. diff_on) call exchange_tracers(nnew)
 end subroutine step3d_t_iso_tile
 
-subroutine check_step_t_switches
-
-! The following routine keeps track of the status of CPP settings in
-! "compute_horiz_tracer_fluxes.h" and "compute_horiz_vert_fluxes.h".
-! This code must be placed here rather than in a separate file so it
-! is exposed to the relevant CPP-settings.   It does not affect any
-! model results, other than signature in global attribute "CPPS" in
-! the output netCDF files.
-
-  use param, only: mynode
-  use strings, only: cpps, max_opt_size
-  use error_handling_mod, only: error_log
-  use utils_mod, only: lenstr
-
-  implicit none
-  integer(kind=4) is,ie
-  character(len=22) :: sr_name = "check_step_t_switches"
-  character(len=1024) :: error_info =""
-
-  write(error_info,*)&
-  &'Insufficient length of string "cpps" in file "strings".',&
-  &'Increase parameter "max_opt_size" and recompile.'
-
-  ie=lenstr(cpps)
-  is=ie+2 ; ie=is+15
-  if (ie>max_opt_size) then
-    call error_log%raise_global(&
-    &info=error_info,&
-    &context=sr_name)
-  end if
-  call error_log%abort_check()
-  cpps(is:ie)='<step3d_t_ISO.F>'
-
-# include "track_advec_switches.h"
-
-end subroutine check_step_t_switches
 end module step3d_t_mod

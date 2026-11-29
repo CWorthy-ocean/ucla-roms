@@ -1,8 +1,8 @@
 program main              ! Open MP version of ROMS driver
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use add_git_hash_mod, only: git_hash, print_jobid
   use param, only: mynode, ocean_grid_comm, nsize, read_nml_param, mpi_masking
-  use check_switches_mod, only: print_switches
+  use settings_record_mod, only: settings_record
   use nhmg, only: nhmg_clean
   use nhmg_settings_mod, only: nhmg_on
   use tracers, only: init_tracers
@@ -48,7 +48,8 @@ program main              ! Open MP version of ROMS driver
   call print_jobid
   ! One rank prints the switch list: when every rank did, their copies could
   ! land in the middle of rank 0's start-up report
-  mpi_master_only call print_switches
+  call record_settings
+  mpi_master_only write(*,'(/1x,2A)') 'Settings: ', settings_record
 
 #ifdef MPI
 !     Git hash
@@ -93,6 +94,113 @@ program main              ! Open MP version of ROMS driver
   stop
 
 contains
+
+  subroutine record_settings
+    ! The settings that replaced the former cpp keys, in the order of their namelist
+    ! groups, as in effect after the namelists were read (for example, the other LMD
+    ! settings are .false. without lmd_mixing): the line ROMS prints at start-up and
+    ! writes as the global attribute "settings" of its output files (settings_record_mod)
+    use settings_record_mod, only: add_setting, add_build_option
+    use param, only: salinity, nt_cdr_oae, nt_cdr_dor
+    use dimensions, only: analytical_grid, spherical, curvgrid
+    use roms_read_write, only: ana_initial
+    use numerics_settings_mod, only: eos, uv_adv, uv_cor, adv_isoneutral,&
+    &  upstream_ts_land_curv, parabolic_splines
+    use scalars, only: ana_vmix_on, lmd_mixing, lmd_kpp, lmd_bkpp, lmd_nonlocal,&
+    &  lmd_rimix, lmd_convec, use_boundary_sponge, sponge_profile, linear_drag
+    use open_boundary_mod, only: ew_periodic, ns_periodic, obc_west, obc_east,&
+    &  obc_south, obc_north, obc_m2_flather, obc_m2_specified, obc_m3_orlanski,&
+    &  obc_t_orlanski, obc_rad_normal, obc_rad_npo, use_m3_boundary_data,&
+    &  use_t_boundary_data
+    use surf_flux, only: surf_frc_type, sflx_corr, qcorrection, cflx_corr
+    use sponge_tune, only: apply_sponge_tune
+    use diagnostics, only: diag_uv, diag_trc
+    use cdr_frc, only: cdr_source
+    use upscale_output, only: do_upscale
+    use pio_roms, only: parallel_io
+#ifdef MARBL
+    use bgc_forces, only: use_xco2air_forcing, use_nox_forcing, use_nhy_forcing
+#endif
+    implicit none
+    logical :: marbl_build, pio_build
+    character(len=16) :: scheme
+
+#ifdef MARBL
+    marbl_build = .true.
+#else
+    marbl_build = .false.
+#endif
+#ifdef PARALLEL_IO
+    pio_build = .true.
+#else
+    pio_build = .false.
+#endif
+    call add_build_option('MARBL', marbl_build)
+    call add_build_option('PIO', pio_build)
+    call add_setting('salinity', salinity)                          ! PARAM_SETTINGS
+    call add_setting('mpi_masking', mpi_masking)
+    call add_setting('nt_cdr_oae', nt_cdr_oae)
+    call add_setting('nt_cdr_dor', nt_cdr_dor)
+    call add_setting('use_marbl', use_marbl)                        ! MARBL_BIOGEOCHEMISTRY_SETTINGS
+    call add_setting('parallel_io', parallel_io)                    ! PIO_SETTINGS
+    call add_setting('ana_grid', analytical_grid)                   ! GRID_SETTINGS
+    call add_setting('spherical', spherical)
+    call add_setting('curvgrid', curvgrid)
+    call add_setting('ana_initial', ana_initial)                    ! INITIAL_CONDITIONS
+    call add_setting('eos', eos)                                    ! NUMERICS_SETTINGS
+    call add_setting('uv_adv', uv_adv)
+    call add_setting('uv_cor', uv_cor)
+    call add_setting('adv_isoneutral', adv_isoneutral)
+    call add_setting('upstream_ts_land_curv', upstream_ts_land_curv)
+    call add_setting('parabolic_splines', parabolic_splines)
+    call add_setting('ana_vmix', ana_vmix_on)                       ! VERTICAL_MIXING_SETTINGS
+    call add_setting('lmd_mixing', lmd_mixing)
+    call add_setting('lmd_kpp', lmd_kpp)
+    call add_setting('lmd_bkpp', lmd_bkpp)
+    call add_setting('lmd_nonlocal', lmd_nonlocal)
+    call add_setting('lmd_rimix', lmd_rimix)
+    call add_setting('lmd_convec', lmd_convec)
+    call add_setting('ew_periodic', ew_periodic)                    ! PERIODIC_SETTINGS
+    call add_setting('ns_periodic', ns_periodic)
+    call add_setting('obc_west', obc_west)                          ! OPEN_BOUNDARY_SETTINGS
+    call add_setting('obc_east', obc_east)
+    call add_setting('obc_south', obc_south)
+    call add_setting('obc_north', obc_north)
+    scheme = 'gradient'
+    if (obc_m2_flather) scheme = 'flather'
+    if (obc_m2_specified) scheme = 'specified'
+    call add_setting('obc_m2', scheme)
+    scheme = 'gradient'
+    if (obc_m3_orlanski) scheme = 'orlanski'
+    call add_setting('obc_m3', scheme)
+    scheme = 'gradient'
+    if (obc_t_orlanski) scheme = 'orlanski'
+    call add_setting('obc_t', scheme)
+    scheme = 'oblique'
+    if (obc_rad_normal) scheme = 'normal'
+    if (obc_rad_npo) scheme = 'npo'
+    call add_setting('obc_rad', scheme)
+    call add_setting('use_m3_boundary_data', use_m3_boundary_data)
+    call add_setting('use_t_boundary_data', use_t_boundary_data)
+    call add_setting('surf_frc_type', surf_frc_type)                ! SURF_FRC_SETTINGS
+    call add_setting('sflx_corr', sflx_corr)
+    call add_setting('qcorrection', qcorrection)
+    call add_setting('cflx_corr', cflx_corr)
+    call add_setting('use_boundary_sponge', use_boundary_sponge)    ! V_SPONGE_SETTINGS
+    call add_setting('sponge_profile', sponge_profile)
+    call add_setting('apply_sponge_tune', apply_sponge_tune)        ! SPONGE_TUNE_SETTINGS
+    call add_setting('linear_drag', linear_drag)                    ! BOTTOM_DRAG_SETTINGS
+    call add_setting('diag_uv', diag_uv)                            ! DIAGNOSTICS_SETTINGS
+    call add_setting('diag_trc', diag_trc)
+    call add_setting('cdr_source', cdr_source)                      ! CDR_FRC_SETTINGS
+    call add_setting('do_upscale', do_upscale)                      ! UPSCALE_SETTINGS
+    call add_setting('nhmg', nhmg_on)                               ! NHMG_SETTINGS
+#ifdef MARBL
+    call add_setting('use_xco2air_forcing', use_xco2air_forcing)    ! BGC_SETTINGS
+    call add_setting('use_nox_forcing', use_nox_forcing)
+    call add_setting('use_nhy_forcing', use_nhy_forcing)
+#endif
+  end subroutine record_settings
 
   subroutine roms_thread
     use basic_output, only: wrt_his_ocean_vars

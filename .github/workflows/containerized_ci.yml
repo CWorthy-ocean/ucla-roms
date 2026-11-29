@@ -433,11 +433,10 @@ jobs:
     # only in production runs. Same build_gnu gating as test_gnu.
     #
     # - PARALLEL_IO (make PIO=yes; compile_only.sh takes it, and MARBL, as
-    #   build options among the keys): the pytest configs mostly use per-rank
-    #   output. The key set mirrors the production cson roms-marbl
-    #   configuration (test_bgc's keys) with PIO on top, so MARBL+CDR+PIO
-    #   interactions are compiled too, and so is mpi_masking (a run-time switch
-    #   of PIO builds).
+    #   build options): the pytest configs mostly use per-rank output. MARBL
+    #   with PIO mirrors the production cson roms-marbl configuration, so
+    #   MARBL+CDR+PIO interactions are compiled too, and so is mpi_masking (a
+    #   run-time switch of PIO builds).
     # - Without MARBL: the CDR and CDR_LITE code in a physics-only
     #   build, without PARALLEL_IO (compile_ifx covers the PARALLEL_IO variant).
     if: ${{ always() && needs.prepare.result == 'success' && (needs.build_gnu.result == 'success' || needs.build_gnu.result == 'skipped') }}

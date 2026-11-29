@@ -3,7 +3,7 @@ module bgc_shared_vars
 
 ! # TODO marbldrve_configure_diagnostics for pointers example
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 #ifdef MARBL
   use namelist_open_mod, only: open_namelist_file
   use error_handling_mod, only: error_log

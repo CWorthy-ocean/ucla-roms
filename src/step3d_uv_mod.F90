@@ -1,11 +1,11 @@
 module step3d_uv_mod
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use open_boundary_mod, only: ew_periodic, ns_periodic
   implicit none
   private
 # define UPSTREAM_UV
-  public :: step3d_uv1, check_step_uv1_switches
-  public :: step3d_uv2, check_step_uv2_switches
+  public :: step3d_uv1
+  public :: step3d_uv2
 
 contains
 
@@ -432,42 +432,6 @@ contains
     if (adv_isoneutral) call exchange_xxx(dRdx,dRde)
 
   end subroutine step3d_uv1_tile
-
-  subroutine check_step_uv1_switches()
-
-! This code must be placed here rather than in a separate file in order
-! to be exposed to the relevant CPP-macros defined locally in this file
-! above.  It does not affect any model results, other than signature in
-! global attribute "CPPS" in output netCDF files.
-
-    use param, only: mynode
-    use strings, only: cpps, max_opt_size
-    use error_handling_mod, only: error_log
-    use utils_mod, only: lenstr
-
-    implicit none
-    integer(kind=4)  is,ie
-    character(len=24) :: sr_name = "check_step_uv1_switches"
-    character(len=1024) :: error_info =""
-
-    write(error_info,*)&
-    &'Insufficient length of string "cpps" in file "strings".',&
-    &'Increase parameter "max_opt_size" and recompile.'
-
-
-    ie=lenstr(cpps)
-    is=ie+2 ; ie=is+13
-    if (ie > max_opt_size) then
-      call error_log%raise_global(&
-      &info=error_info,&
-      &context=sr_name)
-    end if
-    cpps(is:ie)='<step3d_uv1.F>'
-
-# include "track_advec_switches.h"
-
-    return
-  end subroutine check_step_uv1_switches
 
   subroutine step3d_uv2(tile)
     use param, only: ieast, iwest, jnorth, jsouth, nsub_e, nsub_x
@@ -954,98 +918,5 @@ endif  ! ---- nhmg_on
 
 end subroutine step3d_uv2_tile
 
-
-subroutine check_step_uv2_switches()
-
-! This code must be placed here rather than in a separate file in order
-! to be exposed to the relevant CPP-macros defined locally in this file
-! above.  It does not affect any model results, other than signature in
-! global attribute "CPPS" in output netCDF files.
-
-  use param, only: mynode
-  use strings, only: cpps, max_opt_size
-  use error_handling_mod, only: error_log
-  use utils_mod, only: lenstr
-
-  implicit none
-  integer(kind=4) is,ie
-
-  integer(kind=4) lstr
-  character(len=32) tmpstr
-  character(len=24) :: sr_name = "check_step_uv2_switches"
-  character(len=1024) :: error_info =""
-
-  write(error_info,*)&
-  &'Insufficient length of string "cpps" in file "strings".',&
-  &'Increase parameter "max_opt_size" and recompile.'
-
-  ie=lenstr(cpps)
-  is=ie+2 ; ie=is+13
-  if (ie > max_opt_size) then
-    call error_log%raise_global(&
-    &info=error_info,&
-    &context=sr_name)
-  end if
-
-  cpps(is:ie)='<step3d_uv2.F>'
-# ifdef DELTA
-  write(tmpstr,*) DELTA ;  lstr=lenstr(tmpstr)
-  do while(tmpstr(lstr:lstr)=='0' .and. lstr>3)
-    lstr=lstr-1
-  enddo
-  is=ie+2 ; ie=is+5+lstr
-  if (ie > max_opt_size) then
-    call error_log%raise_global(&
-    &info=error_info,&
-    &context=sr_name)
-  end if
-
-  cpps(is:ie)='DELTA='//tmpstr(1:lstr)
-# endif
-# ifdef EPSIL
-  write(tmpstr,*) EPSIL  ;  lstr=lenstr(tmpstr)
-  do while(tmpstr(lstr:lstr)=='0' .and. lstr>3)
-    lstr=lstr-1
-  enddo
-  is=ie+2 ; ie=is+5+lstr
-  if (ie > max_opt_size) then
-    call error_log%raise_global(&
-    &info=error_info,&
-    &context=sr_name)
-  end if
-
-  cpps(is:ie)='EPSIL='//tmpstr(1:lstr)
-# endif
-# ifdef GAMMA
-  write(tmpstr,*) GAMMA ; lstr=lenstr(tmpstr)
-  do while(tmpstr(lstr:lstr)=='0' .and. lstr>3)
-    lstr=lstr-1
-  enddo
-  is=ie+2 ; ie=is+5+lstr
-  if (ie > max_opt_size) then
-    call error_log%raise_global(&
-    &info=error_info,&
-    &context=sr_name)
-  end if
-
-  cpps(is:ie)='GAMMA='//tmpstr(1:lstr)
-# endif
-# ifdef ALPHA_MAX
-  write(tmpstr,'(F16.12)') ALPHA_MAX
-  lstr=lenstr(tmpstr)
-  do while(tmpstr(lstr:lstr) == '0' .and. lstr > 3)
-    lstr=lstr-1
-  enddo
-  is=ie+2 ; ie=is+9+lstr
-  if (ie > max_opt_size) then
-    call error_log%raise_global(&
-    &info=error_info,&
-    &context=sr_name)
-  end if
-
-  cpps(is:ie)='ALPHA_MAX='//tmpstr(1:lstr)
-# endif
-  return
-end subroutine check_step_uv2_switches
 
 end module step3d_uv_mod

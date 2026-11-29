@@ -1,6 +1,6 @@
 module bulk_frc
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use param, only: mynode, lm, mm
   use roms_read_write, only:&
   &ncforce, bulk_frc_opt, frcfiles,&
@@ -155,7 +155,7 @@ contains
     endif
 
     ! Print user options (bulk_frc.opt) to netcdf attributes
-    ! Note: to turn bulk forces off, edit cppdefs!
+    ! (surf_frc_type in SURF_FRC_SETTINGS chooses bulk forcing)
     bulk_frc_opt = ''
     if (interp_bulk_frc) then
       call store_string_att(bulk_frc_opt, 'Interpolation ON')

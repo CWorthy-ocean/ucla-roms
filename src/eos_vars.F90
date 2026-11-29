@@ -2,7 +2,7 @@ module eos_vars
 
   ! Move to rho_eos when complete?
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use param, only: lm, mm
   implicit none

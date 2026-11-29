@@ -1,6 +1,6 @@
 module dimensions
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   ! ========================================
   ! Contains global and subdomain dimensions
   ! ========================================
@@ -15,7 +15,7 @@ module dimensions
   implicit none
   private
 
-!#include "cppdefs.opt"
+!#include "set_global_definitions.h"
 
   integer(kind=4), public :: gnx
   integer(kind=4), public :: gny

@@ -11,7 +11,7 @@ module open_boundary_mod
   ! boundary data for u, v and the tracers. A side in a periodic direction is
   ! never open.
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   implicit none
   private

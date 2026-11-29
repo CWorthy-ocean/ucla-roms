@@ -1,4 +1,4 @@
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
 subroutine set_forces
 

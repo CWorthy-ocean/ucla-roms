@@ -2,7 +2,7 @@
 module instant_output
   ! Collection of random variables for output
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use nc_read_write, only: ncwrite
   use netcdf, only:&

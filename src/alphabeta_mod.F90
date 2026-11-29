@@ -1,4 +1,4 @@
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
 module alphabeta_mod
 

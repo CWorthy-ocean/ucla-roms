@@ -1,5 +1,5 @@
 module mpi_masking_mod
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 ! Runtime MPI-masking tiling, ported from New-tools/optimal_part.F
 ! and New-tools/roms_part.F (check_mask, partition_mask, neighbors).
 !

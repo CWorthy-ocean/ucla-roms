@@ -1,6 +1,6 @@
 ROMS settings
 ===============
-Most ROMS settings are read at runtime from a namelist file, described :doc:`here <runtime_settings>`; start from the template at ``$ROMS_ROOT/src/namelist.nml``. Features of the model are enabled or disabled at compile time with C pre-processor macros, described :doc:`here <compile_time_settings>`. They are set in a ``cppdefs.opt`` file in your case directory, copied from ``$ROMS_ROOT/src/cppdefs.opt``.
+Most ROMS settings are read at runtime from a namelist file, described :doc:`here <runtime_settings>`; start from the template at ``$ROMS_ROOT/src/namelist.nml``. Every feature of the model is set there too: ROMS has no compile-time switches (``cppdefs.opt``) now, only the build options ``make MARBL=yes`` and ``make PIO=yes``. The :doc:`compile-time settings <compile_time_settings>` page describes them and tells you how to convert a case that still has a ``cppdefs.opt``.
 
 .. toctree::
    :maxdepth: 1

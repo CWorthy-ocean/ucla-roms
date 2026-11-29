@@ -1,5 +1,5 @@
 module set_depth_mod
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use open_boundary_mod, only: ew_periodic, ns_periodic
   implicit none
   private
@@ -8,8 +8,6 @@ module set_depth_mod
   public :: set_HUV1
   public :: set_depth
   public :: set_depth_tile
-  public :: check_set_HUV1_switches
-
 contains
 
   subroutine set_depth(tile)
@@ -436,93 +434,4 @@ contains
 
   end subroutine set_HUV1_tile
 
-  subroutine check_set_HUV1_switches
-
-! This code must be placed here rather than in a separate file in order
-! to be exposed to the relevant CPP-macros defined locally in this file
-! above.  It does not affect any model results, other than signature in
-! global attribute "CPPS" in output netCDF files.
-
-    use param, only: mynode
-    use strings, only: cpps, max_opt_size
-    use error_handling_mod, only: error_log
-    use utils_mod, only: lenstr
-    implicit none
-    integer(kind=4) is,ie
-
-    integer(kind=4) lstr
-    character(len=16) tmpstr
-    character(len=24) :: sr_name = "check_set_HUV1_switches"
-    character(len=1024) :: error_info =""
-
-    ie=lenstr(cpps)
-    is=ie+2 ; ie=is+12
-    if (ie > max_opt_size) then
-      call error_log%raise_global(&
-      &info=error_info,&
-      &context=sr_name)
-    end if
-
-    cpps(is:ie)='<set_depth.F>'
-# ifdef NOW
-    write(tmpstr,'(F16.12)') NOW ; lstr=lenstr(tmpstr)
-    do while(tmpstr(lstr:lstr)=='0' .and. lstr>3)
-      lstr=lstr-1
-    enddo
-    is=ie+2 ; ie=is+3+lstr
-    if (ie > max_opt_size) then
-      call error_log%raise_global(&
-      &info=error_info,&
-      &context=sr_name)
-    end if
-
-    cpps(is:ie)='NOW='//tmpstr(1:lstr)
-# endif
-# ifdef MID
-    write(tmpstr,'(F16.12)') MID ; lstr=lenstr(tmpstr)
-    do while(tmpstr(lstr:lstr)=='0' .and. lstr>3)
-      lstr=lstr-1
-    enddo
-    is=ie+2 ; ie=is+3+lstr
-    if (ie > max_opt_size) then
-      call error_log%raise_global(&
-      &info=error_info,&
-      &context=sr_name)
-    end if
-
-    cpps(is:ie)='MID='//tmpstr(1:lstr)
-# endif
-# ifdef BAK
-    write(tmpstr,'(F16.12)') BAK ; lstr=lenstr(tmpstr)
-    do while(tmpstr(lstr:lstr) == '0' .and. lstr > 3)
-      lstr=lstr-1
-    enddo
-    is=ie+2 ; ie=is+3+lstr
-    if (ie > max_opt_size) then
-      call error_log%raise_global(&
-      &info=error_info,&
-      &context=sr_name)
-    end if
-
-    cpps(is:ie)='BAK='//tmpstr(1:lstr)
-
-! Note that the value of (NOW-MID+BAK-1.D0)/BAK should match
-! the coefficient in front of DU_avg2 when computing DU_avg_bak
-! in step2d_FB.F. Put it into the signature for cross-checking.
-
-    write(tmpstr,'(F16.12)') (NOW-MID+BAK-1.D0)/BAK
-    lstr=lenstr(tmpstr)
-    do while(tmpstr(lstr:lstr) == '0' .and. lstr > 3)
-      lstr=lstr-1
-    enddo
-    is=ie+2 ; ie=is+9+lstr
-    if (ie > max_opt_size) then
-      call error_log%raise_global(&
-      &info=error_info,&
-      &context=sr_name)
-    end if
-
-    cpps(is:ie)='(N-M+B-1)/B='//tmpstr(1:lstr)
-# endif
-  end subroutine check_set_HUV1_switches
 end module set_depth_mod

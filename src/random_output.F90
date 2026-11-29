@@ -1,7 +1,7 @@
 module random_output
   ! Collection of random variables for output
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use param, only: max_name_size
   use param, only: mynode, ocean_grid_comm

@@ -5,7 +5,7 @@ module surf_flux
 
   ! Devin Dollery & Jeroen Molemaker (2020-2022)
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use namelist_open_mod, only: open_namelist_file
   use param, only: max_name_size
   use param, only: mynode, lm, mm, ocean_grid_comm, nt, cdr_lite_on, salinity, use_marbl

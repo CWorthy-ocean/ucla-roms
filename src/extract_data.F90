@@ -55,7 +55,7 @@ module extract_data
   !    '_' itself.
   !]
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use calc_pflx_mod, only: calc_pflx
   use namelist_open_mod, only: open_namelist_file, check_nml_string
   use grid, only: angler, rmask, umask, vmask
