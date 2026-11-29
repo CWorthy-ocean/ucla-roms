@@ -14,7 +14,6 @@ import xarray as xr
 
 from ._assertions import assert_output_matches_reference
 from ._helpers import (
-    UNIVERSAL_CPP_KEYS,
     ROMSConfiguration,
     assert_run_rejected,
     create_test_namelist_dict,
@@ -23,8 +22,6 @@ from ._helpers import (
     summarize_output,
 )
 
-CPP_KEYS = UNIVERSAL_CPP_KEYS
-BULK_PIO_CPP_KEYS = CPP_KEYS  # built with make PIO=yes
 # The inputs of the bulk-forced build, copied to classic netCDF: PIO reads them joined, through PnetCDF.
 BULK_PIO_INPUTS = [
     "example_input_grid.nc",
@@ -42,9 +39,7 @@ FS_SRC = re.compile(
 @pytest.fixture(scope="module")
 def implicit_fs_configuration(tmp_path_factory) -> ROMSConfiguration:
     """Open-boundary physics with the tidal potential, compiled once for this module."""
-    conf = ROMSConfiguration(
-        cpp_keys=CPP_KEYS, location=tmp_path_factory.mktemp("implicit_fs_build")
-    )
+    conf = ROMSConfiguration(location=tmp_path_factory.mktemp("implicit_fs_build"))
     conf.compile()
     return conf
 
@@ -238,8 +233,7 @@ def bulk_pio_configuration(input_dir, tmp_path_factory) -> ROMSConfiguration:
     """Bulk forcing and parallel_io (no MARBL), compiled once; ``conf.inputs``
     holds classic-format copies of its inputs."""
     conf = ROMSConfiguration(
-        cpp_keys=BULK_PIO_CPP_KEYS, location=tmp_path_factory.mktemp("implicit_fs_bulk_pio_build"),
-        pio=True,
+        location=tmp_path_factory.mktemp("implicit_fs_bulk_pio_build"), pio=True,
     )
     conf.compile()
     conf.inputs = tmp_path_factory.mktemp("implicit_fs_pio_inputs")
@@ -352,7 +346,6 @@ def masked_pio_configuration(bulk_pio_configuration, tmp_path_factory) -> ROMSCo
     cells no rank writes (the netCDF fill value in the restart file).
     """
     conf = ROMSConfiguration(
-        cpp_keys=BULK_PIO_CPP_KEYS,
         location=tmp_path_factory.mktemp("implicit_fs_masked_pio_build"),
         pio=True,
     )

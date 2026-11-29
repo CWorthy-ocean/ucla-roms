@@ -319,13 +319,11 @@ contains
     if (ierr == nf90_noerr) then
       pio_gtype = '3Dur'
       call ncread(ncid,'u_slow', u_slow(x_:x1,y0:y1,:),start)
-#ifdef MASKING
       do j = y0,y1
         do i = x_,x1
           if (umask(i,j)<1) u_slow(i,j,:) = 0
         enddo
       enddo
-#endif
     else
 !       u_slow = 0.0_8
       u_slow(x_:x1,y0:y1,:) = u(x_:x1,y0:y1,:,tindx)
@@ -339,13 +337,11 @@ contains
     if (ierr == nf90_noerr) then
       pio_gtype = '3Dvr'
       call ncread(ncid,'v_slow', v_slow(x0:x1,y_:y1,:),start)
-#ifdef MASKING
       do j = y_,y1
         do i = x0,x1
           if (vmask(i,j)<1) v_slow(i,j,:) = 0
         enddo
       enddo
-#endif
     else
 !       v_slow = 0.0_8
       v_slow(x0:x1,y_:y1,:) = v(x0:x1,y_:y1,:,tindx)
@@ -360,13 +356,11 @@ contains
       pio_gtype = '3Drr'
       call ncread(ncid, 'p_slow', p_slow(x0:x1,y0:y1,:), start)
       call exchange_xxx(p_slow)  ! need exchange since r2u to get u'p'
-#ifdef MASKING
       do j = y0,y1
         do i = x0,x1
           if (rmask(i,j)<1) p_slow(i,j,:) = 0
         enddo
       enddo
-#endif
     else
       p_slow = 0.0_8
       mpi_master_only write(*,*) ' --- WARNING: '&

@@ -464,7 +464,6 @@ jobs:
         run: |
           micromamba run -n roms-ci bash -c '
           ci/compile_only.sh /tmp/pio_build \
-            MASKING \
             MARBL \
             PARALLEL_IO
           '
@@ -473,8 +472,7 @@ jobs:
         shell: bash
         run: |
           micromamba run -n roms-ci bash -c '
-          ci/compile_only.sh /tmp/cdr_nomarbl_build \
-            MASKING
+          ci/compile_only.sh /tmp/cdr_nomarbl_build
           '
 
   compile_ifx:
@@ -508,7 +506,6 @@ jobs:
         run: |
           export COMPILER=intel
           ci/compile_only.sh /tmp/pio_build \
-            MASKING \
             MARBL \
             PARALLEL_IO
 
@@ -517,7 +514,6 @@ jobs:
         run: |
           export COMPILER=intel
           ci/compile_only.sh /tmp/cdr_nomarbl_build \
-            MASKING \
             PARALLEL_IO
 
   test_ifx:

@@ -31,9 +31,7 @@
           &*( (pm(i-1,j  )+pm(i,j  ))*UU(i,j  )&
           &-(pm(i-1,j-1)+pm(i,j-1))*UU(i,j-1)&
           &))&
-# ifdef MASKING
           &*pmask(i,j)
-# endif
           UFe(i,j)= cff*dm_p(i,j)*dm_p(i,j)
           VFx(i,j)= cff*dn_p(i,j)*dn_p(i,j)
         enddo

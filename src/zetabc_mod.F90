@@ -31,16 +31,12 @@ contains
           cx=dtfast*pm(istr,j)*sqrt(g*h(istr,j))
           zeta_new(istr-1,j)=( (1._8-cx)*zeta(istr-1,j,kstp)&
           &                               +cx*zeta(istr,j,kstp) )&
-#  ifdef MASKING
           &                                      *rmask(istr-1,j)
-#  endif
         enddo
       else
         do j=jstrV-1,jend                              ! Western edge
           zeta_new(istr-1,j)=zeta_new(istr,j)&          ! zero gradient BC
-#  ifdef MASKING
           &                        *rmask(istr-1,j)
-#  endif
         enddo
       endif
     endif
@@ -52,17 +48,13 @@ contains
           zeta_new(iend+1,j)=( (1._8-cx)*zeta(iend+1,j,kstp)&
           &                               +cx*zeta(iend,j,kstp) )&
 
-#  ifdef MASKING
           &                                      *rmask(iend+1,j)
-#  endif
         enddo
 
       else
         do j=jstrV-1,jend                             ! Eastern edge
           zeta_new(iend+1,j)=zeta_new(iend,j)&         ! gradient BC
-#  ifdef MASKING
           &                        *rmask(iend+1,j)
-#  endif
         enddo
       endif
     endif
@@ -74,17 +66,13 @@ contains
           cx=dtfast*pn(i,jstr)*sqrt(g*h(i,jstr))     ! Southern edge
           zeta_new(i,jstr-1)=( (1._8-cx)*zeta(i,jstr-1,kstp)&
           &                               +cx*zeta(i,jstr,kstp) )&
-#  ifdef MASKING
           &                                      *rmask(i,jstr-1)
-#  endif
         enddo
 
       else
         do i=istrU-1,iend                            ! Southern edge
           zeta_new(i,jstr-1)=zeta_new(i,jstr)&        ! gradient BC
-#  ifdef MASKING
           &                       *rmask(i,jstr-1)
-#  endif
         enddo
       endif
     endif
@@ -96,17 +84,13 @@ contains
           cx=dtfast*pn(i,jend)*sqrt(g*h(i,jend))    ! Northern edge
           zeta_new(i,jend+1)=( (1._8-cx)*zeta(i,jend+1,kstp)&
           &                               +cx*zeta(i,jend,kstp) )&
-#  ifdef MASKING
           &                                      *rmask(i,jend+1)
-#  endif
         enddo
 
       else
         do i=istrU-1,iend                           ! Northern edge
           zeta_new(i,jend+1)=zeta_new(i,jend)&       ! gradient BC
-#  ifdef MASKING
           &                       *rmask(i,jend+1)
-#  endif
         enddo
       endif
     endif

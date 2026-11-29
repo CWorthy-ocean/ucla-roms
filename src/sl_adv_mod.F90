@@ -3323,12 +3323,8 @@ contains
       end do
       we_(0) = 0._8 ; we_(nz) = 0._8 ; wi_(0) = 0._8 ; wi_(nz) = 0._8
       do k = 1, nz-1
-#ifdef MASKING
         we_(k) = 0.5_8*( We(i,j,k)+We(i-1,j,k) -0.125_8*((We(i+1,j,k)-We(i,j,k))*umask(i+1,j)&
         &                                              -(We(i-1,j,k)-We(i-2,j,k))*umask(i-1,j)) )
-#else
-        we_(k) = 0.5625_8*(We(i,j,k)+We(i-1,j,k)) - 0.0625_8*(We(i+1,j,k)+We(i-2,j,k))
-#endif
         wi_(k) = 0.5_8*(Wi(i,j,k)+Wi(i-1,j,k))
       end do
       call column(sl_ut(i,j,:), sl_rhu(i,j,:), sl_dvu(i,j,:))
@@ -3394,12 +3390,8 @@ contains
         end do
         we_(0) = 0._8 ; we_(nz) = 0._8 ; wi_(0) = 0._8 ; wi_(nz) = 0._8
         do k = 1, nz-1
-#ifdef MASKING
           we_(k) = 0.5_8*( We(i,j,k)+We(i,j-1,k) -0.125_8*((We(i,j+1,k)-We(i,j,k))*vmask(i,j+1)&
           &                                              -(We(i,j-1,k)-We(i,j-2,k))*vmask(i,j-1)) )
-#else
-          we_(k) = 0.5625_8*(We(i,j,k)+We(i,j-1,k)) - 0.0625_8*(We(i,j+1,k)+We(i,j-2,k))
-#endif
           wi_(k) = 0.5_8*(Wi(i,j,k)+Wi(i,j-1,k))
         end do
         call column(sl_vt(i,j,:), sl_rhv(i,j,:), sl_dvv(i,j,:))

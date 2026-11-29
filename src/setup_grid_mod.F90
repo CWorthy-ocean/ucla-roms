@@ -68,9 +68,7 @@ contains
     implicit none
     integer(kind=4) :: istr,iend,jstr,jend, i,j
 
-#ifdef MASKING
     real(kind=8) cff1, cff2
-#endif
 
 #include "compute_auxiliary_bounds.h"
 
@@ -108,9 +106,7 @@ contains
         dm_u(i,j)=2.0_8/(pm(i,j)+pm(i-1,j))
         dn_u(i,j)=2.0_8/(pn(i,j)+pn(i-1,j))
         pn_u(i,j)=0.5_8*(pn(i,j)+pn(i-1,j))
-#ifdef MASKING
         umask(i,j)=rmask(i,j)*rmask(i-1,j)
-#endif
         iA_u(i,j)=0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))
       enddo
     enddo
@@ -124,9 +120,7 @@ contains
         dn_v(i,j)=2.0_8/(pn(i,j)+pn(i,j-1))
         pm_v(i,j)=0.5_8*(pm(i,j)+pm(i,j-1))
 
-#ifdef MASKING
         vmask(i,j)=rmask(i,j)*rmask(i,j-1)
-#endif
         iA_v(i,j)=0.25_8*(pm(i,j)+pm(i,j-1))*(pn(i,j)+pn(i,j-1))
       enddo
     enddo
@@ -139,7 +133,6 @@ contains
         dm_p(i,j)=4._8/(pm(i,j)+pm(i,j-1)+pm(i-1,j)+pm(i-1,j-1))
         dn_p(i,j)=4._8/(pn(i,j)+pn(i,j-1)+pn(i-1,j)+pn(i-1,j-1))
 
-#ifdef MASKING
 !          pmask(i,j)=rmask(i,j)*rmask(i-1,j)*rmask(i,j-1)
 !     &                                      *rmask(i-1,j-1)
 !***      if (gamma2 < 0._8) pmask(i,j)=2._8-pmask(i,j)
@@ -185,7 +178,6 @@ contains
         else
           pmask(i,j)=0._8
         endif
-#endif
       enddo
     enddo
 
@@ -197,10 +189,8 @@ contains
 
     if (curv_uv_metric) call exchange_xxx(dndx, dmde)
 
-# ifdef MASKING
     call exchange_xxx(rmask,umask)
     call exchange_xxx(vmask,pmask)
-# endif
   end subroutine setup_grid1_tile
 
 
@@ -262,9 +252,7 @@ contains
     ! and dx,dy are grid spacings
     do j=jstrR,jendR             ! in each direction.
       do i=istrR,iendR
-#ifdef MASKING
         if (rmask(i,j) > 0.5_8) then
-#endif
           my_hmin=min(my_hmin, h(i,j))
           my_hmax=max(my_hmax, h(i,j))
 
@@ -278,20 +266,14 @@ contains
 
           cff=dt*abs(f(i,j))
           my_Cu_Cor=max(my_Cu_Cor, cff)
-#ifdef MASKING
         endif
-#endif
       enddo
     enddo                        ! Compute unmasked total area and
 
     ! unperturbed volume of model grid
     do j=jstr,jend               ! (assuming zero free-surface).
       do i=istr,iend
-#ifdef MASKING
         dA(i,j)=rmask(i,j)/(pm(i,j)*pn(i,j))
-#else
-        dA(i,j)=1._8/(pm(i,j)*pn(i,j))
-#endif
         dV(i,j)=dA(i,j)*h(i,j)
       enddo
     enddo
@@ -352,9 +334,7 @@ contains
       if (WESTERN_EDGE) then
         do j=jstr,jend
           dA(istr,j)=0.5_8*(h(istr-1,j)+h(istr,j))*dn_u(istr,j)&
-# ifdef MASKING
           &*umask(istr,j)
-# endif
         enddo
         jnc=1
         do while(jstr<=jend-jnc)
@@ -371,9 +351,7 @@ contains
       if (EASTERN_EDGE) then
         do j=jstr,jend
           dA(iend,j)=0.5_8*(h(iend,j)+h(iend+1,j))*dn_u(iend+1,j)&
-# ifdef MASKING
           &*umask(iend+1,j)
-# endif
         enddo
         jnc=1
         do while(jstr<=jend-jnc)
@@ -390,9 +368,7 @@ contains
       if (SOUTHERN_EDGE) then
         do i=istr,iend
           dA(i,jstr)=0.5_8*(h(i,jstr)+h(i,jstr-1))*dm_v(i,jstr)&
-# ifdef MASKING
           &*vmask(i,jstr)
-# endif
         enddo
         inc=1
         do while(istr<=iend-inc)
@@ -409,9 +385,7 @@ contains
       if (NORTHERN_EDGE) then
         do i=istr,iend
           dA(i,jend)=0.5_8*(h(i,jend)+h(i,jend+1))*dm_v(i,jend+1)&
-# ifdef MASKING
           &*vmask(i,jend+1)
-# endif
         enddo
         inc=1
         do while(istr<=iend-inc)

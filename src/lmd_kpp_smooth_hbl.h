@@ -65,17 +65,13 @@ endif
 do j=jstr-1,jend+1                 ! The smoothing isotropy is
   do i=istr,iend+1                 ! achieved by computing masked
     FX(i,j)=(wrk(i,j)-wrk(i-1,j))&  ! elementary differences in
-#  ifdef MASKING
     &*umask(i,j)  ! each direction first, then
-#  endif
   enddo                            ! adding transversal terms
 enddo                              ! expressed via the very same
 do j=jstr,jend+1                   ! differences.
   do i=istr-1,iend+1
     FE1(i,j)=(wrk(i,j)-wrk(i,j-1))&
-#  ifdef MASKING
     &*vmask(i,j)
-#  endif
   enddo
   do i=istr,iend
     FE(i,j)=FE1(i,j) + cff*( FX(i+1,j)+FX(i  ,j-1)&
@@ -90,8 +86,6 @@ do j=jstr,jend
   do i=istr,iend
     wrk(i,j)=wrk(i,j) + cff1*( FX(i+1,j)-FX(i,j)&
     &+FE(i,j+1)-FE(i,j))
-#  ifdef MASKING
     wrk(i,j)=wrk(i,j)*rmask(i,j)
-#  endif
   enddo
 enddo              !--> discard FX,FE,FE1

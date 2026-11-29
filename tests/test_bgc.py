@@ -28,7 +28,6 @@ import xarray as xr
 from ._assertions import assert_output_matches_reference
 from ._helpers import (
     ADDITIONAL_FILES,
-    UNIVERSAL_CPP_KEYS,
     ROMSConfiguration,
     assert_run_rejected,
     create_test_namelist_dict,
@@ -76,9 +75,8 @@ def _marbl_nml(input_dir) -> dict:
 @pytest.fixture(scope="module")
 def marbl_conf(tmp_path_factory) -> ROMSConfiguration:
     """Compile the realistic MARBL binary once for the whole module."""
-    cpp_keys = UNIVERSAL_CPP_KEYS
     build_dir = tmp_path_factory.mktemp("marbl_build")
-    conf = ROMSConfiguration(cpp_keys=cpp_keys, location=build_dir, marbl=True)
+    conf = ROMSConfiguration(location=build_dir, marbl=True)
     conf.compile()
     return conf
 

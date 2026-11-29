@@ -27,7 +27,6 @@ import pytest
 from ._assertions import assert_output_matches_reference
 from ._helpers import (
     ROMS_ROOT,
-    UNIVERSAL_CPP_KEYS,
     ROMSConfiguration,
     assert_run_rejected,
     create_test_namelist_dict,
@@ -36,15 +35,13 @@ from ._helpers import (
 )
 from .test_bgc import _bgcsub_lines, _subcycle_nml, _with_restarts
 
-CPP_KEYS = UNIVERSAL_CPP_KEYS
-
 IMEX_LINE = re.compile(r"IMEX it pred.*unconverged\s+(\d+)")
 
 
 @pytest.fixture(scope="module")
 def imex_configuration(tmp_path_factory) -> ROMSConfiguration:
     """Open-boundary physics with the tidal potential (run with imex_igw), compiled once for this module."""
-    conf = ROMSConfiguration(cpp_keys=CPP_KEYS, location=tmp_path_factory.mktemp("imex_igw_build"))
+    conf = ROMSConfiguration(location=tmp_path_factory.mktemp("imex_igw_build"))
     conf.compile()
     return conf
 
@@ -434,8 +431,7 @@ def test_imex_igw_key_stops(imex_configuration, input_dir, tmp_path, case):
 @pytest.fixture(scope="module")
 def imex_marbl_configuration(tmp_path_factory) -> ROMSConfiguration:
     """The realistic MARBL case of test_bgc.py (run with imex_igw), compiled once for this module."""
-    cpp_keys = UNIVERSAL_CPP_KEYS
-    conf = ROMSConfiguration(cpp_keys=cpp_keys, location=tmp_path_factory.mktemp("imex_marbl_build"), marbl=True)
+    conf = ROMSConfiguration(location=tmp_path_factory.mktemp("imex_marbl_build"), marbl=True)
     conf.compile()
     return conf
 

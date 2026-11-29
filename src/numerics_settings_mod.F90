@@ -12,8 +12,8 @@ module numerics_settings_mod
   ! advection (was the cpp key ADV_ISONEUTRAL).
   logical, public :: adv_isoneutral = .false.
   ! Third-order upstream horizontal tracer advection drops its curvature term at faces
-  ! whose stencil touches land (was the cpp key UPSTREAM_TS_LAND_CURV); acts only with
-  ! MASKING and without adv_isoneutral.
+  ! whose stencil touches land (was the cpp key UPSTREAM_TS_LAND_CURV); acts only without
+  ! adv_isoneutral.
   logical, public :: upstream_ts_land_curv = .false.
   ! Vertical tracer advection with parabolic splines on predictor and corrector, in place
   ! of thickness-aware C4 / U3 (was the cpp key PARABOLIC_SPLINES).

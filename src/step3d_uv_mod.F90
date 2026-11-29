@@ -576,9 +576,7 @@ contains
       do k=1,nz
         do i=istrU,iend
           u(i,j,k,nnew)=(u(i,j,k,nnew)-DC(i,0))
-#  ifdef MASKING
           u(i,j,k,nnew)=u(i,j,k,nnew)*umask(i,j)
-#  endif
         enddo
       enddo
       if (diag_uv .and. calc_diag) then
@@ -614,9 +612,7 @@ contains
         do k=1,nz
           do i=istr,iend
             v(i,j,k,nnew)=(v(i,j,k,nnew)-DC(i,0))
-#  ifdef MASKING
             v(i,j,k,nnew)=v(i,j,k,nnew)*vmask(i,j)
-#  endif
           enddo
         enddo       !--> discard DC,CF(:,0)
         if (diag_uv .and. calc_diag) then
@@ -767,9 +763,7 @@ if (imex_on) then   ! two copies of the loop: no test inside
 do k=nz,1,-1
   do i=IU_RANGE
   u(i,j,k,nnew)=(u(i,j,k,nnew)-FC(i,0))
-# ifdef MASKING
   u(i,j,k,nnew)=u(i,j,k,nnew)*umask(i,j)
-# endif
   ! Flx_corr = mu Flx* + DC (theta_c u^n+1 + nu u^n + rho u^n-1); the
   ! weights on (u^n+1, Flx*, u^n, u^n-1) come from imex_igw.
   CF(i,k)=wflx_corr(2)*FlxU(i,j,k) + DC(i,k)*( wflx_corr(1)*u(i,j,k,nnew)&
@@ -781,9 +775,7 @@ else
 do k=nz,1,-1
   do i=IU_RANGE
   u(i,j,k,nnew)=(u(i,j,k,nnew)-FC(i,0))
-# ifdef MASKING
   u(i,j,k,nnew)=u(i,j,k,nnew)*umask(i,j)
-# endif
   CF(i,k)=DELTA*FlxU(i,j,k) + EPSIL*DC(i,k)&
   &*(u(i,j,k,nstp)+u(i,j,k,nnew))
   CF(i,0)=CF(i,0)+CF(i,k)    !<-- vertical integration
@@ -832,9 +824,7 @@ if (imex_on) then   ! two copies of the loop: no test inside
 do k=nz,1,-1
   do i=IV_RANGE
   v(i,j,k,nnew)=(v(i,j,k,nnew)-FC(i,0))
-# ifdef MASKING
   v(i,j,k,nnew)=v(i,j,k,nnew)*vmask(i,j)
-#endif
   CF(i,k)=wflx_corr(2)*FlxV(i,j,k) + DC(i,k)*( wflx_corr(1)*v(i,j,k,nnew)&
   &+wflx_corr(3)*v(i,j,k,nstp) + wflx_corr(4)*v_nm1(i,j,k) )
   CF(i,0)=CF(i,0)+CF(i,k)
@@ -844,9 +834,7 @@ else
 do k=nz,1,-1
   do i=IV_RANGE
   v(i,j,k,nnew)=(v(i,j,k,nnew)-FC(i,0))
-# ifdef MASKING
   v(i,j,k,nnew)=v(i,j,k,nnew)*vmask(i,j)
-#endif
   CF(i,k)=DELTA*FlxV(i,j,k) + EPSIL*DC(i,k)&
   &*(v(i,j,k,nstp)+v(i,j,k,nnew))
   CF(i,0)=CF(i,0)+CF(i,k)

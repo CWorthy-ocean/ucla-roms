@@ -51,24 +51,18 @@ contains
             &+cx*ubar(istr+1,j,kstp)&
             &+ubar_west(j) -hx*(zx-zeta_west(j))&
             &)&
-#   ifdef MASKING
             &*umask(istr,j)
-#   endif
           enddo
 
         else if (obc_m2_specified) then
           do j=jstr,jend
             ubar(istr,j,knew)=ubar_west(j)
-#   ifdef MASKING
             ubar(istr,j,knew)=ubar(istr,j,knew)*umask(istr,j)
-#   endif
           enddo
         else
           do j=jstr,jend
             ubar(istr,j,knew)=ubar(istr+1,j,knew)&
-#   ifdef MASKING
             &*umask(istr,j)
-#   endif
           enddo
         endif
       else
@@ -97,24 +91,18 @@ contains
             &+cx*ubar(iend,j,kstp)&
             &+ubar_east(j) +hx*(zx-zeta_east(j))&
             &)&
-#   ifdef MASKING
             &*umask(iend+1,j)
-#   endif
           enddo
 
         else if (obc_m2_specified) then
           do j=jstr,jend
             ubar(iend+1,j,knew)=ubar_east(j)
-#   ifdef MASKING
             ubar(iend+1,j,knew)=ubar(iend+1,j,knew)*umask(iend+1,j)
-#   endif
           enddo
         else
           do j=jstr,jend
             ubar(iend+1,j,knew)=ubar(iend,j,knew)&
-#   ifdef MASKING
             &*umask(iend+1,j)
-#   endif
           enddo
         endif
       else
@@ -161,9 +149,7 @@ contains
 
             ubar(i,jstr-1,knew)=(1._8-cext)*ubar(i,jstr-1,knew)&
             &+cext*ubar_south(i)
-#   ifdef MASKING
             ubar(i,jstr-1,knew)=ubar(i,jstr-1,knew)*umask(i,jstr-1)
-#   endif
           enddo
         else
           do i=istrU,iend
@@ -172,9 +158,7 @@ contains
             else
               ubar(i,jstr-1,knew)=ubar(i,jstr,knew)
             endif
-#   ifdef MASKING
             ubar(i,jstr-1,knew)=ubar(i,jstr-1,knew)*umask(i,jstr-1)
-#   endif
           enddo
         endif
       else
@@ -182,9 +166,7 @@ contains
         ! Wall: free-slip (gamma2=+1)
         do i=I_RANGE                    ! ====    no-slip (gamma2=-1)
         ubar(i,jstr-1,knew)=gamma2*ubar(i,jstr,knew)&
-#  ifdef MASKING
         &*umask(i,jstr-1)
-#  endif
       enddo
 #  undef I_RANGE
       endif
@@ -225,9 +207,7 @@ contains
 
           ubar(i,jend+1,knew)=(1._8-cext)*ubar(i,jend+1,knew)&
           &+cext*ubar_north(i)
-#   ifdef MASKING
           ubar(i,jend+1,knew)=ubar(i,jend+1,knew)*umask(i,jend+1)
-#   endif
         enddo
       else
         do i=istrU,iend
@@ -236,9 +216,7 @@ contains
           else
             ubar(i,jend+1,knew)=ubar(i,jend,knew)
           endif
-#   ifdef MASKING
           ubar(i,jend+1,knew)=ubar(i,jend+1,knew)*umask(i,jend+1)
-#   endif
         enddo
       endif
     else
@@ -246,9 +224,7 @@ contains
       !  Wall: free-slip (gamma2=+1)
       do i=I_RANGE                   !  =====   no-slip (gamma2=-1)
       ubar(i,jend+1,knew)=gamma2*ubar(i,jend,knew)&
-#  ifdef MASKING
       &*umask(i,jend+1)
-#  endif
     enddo
 #  undef I_RANGE
     endif

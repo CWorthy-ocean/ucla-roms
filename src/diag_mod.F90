@@ -183,11 +183,7 @@ contains
 ! coordinates where its maximum occurs;  "Cu_W" is contribution into
 ! "Cu_Adv" due to vertical velocity.
 
-#  ifdef MASKING
           ciV=dt*rmask(i,j)*pm(i,j)*pn(i,j)/Hz(i,j,k)
-#  else
-          ciV=dt*pm(i,j)*pn(i,j)/Hz(i,j,k)
-#  endif
           cw=ciV*( max(We(i,j,k)+Wi(i,j,k), 0._8)&
           &-min(We(i,j,k-1)+Wi(i,j,k-1), 0._8) )
 
@@ -215,11 +211,7 @@ contains
         enddo
       enddo
       do i=istr,iend
-# ifdef MASKING
         dA=rmask(i,j)/(pm(i,j)*pn(i,j))
-# else
-        dA=1._8/(pm(i,j)*pn(i,j))
-# endif
         dVol(i,j) = dA * z_w(i,j,nz)
         ke(i,j)   = dA * ke(i,j)
         pe(i,j)   = dA * pe(i,j)

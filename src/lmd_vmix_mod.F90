@@ -189,17 +189,13 @@ cff1=3._8/16._8
 do j=jstr-1,jend+1                     ! first computing masked
   do i=istr,iend+1                     ! elementary differences
     FX(i,j)=(Rig(i,j,k)-Rig(i-1,j,k))&  ! in each direction,
-#  ifdef MASKING
     &*umask(i,j)  ! after which expressing
-#  endif
   enddo                                ! the transversal terms
 enddo                                  ! via the very same
 do j=jstr,jend+1                       ! masked differences.
   do i=istr-1,iend+1
     FE1(i,j)=(Rig(i,j,k)-Rig(i,j-1,k))&
-#  ifdef MASKING
     &*vmask(i,j)
-#  endif
   enddo
   do i=istr,iend
     FE(i,j)=FE1(i,j) + cff*( FX(i+1,j)+FX(i  ,j-1)&

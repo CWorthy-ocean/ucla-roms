@@ -1,7 +1,5 @@
 zscale=min(zscale, hbl(i,j)*epssfc)
-# ifdef MASKING
 zscale=zscale*rmask(i,j)
-# endif
 zetahat=vonKar*zscale*Bfsfc
 ustar3=ustar(i,j)**3
 

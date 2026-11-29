@@ -5,6 +5,12 @@
  ------------------------------------------------------------------ */
 
 #include "retired_cpp_keys.h"
+/* MASKING: land masking is always on, and ROMS's own code no longer tests
+   the key (a cppdefs.opt that defines it was stopped by retired_cpp_keys.h).
+   It stays defined for a case's own header files (ana_grid.h and the like)
+   written for builds with the key, so that their #ifdef MASKING blocks, which
+   set the land masks, still compile in. */
+#define MASKING
 /* MARBL: the build option make MARBL=yes passes ROMS_BUILD_MARBL; a
    cppdefs.opt that defines MARBL itself was stopped by retired_cpp_keys.h */
 #ifdef ROMS_BUILD_MARBL
@@ -13,14 +19,6 @@
 /* PARALLEL_IO: likewise from make PIO=yes (ROMS_BUILD_PIO) */
 #ifdef ROMS_BUILD_PIO
 # define PARALLEL_IO
-#endif
-
-/* MASKING is required: the land masks are used outside "#ifdef MASKING"
- in much of the code, so a build without it would fail with unrelated
- compiler errors. */
-
-#ifndef MASKING
-# error "MASKING is required: add #define MASKING to cppdefs.opt"
 #endif
 
 /* MPI parallelization is always on: the code cannot be built without it. */

@@ -110,14 +110,12 @@ module grid
   real(kind=8),allocatable,dimension(:,:) :: pnom_v
   real(kind=8),allocatable,dimension(:,:) :: grdscl
 
-#ifdef MASKING
   real(kind=8),allocatable,dimension(:,:) :: rmask
   real(kind=8),allocatable,dimension(:,:) :: pmask
   real(kind=8),allocatable,dimension(:,:) :: umask
   real(kind=8),allocatable,dimension(:,:) :: vmask
   real(kind=8),allocatable,dimension(:,:) :: riv_umask
   real(kind=8),allocatable,dimension(:,:) :: riv_vmask
-#endif
 
   real(kind=8) :: xl,el
 
@@ -135,14 +133,12 @@ contains
     ! read grid variables (coordinates, metric, topography), which should
     ! not be masked.
 
-#ifdef MASKING
     allocate( rmask(GLOBAL_2D_ARRAY) ) ; rmask=1._8
     allocate( pmask(GLOBAL_2D_ARRAY) ) ; pmask=init
     allocate( umask(GLOBAL_2D_ARRAY) ) ; umask=init
     allocate( vmask(GLOBAL_2D_ARRAY) ) ; vmask=init
     allocate( riv_umask(GLOBAL_2D_ARRAY) ); riv_umask = init
     allocate( riv_vmask(GLOBAL_2D_ARRAY) ); riv_vmask = init
-#endif
 
     allocate( h(GLOBAL_2D_ARRAY) )    ; h=init           ! potential first touch issue.
     allocate( hinv(GLOBAL_2D_ARRAY) ) ; hinv=init        ! before only rmask was set in init_arrays...
@@ -341,14 +337,12 @@ contains
       ierr=nf90_put_att(ncid, varid, 'units', 'radians')
       ierr=nf90_put_att(ncid, varid, 'field', 'angle, scalar')
     endif
-#ifdef MASKING
 ! Land-Sea mask at RHO-points.
     varid = nccreate(ncid,'mask_rho',(/dn_xr,dn_yr/),(/ds_xr,ds_yr/), nf90_double)
     ierr=nf90_put_att(ncid, varid, 'long_name',&
     &'mask on RHO-points')
     ierr=nf90_put_att(ncid, varid, 'option_0', 'land' )
     ierr=nf90_put_att(ncid, varid, 'option_1', 'water')
-#endif
 
   end subroutine def_grid  !]
 !----------------------------------------------------------------------
@@ -473,9 +467,7 @@ contains
     if (curvgrid) then
       call put2d('angle', angler(i0:i1,j0:j1))         ! angle between XI-axis and EAST at RHO-points
     endif
-#ifdef MASKING
     call put2d('mask_rho', rmask(i0:i1,j0:j1))         ! masking fields at RHO-points.
-#endif
     if (mynode == 0) then
       write(*,'(6x,A)')  'wrt_grid :: wrote grid data '
     endif
@@ -529,9 +521,7 @@ contains
         call exchange_xxx(xr,yr,f)
       endif
       if (curvgrid) call exchange_xxx(angler)
-# ifdef MASKING
       call exchange_xxx(rmask)
-# endif
       call wrt_ana_grid
       return
     end if
@@ -584,10 +574,8 @@ contains
       call ncread(ncid,'angle',angler(x0:x1,y0:y1))!,fname=grdname)  ! Angle (radians) between XI-axis and EAST at RHO-p
       call exchange_xxx(angler)!,skip=use_pio)
     endif
-# ifdef MASKING
     call ncread(ncid,'mask_rho',rmask(x0:x1,y0:y1))!,fname=grdname)! Mask at RHO-points.
     call exchange_xxx(rmask)!,skip=use_pio)
-# endif
     ierr=nf90_close(ncid)
     if (ierr==nf90_noerr) then
       if (mynode==0) then

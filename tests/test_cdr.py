@@ -18,7 +18,6 @@ import xarray as xr
 
 from ._assertions import assert_output_matches_reference
 from ._helpers import (
-    UNIVERSAL_CPP_KEYS,
     ROMSConfiguration,
     assert_run_rejected,
     create_test_namelist_dict,
@@ -65,9 +64,8 @@ def _cdr_parm_nml(input_dir) -> dict:
 @pytest.fixture(scope="module")
 def cdr_conf(tmp_path_factory) -> ROMSConfiguration:
     """Compile the MARBL binary once for the whole module."""
-    cpp_keys = UNIVERSAL_CPP_KEYS
     build_dir = tmp_path_factory.mktemp("cdr_build")
-    conf = ROMSConfiguration(cpp_keys=cpp_keys, location=build_dir, marbl=True)
+    conf = ROMSConfiguration(location=build_dir, marbl=True)
     conf.compile()
     return conf
 
@@ -623,9 +621,8 @@ class TestCdrLite:
         The key set of the CI compile-only "without MARBL" build, run with bulk forcing so the surface forcing supplies the
         winds ``k_gas`` uses.
         """
-        cpp_keys = UNIVERSAL_CPP_KEYS
         build_dir = tmp_path_factory.mktemp("cdr_lite_build")
-        conf = ROMSConfiguration(cpp_keys=cpp_keys, location=build_dir)
+        conf = ROMSConfiguration(location=build_dir)
         conf.compile()
         return conf
 
