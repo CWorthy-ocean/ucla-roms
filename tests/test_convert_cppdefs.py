@@ -198,6 +198,113 @@ def test_conflicts_and_unknown_keys():
     assert any("MY_OWN_SWITCH is not a ROMS key" in w for w in r.warnings)
 
 
+# --- --since: a case set up on a ROMS between 0.16.0 and #521 -------------------------
+
+
+def test_table_covers_every_key():
+    """Every former key belongs to one pull request of the table (or came before 0.16.0, or
+    never stopped a build); the table is in merge order, one commit per pull request."""
+    table = cc.PRS[cc.BRANCH]
+    in_table = [k for _, _, ks in table for k in ks]
+    assert len(in_table) == len(set(in_table))
+    assert cc.FORMER_KEYS <= set(in_table) | set(cc.BEFORE_0_16_0) | cc.HARMLESS
+    assert set(in_table) <= cc.FORMER_KEYS | {"MARBL", "PARALLEL_IO"}   # build options now
+    numbers = [n for n, _, _ in table]
+    assert numbers == sorted(numbers) and table[-1][0] == 521
+    assert len({c for _, c, _ in table}) == len(table)
+
+
+def test_resolve_since():
+    """0.16.0, a pull request number with or without #, and a commit of the table (full or
+    short) are placed; a bad value, an unknown pull request, and a commit that cannot be
+    placed (no checkout to ask) are refused with a message."""
+    pos = {n: i for i, (n, _, _) in enumerate(cc.PRS[cc.BRANCH])}
+    assert cc.resolve_since("0.16.0")[0].pos == -1
+    assert cc.resolve_since("#513")[0].pos == pos[513]
+    assert cc.resolve_since("515")[0].pos == pos[515]
+    assert cc.resolve_since("4227b0722a310accc767242f9c1775beed2c4949")[0].pos == pos[513]
+    assert cc.resolve_since("e20ebfa9")[0].pos == pos[515]
+    for bad in ("xyz", "#999", "deadbeefcafe"):
+        since, problem = cc.resolve_since(bad)
+        assert since is None and problem.startswith(f"--since {bad}")
+
+
+def test_resolve_since_by_ancestry():
+    """A commit not in the table is placed after the last pull request it contains, by git
+    ancestry in a ucla-roms checkout (skipped in a checkout without the history)."""
+    p = subprocess.run(["git", "-C", str(ROMS_ROOT), "rev-parse", "--verify", "--quiet",
+                        "e20ebfa97e4478ec37d6be3e997ba244bda87911^{commit}"], capture_output=True, text=True)
+    if p.returncode != 0:
+        pytest.skip("no ucla-roms history in this checkout")
+    # the commit before #517 (#515's merge commit) and its parent (#513's)
+    parent = subprocess.run(["git", "-C", str(ROMS_ROOT), "rev-parse", "1d26b88e^"],
+                            capture_output=True, text=True).stdout.strip()
+    pos = {n: i for i, (n, _, _) in enumerate(cc.PRS[cc.BRANCH])}
+    assert cc.resolve_since(parent, ROMS_ROOT)[0].pos == pos[515]
+
+
+def test_since_mid_step_10():
+    """A case set up after #513 and before #515: its cppdefs.opt still decides the LMD keys
+    (here without LMD_KPP) and the later ones; its namelist already has eos. With --since 513
+    it gets lmd_kpp = .false. and the rest of #515 and #517 from its keys, and eos is left alone."""
+    keys = ["UV_ADV", "UV_COR", "CURVGRID", "SPHERICAL", "MASKING", "LMD_MIXING", "LMD_BKPP",
+            "LMD_NONLOCAL", "LMD_RIMIX"]
+    nml = f90nml.read(OLD_CPPDEFS / "namelist_0.16.0.nml")
+    nml["numerics_settings"] = {"eos": "nonlinear"}
+    nml["surf_frc_settings"]["surf_frc_type"] = "bulk"
+    since, _ = cc.resolve_since("513")
+    r = cc.convert({k: "" for k in keys}, nml, since)
+    assert not r.errors
+    vm = r.settings["vertical_mixing_settings"]
+    assert vm["lmd_kpp"] is False and vm["lmd_mixing"] is True and vm["lmd_bkpp"] is True
+    assert vm["lmd_convec"] is False
+    assert r.settings["grid_settings"] == {"curvgrid": True, "spherical": True}
+    assert r.settings["numerics_settings"] == {"uv_adv": True, "uv_cor": True}   # no eos
+    assert set(r.settings) == {"vertical_mixing_settings", "grid_settings", "numerics_settings"}
+    # without --since, the namelist's eos and surf_frc_type stop it, asking for --since
+    r = cc.convert({k: "" for k in keys}, nml)
+    assert any("--since" in e for e in r.errors)
+
+
+def test_since_key_too_late():
+    """A key ROMS already stopped the build on at the --since version cannot be in the case's
+    cppdefs.opt: the conversion stops."""
+    since, _ = cc.resolve_since("#513")
+    r = cc.convert({k: "" for k in ["UV_ADV", "MASKING", "NONLIN_EOS", "TS_DIF4"]}, {}, since)
+    assert any(e.startswith("NONLIN_EOS is defined, but ROMS stopped the build on it from #513") for e in r.errors)
+    assert any(e.startswith("TS_DIF4 is defined, but ROMS stopped the build on it from #478") for e in r.errors)
+    assert not [e for e in r.errors if e.startswith("UV_ADV") or e.startswith("MASKING")]
+
+
+def test_cli_since_after_519(tmp_path):
+    """A case set up after #519: nothing to convert, no file written, and the message says
+    cppdefs.opt can be deleted; after #521 a case has no cppdefs.opt at all; a bad --since stops."""
+    src = tmp_path / "namelist.nml"
+    src.write_text("&GRID_SETTINGS\n  grdname = 'g.nc'\n/\n")
+    cpp = _write_cppdefs(tmp_path / "cppdefs.opt", ["SOLVE3D", "TIDES"])
+    p = _cli(cpp, src, "--since", "519", cwd=tmp_path)
+    assert p.returncode == 0 and "Nothing to convert" in p.stdout and "Delete cppdefs.opt" in p.stdout
+    assert not (tmp_path / "namelist_converted.nml").exists()
+    p = _cli(cpp, src, "--since", "521", cwd=tmp_path)
+    assert p.returncode == 1 and "has no cppdefs.opt" in p.stderr
+    p = _cli(cpp, src, "--since", "not-a-ref", cwd=tmp_path)
+    assert p.returncode == 1 and "--since not-a-ref" in p.stderr
+
+
+def test_cli_since_mid_step_10(tmp_path):
+    """The command line with --since 513 writes lmd_kpp = .false. and keeps the namelist's eos."""
+    src = tmp_path / "namelist.nml"
+    src.write_text("&GRID_SETTINGS\n  grdname = 'g.nc'\n/\n&NUMERICS_SETTINGS\n  eos = 'linear'\n/\n")
+    cpp = _write_cppdefs(tmp_path / "cppdefs.opt", ["UV_ADV", "UV_COR", "MASKING", "LMD_MIXING"])
+    p = _cli(cpp, src, "--since", "#513", cwd=tmp_path)
+    assert p.returncode == 0, p.stdout + p.stderr
+    new = f90nml.read(tmp_path / "namelist_converted.nml")
+    assert new["numerics_settings"]["eos"] == "linear"
+    assert new["vertical_mixing_settings"]["lmd_kpp"] is False
+    assert new["vertical_mixing_settings"]["lmd_mixing"] is True
+    assert new["grid_settings"]["spherical"] is False
+
+
 # --- the command line -----------------------------------------------------------------
 
 
