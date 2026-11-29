@@ -10,7 +10,7 @@ module diag_mod
 
 contains
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
 ! Compute and report various diagnostics: volume-averaged kinetic and
 ! potential energy, horizontally averaged free-surface perturbation;

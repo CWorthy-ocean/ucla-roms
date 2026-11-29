@@ -3,7 +3,7 @@ module numerics_settings_mod
   ! read from the namelist group NUMERICS_SETTINGS in every build. An absent group (or
   ! key) keeps the defaults below, which match the former template cppdefs.opt: the
   ! schemes off, the nonlinear equation of state, momentum advection and Coriolis on.
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   implicit none
   private
 

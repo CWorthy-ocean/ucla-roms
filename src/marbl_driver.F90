@@ -20,7 +20,7 @@ module marbl_driver
 !     DATE: 2024-03-06
 !-----------------------------------------------------------------------
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 !     MARBL cpp def covering entire module, module empty if off
 #ifdef MARBL
 

@@ -3,7 +3,7 @@ module bgc_shared_vars
 
 ! # TODO marbldrve_configure_diagnostics for pointers example
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   ! The namelist group BGC_SETTINGS and its reader are in every build: with
   ! MARBL the group is required; otherwise it is read only
   ! when there are tracers beyond T and S, and is optional (namelist_read_mod).

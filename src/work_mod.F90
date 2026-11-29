@@ -1,6 +1,6 @@
 module work_mod  ! was work .h but changed to work_mod for name clash with work array
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use param, only: lm, mm
   implicit none

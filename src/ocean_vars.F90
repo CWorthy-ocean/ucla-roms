@@ -2,7 +2,7 @@
 module ocean_vars
   ! Ocean variables
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use param, only: lm, mm
   use scalars, only: init, nz

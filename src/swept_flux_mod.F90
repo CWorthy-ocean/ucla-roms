@@ -14,7 +14,7 @@ module swept_flux_mod
   !    Courant number); vfct: its flux-corrected positivity limiter.
   ! Documentation: docs/model_settings/bgc_subcycling.md (sections 2-3).
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use open_boundary_mod, only: obc_west, obc_east, obc_south, obc_north,&
   &  ew_periodic, ns_periodic
   use numerics_settings_mod, only: upstream_ts_land_curv

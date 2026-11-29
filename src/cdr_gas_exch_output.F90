@@ -3,7 +3,7 @@ module cdr_gas_exch_output
   !   ddic_dco2 (beta = dDIC/dCO2) and ddic_dalk (eta = dDIC/dALK).
   ! Analogous to cdr_lite_output.F90, but focused only on beta/eta.
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
 #ifdef MARBL
   use namelist_open_mod, only: open_namelist_file, check_nml_needs_marbl

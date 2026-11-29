@@ -49,7 +49,7 @@ module sl_adv_mod
   ! tangential faces, C = |u| dt / dx with the 2-point mean of pm (pn) at the
   ! face, land faces 0; weight w = smoothstep((c2d - sl_c_lo)/(sl_c_hi - sl_c_lo)).
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use open_boundary_mod, only: obc_west, obc_east, obc_south, obc_north,&
   &  ew_periodic, ns_periodic
   use numerics_settings_mod, only: adv_isoneutral, parabolic_splines, upstream_ts_land_curv, uv_cor

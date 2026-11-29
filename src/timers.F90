@@ -55,7 +55,7 @@ module timers
   integer(kind=4) :: sl_nest = 0     ! > 0 while an SL row (26-39) runs: exchanges also go to row 29
   integer(kind=4) :: reg_ij(2) = -1   ! this rank's (inode, jnode), set by reg_set_node (sl_adv_init)
   public :: reg_tic, reg_toc, print_region_timers, reg_set_node
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 ! Most modern compilers recognize "cpu_time" and OpenMP "omp_get_wtime"
 ! functions as intrinsics, so the above switch should never be defined.
 ! Otherwise, stub functions for start/stop_timers are provided for

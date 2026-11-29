@@ -3,7 +3,7 @@ module frc_output
 ! Write out fields related to how the model is being dynamically
 ! or thermodynamically forced.
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use namelist_open_mod, only: open_namelist_file
   use error_handling_mod, only: error_log
   use param, only: max_name_size, use_marbl

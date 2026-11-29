@@ -3,7 +3,7 @@ module basic_output
   ! Basic output routines for ocean variables
   ! his, avg, and rst files
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use namelist_open_mod, only: open_namelist_file
   use netcdf, only:&
   &nf90_double, nf90_int, nf90_global, nf90_write,&

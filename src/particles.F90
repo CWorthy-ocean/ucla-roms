@@ -3,7 +3,7 @@ module particles
 
   ! Particles live in index space: [0:nx]x[0:ny][0:nz]
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use namelist_open_mod, only: open_namelist_file
   use netcdf, only:&
   &nf90_double, nf90_global, nf90_fill,&

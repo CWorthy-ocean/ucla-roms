@@ -8,7 +8,7 @@ module ext_copy_prv2shr_mod
 
 contains
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 ! Copy the content of a private array into a shared array over
 ! extended range of indices.
 

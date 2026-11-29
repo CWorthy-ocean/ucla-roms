@@ -10,17 +10,11 @@ include Makedefs.inc
    SRCS_F90 = $(wildcard *$(UPF90_ext))
    SRCS = $(SRCS_F77) $(SRCS_F90)
 # Exclude files that are not part of main build (just f77 for now)
-   EXCL = mpi_test srcscheck
+   EXCL = mpi_test
    EXCL +=  int_r3d sediment visc3d_GP visc3d_S_FS
    EXCL := $(addsuffix $(UPF77_ext), $(EXCL))
    SRCS_F77 := $(filter-out $(EXCL), $(SRCS_F77))
 
-# Include files that do not exist yet but
-# 	are generated as part of the build (just f77 for now):
-   INCL = check_srcs check_switches1
-   INCL := $(addsuffix $(UPF77_ext), $(INCL))
-   SRCS_F77 := $(SRCS_F77) $(INCL)
-   SRCS_F77 := $(SRCS_F77)
 
 # Object and pre-processed source files are source list with extension changes
    RCS_F77 = $(SRCS_F77:$(UPF77_ext)=$(PPF77_ext))
@@ -113,7 +107,7 @@ check_forces: check_forces$(OBJ_ext) $(SBIN)
 
 # Everything
 .PHONY: all
-all: tools depend $(SBIN)
+all: depend $(SBIN)
 
 # A program to test MPI halo exchange routines.
 # - ------- -- ---- --- ---- -------- ---------
@@ -125,32 +119,10 @@ MPI_TEST_OBJ := $(addsuffix $(OBJ_ext)  , $(MPI_TEST))
 mpi_test: $(MPI_TEST_OBJ)
 	$(LDR) $(FFLAGS) $(LDFLAGS) -o mpi_test $(MPI_TEST_OBJ) $(LCDF) $(LMPI)
 
-# Auxiliary utility programs
-# --------- ------- --------
- TOOLS = srcscheck redefs
-
-tools: $(TOOLS)
-
     TMP = .
 
-srcscheck: srcscheck$(OBJ_ext)
-	$(CFT) $(FFLAGS) $(LDFLAGS) -o srcscheck srcscheck$(OBJ_ext)
-srcscheck$(OBJ_ext): strings$(OBJ_ext)
-
-redefs: redefs$(OBJ_ext)
-	$(CFT) $(FFLAGS) $(LDFLAGS) -o redefs redefs$(OBJ_ext)
-
-
-
-checkdefs: check_switches1$(UPF77_ext)
-
-check_switches1$(UPF77_ext): cppdefs.opt
-	@${ROMS_ROOT}/Tools-Roms/cppcheck.py
-check_srcs$(UPF77_ext): srcscheck Makefile
-	./srcscheck
-
 .PHONY: depend
-depend: check_switches1$(UPF77_ext)
+depend:
         # makedepf90 is preferable but does not work on e.g. osx-arm64. Offer python fallback.
 	@${ROMS_ROOT}/Tools-Roms/makedep.py  Make.depend  || \
 	(echo "failed to generate dependency list with makedep.py, attempting to use makedepf90"; \
@@ -176,8 +148,8 @@ allclean: clean
 
 .PHONY: clobber
 clobber: clean
-	/bin/rm -f check_switches1$(UPF77_ext) check_srcs$(UPF77_ext) build_options.txt
-	/bin/rm -f $(SBIN) $(TOOLS) nsub
+	/bin/rm -f build_options.txt
+	/bin/rm -f $(SBIN) nsub
 	/bin/rm -f core core.*
 	/bin/rm -f *_genmod.mod *_genmod$(PPF90_ext)
 

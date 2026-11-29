@@ -3,7 +3,7 @@ module diagnostics
   ! Momentum and tracer budget diagnostics: diag_uv and diag_trc in the namelist
   ! group DIAGNOSTICS_SETTINGS.
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use namelist_open_mod, only : open_namelist_file
   use error_handling_mod, only: error_log
   use netcdf, only:&

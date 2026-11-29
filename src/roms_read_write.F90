@@ -4,7 +4,7 @@ module roms_read_write
   ! output_root_name is the prefix of every output file name. ROMS appends a
   ! suffix, the date, the rank and '.nc' (at most max_fname_tail characters),
   ! so it can be up to max_name_size - max_fname_tail characters long.
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use add_git_hash_mod, only: add_git_hash, git_hash
   use netcdf, only:&
@@ -2600,7 +2600,7 @@ contains
     &cs_r, cs_w, hc, theta_b, theta_s
     use eos_vars, only: S0, Scoef, T0, Tcoef
     use numerics_settings_mod, only: nonlin_eos
-    use strings, only: cpps, srcs
+    use settings_record_mod, only: settings_record
     use netcdf, only: nf90_def_dim
     use param, only: np_eta, np_xi, isw_corn, iwest, jsouth, jsw_corn, salinity
 
@@ -2738,8 +2738,9 @@ contains
     ierr=nf90_put_att(ncid,nf90_global, 'Zob', Zob)
     ierr=nf90_put_att (ncid,nf90_global, 'Zob_units', 'm')
 
-    ierr=nf90_put_att (ncid, nf90_global, 'SRCS', srcs)  ! List of source-code file names and activated CPP-switches
-    ierr=nf90_put_att (ncid, nf90_global, 'CPPS', cpps)
+    ! The build options and the namelist settings that replaced the cpp keys (main.F90's
+    ! record_settings), as blank-separated key=value pairs
+    ierr=nf90_put_att (ncid, nf90_global, 'settings', settings_record)
 
     ! string set added to get values from modules without struggling with circular references
     ! as those modules use roms_read_write so this module can't use them.

@@ -39,7 +39,7 @@ module advection
   ! Pay attention!
   ! The t_vadv routines overwrite advective fluxes (Fz).
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
   use dimensions, only: nz
   use ocean_vars, only: Hz, We

@@ -2,7 +2,7 @@ module cdr_output
   ! Collection of variables dedicated to the C-star system
   ! Jeroen Molemaker Feb 2025
 
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
 
 #ifdef MARBL
       use namelist_open_mod, only: open_namelist_file, check_nml_needs_marbl

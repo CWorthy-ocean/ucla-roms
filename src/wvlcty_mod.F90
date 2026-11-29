@@ -1,5 +1,5 @@
 module wvlcty_mod
-#include "cppdefs.opt"
+#include "set_global_definitions.h"
   use open_boundary_mod, only: ew_periodic, ns_periodic
   implicit none
   private
