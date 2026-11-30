@@ -337,6 +337,9 @@ contains
     character(len=30) :: preamb
     integer(kind=4) :: i,np,ierr,lpre,ic
     real(kind=8),dimension(:),allocatable :: angp ! grid angle
+    real(kind=8),dimension(:),allocatable :: xfile,yfile ! positions in the nesting file
+    logical,dimension(:),allocatable :: dry  ! stencil all parent land (compute_coef)
+    logical :: remap, vel
     character(len=1) :: pio_stag
     character(len=17) :: sr_name = "init_extract_data"
 
@@ -404,25 +407,44 @@ contains
         allocate(obj(i)%ip(np))                          ! DON'T NEED THESE FOR U or V objects
         allocate(obj(i)%jp(np))
 
+        ! A point whose stencil is all parent land has nothing to interpolate
+        ! from and would write NaN, so each stencil is checked where
+        ! do_extract_data uses it: coef for every object (rho variables, the
+        ! grid angle, Hz_par), coef_w and coef_s only to remap u and v
+        ! (Hz_par_u, Hz_par_v; up and vp are not remapped), and cfu and cfv
+        ! for every velocity, each of which is rotated from both. The
+        ! messages give the positions as written in the nesting file.
+        allocate(xfile(np), yfile(np), dry(np))
+        xfile = obj(i)%ipos + iSW_corn
+        yfile = obj(i)%jpos + jSW_corn
+        remap = parent_child_grid_mismatch(ic)
+        vel = obj(i)%ubar .or. obj(i)%u .or. obj(i)%up .or.&
+        &obj(i)%vbar .or. obj(i)%v .or. obj(i)%vp
+
         ! from absolute index to rho-index
         ! ipos,jpos are in 'absolute' index space: [0,nx]x[0,ny]
         obj(i)%ipos = obj(i)%ipos+0.5_8
         obj(i)%jpos = obj(i)%jpos+0.5_8
         call compute_coef(obj(i)%ipos,obj(i)%jpos,&
-        &obj(i)%coef,obj(i)%ip,obj(i)%jp,rmask)
+        &obj(i)%coef,obj(i)%ip,obj(i)%jp,rmask,dry)
+        call report_land_points(obj(i),dry,xfile,yfile,'rho points around the point')
 
         if (.not.obj(i)%scalar) then
           allocate(obj(i)%coef_w(np,4))
           allocate(obj(i)%ip_w(np))
           allocate(obj(i)%jp_w(np))
           call compute_coef(obj(i)%ipos-1.0_8,obj(i)%jpos,&
-          &obj(i)%coef_w,obj(i)%ip_w,obj(i)%jp_w,rmask)
+          &obj(i)%coef_w,obj(i)%ip_w,obj(i)%jp_w,rmask,dry)
+          if (remap .and. obj(i)%u) call report_land_points(obj(i),dry,xfile,yfile,&
+          &'rho points west of the point, for the u layer thickness of the vertical remapping')
 
           allocate(obj(i)%coef_s(np,4))
           allocate(obj(i)%ip_s(np))
           allocate(obj(i)%jp_s(np))
           call compute_coef(obj(i)%ipos,obj(i)%jpos-1.0_8,&
-          &obj(i)%coef_s,obj(i)%ip_s,obj(i)%jp_s,rmask)
+          &obj(i)%coef_s,obj(i)%ip_s,obj(i)%jp_s,rmask,dry)
+          if (remap .and. obj(i)%v) call report_land_points(obj(i),dry,xfile,yfile,&
+          &'rho points south of the point, for the v layer thickness of the vertical remapping')
 
           allocate(obj(i)%cosa(np))
           allocate(obj(i)%sina(np))
@@ -442,7 +464,8 @@ contains
           ! from rho-index to u-index
           obj(i)%ipos = obj(i)%ipos+0.5_8
           call compute_coef(obj(i)%ipos,obj(i)%jpos,&
-          &obj(i)%cfu,obj(i)%ipu,obj(i)%jpu,umask)
+          &obj(i)%cfu,obj(i)%ipu,obj(i)%jpu,umask,dry)
+          if (vel) call report_land_points(obj(i),dry,xfile,yfile,'u points around the point')
 
           allocate(obj(i)%vi(np,nz))
           allocate(obj(i)%cfv(np,4))
@@ -453,14 +476,19 @@ contains
           obj(i)%ipos = obj(i)%ipos-0.5_8
           obj(i)%jpos = obj(i)%jpos+0.5_8
           call compute_coef(obj(i)%ipos,obj(i)%jpos,&
-          &obj(i)%cfv,obj(i)%ipv,obj(i)%jpv,vmask)
+          &obj(i)%cfv,obj(i)%ipv,obj(i)%jpv,vmask,dry)
+          if (vel) call report_land_points(obj(i),dry,xfile,yfile,'v points around the point')
 
         endif
+        deallocate(xfile, yfile, dry)
       endif
 #ifdef PARALLEL_IO
       call MPI_Barrier(ocean_grid_comm, ierr)
 #endif
     enddo
+
+    ! Stop for the points report_land_points found, on any rank
+    call error_log%abort_check()
 
     ! Build PIO extract decompositions once. Re-initing every write
     ! leaks MPI communicators (MPICH 2048 limit).
@@ -796,8 +824,11 @@ contains
 
   end subroutine find_local_points  !]
 ! ----------------------------------------------------------------------
-  subroutine compute_coef(ipos,jpos,coef,ip,jp,mask)  ![
-    ! compute interpolation coefficients
+  subroutine compute_coef(ipos,jpos,coef,ip,jp,mask,dry)  ![
+    ! compute interpolation coefficients: the bilinear weights times the
+    ! mask, normalised by their sum. Where the sum is zero (every corner
+    ! with a nonzero weight is masked) there is nothing to interpolate
+    ! from: dry is set there and the coefficients are zero.
     implicit none
 
     ! inport/export
@@ -805,10 +836,11 @@ contains
     real(kind=8)   ,dimension(:,:),intent(out):: coef
     integer(kind=4),dimension(:)  ,intent(out):: ip,jp
     real(kind=8)   ,dimension(-1:nx+2,-1:ny+2),intent(in) :: mask
+    logical        ,dimension(:)  ,intent(out):: dry
 
     ! local
     integer(kind=4) :: i,np
-    real(kind=8) :: cfx,cfy
+    real(kind=8) :: cfx,cfy,wsum
 
     np = size(ip,1)
     do i = 1,np
@@ -820,11 +852,47 @@ contains
       coef(i,2) = cfx    *(1-cfy)*mask(ip(i)+1,jp(i)  )
       coef(i,3) = (1-cfx)*   cfy *mask(ip(i)  ,jp(i)+1)
       coef(i,4) =    cfx *   cfy *mask(ip(i)+1,jp(i)+1)
-      !! possibly check for all masked ....
-      coef(i,:) = coef(i,:)/sum(coef(i,:))
+      wsum = sum(coef(i,:))
+      dry(i) = .not. (wsum > 0)
+      if (dry(i)) then
+        coef(i,:) = 0
+      else
+        coef(i,:) = coef(i,:)/wsum
+      endif
     enddo
 
   end subroutine compute_coef !]
+! ----------------------------------------------------------------------
+  subroutine report_land_points(obj,dry,xfile,yfile,stencil)  ![
+    ! Raise an error for the points of obj whose stencil is all parent land
+    ! (dry, from compute_coef): one message per object and stencil, with
+    ! the number of such points on this rank and the first of them
+    implicit none
+
+    ! import/export
+    type(extract_object),intent(in)       :: obj
+    logical         ,dimension(:),intent(in) :: dry
+    real(kind=8)    ,dimension(:),intent(in) :: xfile,yfile ! positions in the nesting file
+    character(len=*)             ,intent(in) :: stencil
+
+    ! local
+    integer(kind=4) :: k
+    character(len=12) :: x, y
+    character(len=1024) :: info
+
+    if (.not. any(dry)) return
+    k = findloc(dry, .true., dim=1)
+    write(x,'(F12.3)') xfile(k)   ! F0.3 may drop the leading zero
+    write(y,'(F12.3)') yfile(k)
+    write(info,'(4A,I0,4A,I0,A,I0,5A)')&
+    &trim(obj%obj_name), ' in ', trim(extract_file(obj%ichd)), ': ', count(dry),&
+    &' point(s) on this rank interpolate from parent cells that are all land,',&
+    &' so their boundary data would be NaN (stencil: ', stencil, '). The first is point ',&
+    &obj%start_idx+k-1, ' of ', obj%dsize, ', at parent (i,j) = (', trim(adjustl(x)), ', ',&
+    &trim(adjustl(y)), '). Move such points to nearby parent water.'
+    call error_log%raise_from_rank(context=module_name//'/init_extract_data', info=info)
+
+  end subroutine report_land_points  !]
 ! ----------------------------------------------------------------------
   subroutine interpolate_2D(var,vari,coef,ip,jp)  ![
     ! Interpolate a scalar variable
