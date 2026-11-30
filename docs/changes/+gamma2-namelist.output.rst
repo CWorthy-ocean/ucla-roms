@@ -1,0 +1,1 @@
+Runs that set ``gamma2 = -1`` now have no-slip closed walls and give different results; their output files' ``gamma2`` attribute is now -1 instead of 1 (see Bug Fixes). Runs with ``gamma2 = 1``, the template value, and runs without closed walls are unchanged.
