@@ -99,7 +99,7 @@ module marbl_driver
 !     left alone. One call takes at most groom_max_debit of the groomed
 !     part's positive mass, so a legacy backlog of negatives is paid off
 !     over many calls instead of zeroing the surface biomass at once.
-  real(kind=8), public :: groom_depth = 250._8
+  real(kind=8), public :: groom_depth = 0._8   ! TEST ONLY: whole column (pac_1993_r3d), C-Star cannot set it yet
   real(kind=8), public :: groom_max_debit = 0.1_8
 
   namelist /MARBL_BIOGEOCHEMISTRY_SETTINGS/ marbl_config_file,&
