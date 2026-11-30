@@ -71,7 +71,7 @@ module extract_data
   &nf90_def_var, nf90_inq_dimid, nf90_noerr, nf90_redef, nf90_enddef
   use tracers, only: t, t_vname, t_lname, t_units, iTandS  ! need to get names of tracers
   use ocean_vars, only: zeta, ubar, vbar, u, v, hz, hz_u
-  use scalars, only: dt, knew, nnew, time, tdays
+  use scalars, only: dt, knew, nnew, time, tdays, pi
   use param, only: isalt, nt, itemp, isw_corn, jsw_corn, use_marbl,&
   &nt_passive, mynode, lm, mm, nz, ocean_grid_comm, nt_cdr_oae, nt_cdr_dor,&
   &max_extract_chd, max_name_size, salinity
@@ -428,7 +428,7 @@ contains
           allocate(obj(i)%sina(np))
 
           allocate(angp(np))
-          call interpolate(angler,angp,obj(i)%coef,obj(i)%ip,obj(i)%jp)
+          call interpolate_angle(angler,angp,obj(i)%coef,obj(i)%ip,obj(i)%jp)
           obj(i)%cosa = cos(angp-obj(i)%ang)
           obj(i)%sina = sin(angp-obj(i)%ang)
 
@@ -849,6 +849,45 @@ contains
     enddo
 
   end subroutine interpolate_2D  !]
+! ----------------------------------------------------------------------
+  subroutine interpolate_angle(var,vari,coef,ip,jp)  ![
+    ! Interpolate an angle [radians] as interpolate_2D does, after writing
+    ! the four corners within pi of the first. A linear average across the
+    ! +-pi wrap (e.g. 179 and -179 degrees) would give about 0 instead of 180.
+    ! Corners already within pi of the first are used unchanged.
+    implicit none
+
+    ! inputs
+    real(kind=8)   ,dimension(-1:nx+2,-1:ny+2),intent(in) :: var
+    real(kind=8)   ,dimension(:)              ,intent(out):: vari
+    real(kind=8)   ,dimension(:,:)            ,intent(in) :: coef
+    integer(kind=4),dimension(:)              ,intent(in) :: ip
+    integer(kind=4),dimension(:)              ,intent(in) :: jp
+
+    ! local
+    integer(kind=4) :: i,k,np
+    real(kind=8),dimension(4) :: a
+
+    np = size(ip,1)
+    do i = 1,np
+      a(1) = var(ip(i)  ,jp(i)  )
+      a(2) = var(ip(i)+1,jp(i)  )
+      a(3) = var(ip(i)  ,jp(i)+1)
+      a(4) = var(ip(i)+1,jp(i)+1)
+      do k = 2,4
+        if (a(k)-a(1) > pi) then
+          a(k) = a(k) - 2*pi
+        elseif (a(k)-a(1) < -pi) then
+          a(k) = a(k) + 2*pi
+        endif
+      enddo
+      vari(i) = a(1)*coef(i,1) +&
+      &a(2)*coef(i,2) +&
+      &a(3)*coef(i,3) +&
+      &a(4)*coef(i,4)
+    enddo
+
+  end subroutine interpolate_angle  !]
 ! ----------------------------------------------------------------------
   subroutine interpolate_3D(var,vari,coef,ip,jp)  ![
     ! Interpolate a variable
