@@ -25,7 +25,8 @@ every boundary and leave the ones output_vars does not request (passive,
 CDR_LITE, bgc) at the netCDF fill value. With parallel_io, child A's
 boundary records must equal the parent history at their bry_time,
 interpolated with extract_data's weights; the 3D fields used to be one
-parent step older.
+parent step older. The boundary data must not depend on how the parent grid
+angle is written: 2 pi added at every other parent point changes nothing.
 """
 import hashlib
 from pathlib import Path
@@ -458,6 +459,49 @@ def test_all_variables_written(tmp_path, extract_conf, input_dir, pio_input_dir,
         tracer, temp = values["A_passive"][n], values["A"][n.replace("passive_tracer1", "temp")]
         assert (tracer != 0).all(), n
         assert np.abs(tracer - temp).max() <= 1e-2 * np.abs(temp).max(), n
+
+
+def test_parent_angle_wrap(tmp_path, extract_conf, input_dir, pio_input_dir, nesting_files):
+    """The rotation of the parent velocities into the child frame does not
+    depend on how the parent grid angle is written: with 2 pi added to or
+    subtracted from the angle at every other parent point, which is what an
+    angle field crossing +-pi looks like, the boundary data of the rotated
+    child B are unchanged (the velocities to roundoff, the rest bit for bit).
+    extract_data used to average the four parent angles around each point
+    linearly, which across the wrap gives an angle up to pi off."""
+    import netCDF4
+
+    conf = extract_conf
+    src_dir = pio_input_dir if conf.pio else input_dir
+    # the joined grid and, read without parallel_io, its per-rank pieces
+    grid_dir = tmp_path / "wrapped_grid"
+    grid_dir.mkdir()
+    for src in src_dir.glob("example_input_grid*.nc"):
+        dst = grid_dir / src.name
+        dst.write_bytes(src.read_bytes())
+        with netCDF4.Dataset(dst, "a") as ds:
+            angle = ds["angle"][:]
+            j, i = np.indices(angle.shape[-2:])
+            shift = np.where(angle < 0, 2 * np.pi, -2 * np.pi) * ((i + j) % 2 == 0)
+            ds["angle"][:] = angle + shift
+    values = {}
+    for run in ("plain", "wrapped"):
+        run_dir = tmp_path / run
+        run_dir.mkdir()
+        nml = _nml(conf, input_dir, pio_input_dir, [_child(conf, nesting_files, "B")])
+        if run == "wrapped":
+            nml["GRID_SETTINGS"]["grdname"] = str(grid_dir / "example_input_grid.nc")
+        conf.run(nml, cwd=run_dir)
+        values[run] = _boundary_values(conf, run_dir, "childB")
+
+    assert sorted(values["plain"]) == sorted(values["wrapped"])
+    for name, plain in values["plain"].items():
+        wrapped = values["wrapped"][name]
+        if name.split("_")[0] in ("u", "v", "ubar", "vbar"):
+            assert np.abs(plain).max() > 0, name
+            assert np.abs(wrapped - plain).max() <= 1e-12 * np.abs(plain).max(), name
+        else:
+            assert np.array_equal(wrapped, plain), name
 
 
 def test_children_request_different_variables(tmp_path, extract_conf, input_dir,
