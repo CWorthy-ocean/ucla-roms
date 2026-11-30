@@ -1,4 +1,4 @@
-"""CDR releases, analytical restarts and output in a small closed box.
+"""CDR releases, analytical restarts, monthly restarts and output in a small closed box.
 
 One analytical build (without ``PARALLEL_IO``; a spherical grid without the
 curvilinear terms, and the initial state, from ``ana_grid.h`` and ``ana_init.h``) and a forcing
@@ -8,6 +8,8 @@ checks. The tests compare runs with each other or with values computed
 here, so they need no reference hashes.
 """
 import copy
+import shutil
+import subprocess
 
 import netCDF4
 import numpy as np
@@ -65,8 +67,9 @@ def box_cdr_file(tmp_path_factory):
     return _write_box_cdr_file(tmp_path_factory.mktemp("cdr_box_input"))
 
 
-def _write_box_cdr_file(directory, a_cell=A_CELL, volumes=(A_VOLUME, 300.0)):
-    """The file of the two releases, with release A in the cell ``a_cell``."""
+def _write_box_cdr_file(directory, a_cell=A_CELL, volumes=(A_VOLUME, 300.0), n_tracers=2):
+    """The file of the two releases, with release A in the cell ``a_cell``. The
+    water is at 7 C and 35 psu, and carries none of any further tracer."""
     path = directory / "cdr_box.nc"
     x = np.array([(a_cell[0] - 0.5) * DX, 16 * DX])
     y = np.array([(a_cell[1] - 0.5) * DX, 16 * DX])
@@ -75,7 +78,8 @@ def _write_box_cdr_file(directory, a_cell=A_CELL, volumes=(A_VOLUME, 300.0)):
         {
             "cdr_volume": (("cdr_time", "ncdr_parm"), np.tile(vol, (2, 1))),
             "cdr_tracer": (("cdr_time", "nt", "ncdr_parm"),
-                           np.tile(np.array([7.0, 35.0])[None, :, None], (2, 1, 2))),
+                           np.tile(np.array([7.0, 35.0] + [0.0] * (n_tracers - 2))[None, :, None],
+                                   (2, 1, 2))),
             "cdr_lon": (("ncdr_prof",), x / (M_PER_DEG * np.cos(np.deg2rad(LAT0)))),
             "cdr_lat": (("ncdr_prof",), LAT0 + y / M_PER_DEG),
             "cdr_dep": (("ncdr_parm",), [A_DEPTH, 30.0]),
@@ -401,3 +405,163 @@ def test_periodic_misspelled(box_conf, box_cdr_file, input_dir, tmp_path):
     nml = box_namelist(input_dir, box_cdr_file)
     nml["PERIODIC_SETTINGS"]["ew_period"] = True
     assert_run_rejected(box_conf, nml, tmp_path, ["could not read the PERIODIC_SETTINGS section"])
+
+
+# --------------------------------------------------------------------------
+# Monthly restarts and CDR_LITE monthly averages
+# --------------------------------------------------------------------------
+# An analytical run starts at 2000-01-01, far from a month start, so these tests
+# retime a seed restart: its two records are moved to Tm-(K+1)*DT and Tm-K*DT, with
+# Tm the start of February 2000. Outputs are written at the end of a step, where
+# the model time is that of the step's end.
+K = 5                              # steps from the retimed start to the month start
+TM = 31 * 86400.0                  # 2000-02-01 00:00:00 [s since the reference date]
+RST_STAMP = "20000201000000"       # the monthly restart is named by Tm
+HIS_STAMP_END = "20000201000500"   # Tm + K * DT
+CARBONATE_SENSITIVITY = {"ddic_dco2": 0.05, "ddic_dalk": 0.85}   # beta (> 0) and eta
+
+
+def _write_sensitivity_pieces(directory, name="box_sens.nc"):
+    """Constant carbonate sensitivities on the box's rho grid (34 x 34), records at
+    -1 and 1000 days, cut into the 2x2 per-rank pieces ``<stem>.<rank>.nc`` with
+    partit (float64 only: it garbles int64 and string variables)."""
+    path = directory / name
+    shape = (2, 34, 34)
+    times = ("time",)
+    ds = xr.Dataset(
+        {
+            **{v: (("time", "eta_rho", "xi_rho"), np.full(shape, c))
+               for v, c in CARBONATE_SENSITIVITY.items()},
+            **{f"{v}_time": (times, [-1.0, 1000.0], {"units": "days"})
+               for v in CARBONATE_SENSITIVITY},
+        }
+    )
+    ds.to_netcdf(path, format="NETCDF3_64BIT_DATA", engine="netcdf4")
+    subprocess.run(f"partit 2 2 {path.name}", cwd=directory, shell=True, check=True)
+    return path
+
+
+def _monthly_namelist(input_dir, cdr_file, sens_file, ntimes) -> dict:
+    """The box with one OAE tracer, its gas exchange forced by ``sens_file``,
+    monthly restarts, and monthly CDR_LITE averages. History output every K steps
+    (one record per file). With monthly restarts the restart period is not used; it
+    is 0 so that the precheck, which wants the output periods to divide it, passes."""
+    nml = box_namelist(input_dir, cdr_file)
+    nml["FORCING_FILES"] = {"frcfiles": [str(cdr_file), str(sens_file)]}
+    nml["TIME_STEPPING"]["ntimes"] = ntimes
+    nml["PARAM_SETTINGS"]["nt_cdr_oae"] = 1
+    nml["CDR_LITE_SETTINGS"]["cdr_online_carbonate_sensitivity"] = False
+    nml["CDR_LITE_OUTPUT_SETTINGS"].update({
+        "do_cdr_lite_output": True, "wrt_cdr_lite_avg": True,
+        "cdr_lite_monthly_averages": True,
+    })
+    nml["BASIC_OUTPUT_SETTINGS"].update({
+        "wrt_file_rst": True, "monthly_restarts": True, "output_period_rst": 0,
+        "output_period_his": K * DT, "nrpf_his": 1,
+    })
+    return nml
+
+
+def _retime(src_stem, dst_stem, last_time):
+    """Copy the per-rank restart pieces ``<src_stem>.<rank>.nc`` to ``<dst_stem>.<rank>.nc``
+    with ocean_time = [last_time - DT, last_time]."""
+    for rank in range(4):
+        dst = shutil.copyfile(f"{src_stem}.{rank}.nc", f"{dst_stem}.{rank}.nc")
+        with netCDF4.Dataset(dst, "a") as ds:
+            assert ds["ocean_time"].units.startswith("second")
+            assert ds["ocean_time"].shape[0] == 2
+            ds["ocean_time"][:] = [last_time - DT, last_time]
+
+
+def _ocean_times(run_dir, stem) -> list:
+    with netCDF4.Dataset(run_dir / f"{stem}.0.nc") as ds:
+        return list(ds["ocean_time"][:])
+
+
+def _cdr_lite_avg_records(run_dir) -> list:
+    """(ocean_time, avg_begin_time) of every record of the CDR_LITE output of rank 0."""
+    records = []
+    for piece in sorted(run_dir.glob("roms_cdrtrc.*.0.nc")):
+        with netCDF4.Dataset(piece) as ds:
+            records += list(zip(ds["ocean_time"][:], ds["avg_begin_time"][:]))
+    return records
+
+
+@pytest.fixture(scope="module")
+def monthly_runs(box_conf, input_dir, tmp_path_factory):
+    """Runs from retimed restarts, all with monthly restarts and monthly CDR_LITE
+    averages: ``straight`` (2K steps from Tm-K*DT), ``continued`` (K steps from the
+    monthly restart of ``straight``, so from Tm) and ``late`` (K steps from Tm-DT)."""
+    base = tmp_path_factory.mktemp("monthly_restarts")
+    sens = _write_sensitivity_pieces(base)
+    cdr_file = _write_box_cdr_file(base, n_tracers=4)   # T, S and the OAE ALK and DIC
+    runs = {}
+
+    seed = base / "seed"
+    seed.mkdir()
+    nml = _monthly_namelist(input_dir, cdr_file, sens, 3)
+    nml["CDR_LITE_OUTPUT_SETTINGS"]["do_cdr_lite_output"] = False
+    nml["BASIC_OUTPUT_SETTINGS"].update({
+        "monthly_restarts": False, "output_period_rst": 3 * DT, "output_period_his": 3 * DT,
+    })
+    nml["SPONGE_TUNE_SETTINGS"].update({"output_period_sponge": 3 * DT, "nrpf_sponge": 1})
+    box_conf.run(nml, cwd=seed)
+    (rst,) = {p.name.rsplit(".", 2)[0] for p in seed.glob("roms_rst.*.0.nc")}
+    assert len(_ocean_times(seed, rst)) == 2
+
+    def start_from(label, last_time, ntimes, inifile=None):
+        run_dir = base / label
+        run_dir.mkdir()
+        if inifile is None:
+            inifile = base / f"{label}_start.nc"
+            _retime(seed / rst, base / f"{label}_start", last_time)
+        nml = _monthly_namelist(input_dir, cdr_file, sens, ntimes)
+        nml["INITIAL_CONDITIONS"]["inifile"] = str(inifile)
+        box_conf.run(nml, cwd=run_dir)
+        runs[label] = run_dir
+
+    start_from("straight", TM - K * DT, 2 * K)
+    # whichever restart the straight run wrote; test_monthly_restart_records checks which
+    stems = sorted({p.name.rsplit(".", 2)[0] for p in runs["straight"].glob("roms_rst.*.0.nc")})
+    start_from("continued", None, K, inifile=runs["straight"] / f"{stems[0]}.nc")
+    start_from("late", TM - DT, K)
+    return runs
+
+
+def test_monthly_restart_records(monthly_runs):
+    """A run that crosses a month start writes one restart set, named by the month
+    start Tm, with the last step of the month and the first of the next: ocean_time
+    = [Tm - dt, Tm]."""
+    run_dir = monthly_runs["straight"]
+    stems = sorted({p.name.rsplit(".", 2)[0] for p in run_dir.glob("roms_rst.*.nc")})
+    assert stems == [f"roms_rst.{RST_STAMP}"]
+    assert _ocean_times(run_dir, stems[0]) == [TM - DT, TM]
+
+
+def test_monthly_restart_continues_the_run(monthly_runs):
+    """A run continued from the monthly restart starts at Tm and its state K steps
+    later is that of the run that continued past Tm (history at Tm + K*dt)."""
+    straight, continued = monthly_runs["straight"], monthly_runs["continued"]
+    stamp = f"roms_his.{HIS_STAMP_END}"
+    a = get_summary_value(straight, stamp, vars_to_exclude=["time_step"]).variables
+    b = get_summary_value(continued, stamp, vars_to_exclude=["time_step"]).variables
+    assert a == b
+    assert _ocean_times(straight, f"roms_his.{HIS_STAMP_END}") == [TM + K * DT]
+    assert not list(continued.glob("roms_rst.*"))
+
+
+def test_no_monthly_output_from_the_step_before_a_month_start(monthly_runs):
+    """A run that starts at Tm - dt (where a monthly restart of an earlier release
+    starts) has no step that ends at Tm - dt and writes no restart for Tm, and its
+    first step, which ends at Tm, opens the next CDR_LITE window instead of closing
+    a one-step window."""
+    assert not list(monthly_runs["late"].glob("roms_rst.*"))
+    assert not _cdr_lite_avg_records(monthly_runs["late"])
+
+
+def test_cdr_lite_monthly_average_window(monthly_runs):
+    """The CDR_LITE monthly average closes at the step that ends at Tm: its record
+    has ocean_time = Tm and avg_begin_time = the start of the run's window, and a
+    run continued from the monthly restart (starting at Tm) writes no record."""
+    assert _cdr_lite_avg_records(monthly_runs["straight"]) == [(TM, TM - K * DT)]
+    assert not _cdr_lite_avg_records(monthly_runs["continued"])
