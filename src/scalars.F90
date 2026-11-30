@@ -70,7 +70,10 @@ module scalars
 ! levbfrc                                stress as as bodyforce.
 
   real(kind=8) start_time, dt, dtfast, time_avg
-  real(kind=8) rdrg,rdrg2,Zob, gamma2
+  real(kind=8) rdrg,rdrg2,Zob
+  ! Wall slipperiness (GAMMA2_SETTINGS): +1 free slip, -1 no slip. Not read
+  ! when both directions are periodic, so the default must be set here.
+  real(kind=8) :: gamma2 = 1._8
   real(kind=8) :: visc2 = 0._8
 !     real :: xl,el
 
