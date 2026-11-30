@@ -305,7 +305,7 @@ contains
     ! read tides from forcing file. Only read once at first timestep.
 
     use netcdf, only:&
-    &nf90_global, nf90_nowrite, nf90_open,&
+    &nf90_global, nf90_nowrite, nf90_open, nf90_close,&
     &nf90_inq_varid, nf90_get_var, nf90_get_att, nf90_noerr
     use dimensions, only: i0, i1, j0, j1
     use roms_mpi, only: exchange_xxx
@@ -334,9 +334,12 @@ contains
         call error_log%check_netcdf_status(netcdf_status=ierr,&
         &context=module_name//"/"//sr_name,&
         &info="error opening tidal forcing file")
+        var_file_indx = var_file_indx +1
+        cycle
       end if
       ierr=nf90_inq_varid(ncid, 'omega', var_id)
       if(ierr/=0) then
+        ierr=nf90_close(ncid) ! not the tide file
         var_file_indx = var_file_indx +1
       else
         found_rec=1 ! Set to 1 to exit do while loop
@@ -405,6 +408,14 @@ contains
         endif
       endif
     endif
+
+    ierr=nf90_close(ncid)
+    if(ierr/=0) then
+      call error_log%check_netcdf_status(netcdf_status=ierr,&
+      &context=module_name//"/"//sr_name,&
+      &info="error closing tidal forcing file")
+    end if
+    call error_log%abort_check()
 
     if (bry_tides) then
       call exchange_xxx(ztide_r,ztide_i)!,skip=use_pio)

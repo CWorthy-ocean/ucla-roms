@@ -1,0 +1,1 @@
+In runs with tides, ROMS now closes the tide file after reading it, and closes each forcing file it opens while looking for the tide file. Before, all of them stayed open until the end of the run. Results do not change.
