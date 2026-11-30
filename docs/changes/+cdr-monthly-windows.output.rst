@@ -1,0 +1,2 @@
+Each record of ``cdr_monthly_averages``, ``cdr_lite_monthly_averages`` and ``cdr_gas_monthly_averages`` now averages its calendar month, ending at the month start instead of one step earlier, so a run continued from a monthly restart writes the same records as an uninterrupted run.
+- A record's ``ocean_time`` is now the start of the next month and its ``avg_begin_time`` the start of its own month; to label a record by its month, use ``avg_begin_time``.
