@@ -19,7 +19,7 @@ contains
     &first_time, grdmax, grdmin, hmax, hmin, mcheck, rx0, rx1,&
     &tile_count, trd_count, volume
     use scalars, only:&
-    &barr_count, gamma2, iic, iif, init, knew,&
+    &barr_count, iic, iif, init, knew,&
     &kstp, nfast, nnew, nrhs, nstp, ntstart, start_time
     use roms_read_write, only: init_output_indices
     use dimensions, only: init_dimensions
@@ -63,9 +63,6 @@ contains
     Cg_min=+1.D+20 ; Cg_max=-1.D+20   ! or negative, depending on the
     rx0=-1.D+20    ; rx1=-1.D+20      ! context.
     bc_crss=QuadZero
-    ! Set slipperness parameter to "free slip"
-    gamma2=1._8              ! along the straight boundaries: this may
-    ! be overwritten later by "read_inp".
 
     call init_dimensions                                 ! needs to come before init_output_indices
     call init_output_indices      ! retire this soon (the bfx, bfy thing)
