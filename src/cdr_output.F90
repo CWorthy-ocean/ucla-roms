@@ -417,8 +417,9 @@ contains
      &        info="`monthly_avg` is .true., but `wrt_cdr_avg` is .false.")
       endif
 
-      ! Look one timestep ahead to initialize the "previous month", so that
-      ! when we restart we don't immediately write out a file.
+      ! The month of the first step's end (time is the start time here): a
+      ! run that starts one step before a month start adds that step to the
+      ! new month instead of writing a one-step window.
       if (cdr_monthly_averages) then
           call sec2date(time+dt,date)
           month_at_prev_timestep = date(2)
@@ -1082,7 +1083,11 @@ contains
       logical :: writing
 
       if (cdr_monthly_averages) then
-        call sec2date(time+dt,date)
+        ! A window is a calendar month: it closes at the step that ends at
+        ! the month start ("time" is the step's end, n+1), the last record of
+        ! a monthly restart, so a run continued from that restart starts the
+        ! next window.
+        call sec2date(time,date)
         writing = ((date(2) - month_at_prev_timestep) /= 0)
       else
         output_time = output_time + dt
