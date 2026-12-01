@@ -1,7 +1,7 @@
 """Namelist settings that the build cannot honour stop ROMS at start-up.
 
 A group whose cpp key is off is still read, only to stop when it switches its
-feature on (gated_nml_found, check_nml_cpp_switch and check_nml_needs_marbl in
+feature on (gated_nml_found and check_nml_needs_marbl in
 namelist_open_mod). Every case runs one physics-only build, without MARBL (no
 make MARBL=yes), with flux forcing, against a mutated test namelist.
 

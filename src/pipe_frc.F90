@@ -17,7 +17,7 @@ module pipe_frc
   &ncforce, pipe_frc_opt,&
   &set_frc_data, store_string_att
   use nc_read_write, only: ncread
-  use param, only: nz, lm, mm, nt, mynode
+  use param, only: nz, lm, mm, nt, mynode, salinity
   use error_handling_mod, only: error_log
   use roms_mpi, only: exchange_xxx
 #ifdef PARALLEL_IO

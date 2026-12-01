@@ -14,9 +14,6 @@ test_tiling
 redefs
 incl
 lsb_string
-checkkwds
-cppcheck
-srcscheck
 Examples/*/Compile
 Examples/*/input_data
 Examples/Restart/*.nc
@@ -32,9 +29,6 @@ Examples/*/fort*
 Examples/*/Makedefs.inc
 Examples/*/code_check/Compile
 Examples/*/code_check/input_data
-setup_kwds.F
-check_switches1.F
-check_srcs.F
 
 # Netcdf output files
 *.nc

@@ -1,0 +1,1 @@
+Child-grid extraction (``do_extract``) works with ``curvgrid = .false.``: it read the grid angle, which was allocated only with ``curvgrid``, and gfortran builds crashed. The angle of such a grid is 0.

@@ -523,7 +523,7 @@ Optional: without the group all four sides are open, with the defaults below. A 
 | `obc_m3` | Scheme of `u` and `v` (and `w`, if non-hydrostatic): `'orlanski'` (radiation, the default) or `'gradient'` (zero gradient) |
 | `obc_t` | Scheme of the tracers: `'orlanski'` (the default) or `'gradient'` |
 | `obc_rad` | Phase speed of the Orlanski scheme of `u` and `v`: `'oblique'` (the default), `'normal'` (from the normal gradient only) or `'npo'` (the phase speed of `'oblique'`, with no propagation along the boundary) |
-| `use_m3_boundary_data` | Relax `u` and `v` toward boundary data while water flows in (default `.true.`; reads `u` and `v`, and `w` if non-hydrostatic). No effect with `obc_m3 = 'gradient'` |
+| `use_m3_boundary_data` | Relax `u` and `v` toward boundary data while water flows in (default `.true.`; reads `u` and `v`). Non-hydrostatic runs (`nhmg`) also relax `w` toward 0 at the western and eastern sides; no `w` data are read. No effect with `obc_m3 = 'gradient'` |
 | `use_t_boundary_data` | Relax the tracers toward boundary data while water flows in (default `.true.`; reads every tracer). No effect with `obc_t = 'gradient'` |
 
 Boundary data that are read must be in the forcing files for every open side (the tracers of the biogeochemical model have their own rules for missing variables); the run stops if a variable is missing.
