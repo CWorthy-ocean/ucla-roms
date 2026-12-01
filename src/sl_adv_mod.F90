@@ -62,6 +62,13 @@ module sl_adv_mod
   real(kind=8), public, protected :: sl_c_hi = 0.9_8   ! c2d from which faces are fully swept
   real(kind=8), public, protected :: sl_cmax = 5._8    ! stop when the largest c2d exceeds it
   integer(kind=4), public, protected :: sl_diag = 0    ! 1: SL_DIAG line (shadow tracer constancy, budgets)
+  ! imex_igw's imex_diag_level (read_nml_sl_adv; -1 not set): sl_diag = 1 from level 2 on; the lines
+  ! without a switch of their own print from level 2 on (the SL line and SL_TRC from level 1 on)
+  integer(kind=4) :: sl_dlev = -1
+  ! sl_uv_vcol's two statistics blocks (dm_def, dm_v1) run at every diagnostics level: under
+  ! "sl_diag > 0" the u closure's round-off depended on sl_diag (ifx -O3, fp-model fast); with this flag, which is
+  ! never changed, every level gets sl_diag 1's results bit for bit. Not a parameter, so the tests stay compiled
+  integer(kind=4) :: sl_vstat = 1
   ! momentum swept volumes: 1 = dt (U^n + U*)/2 with the closure of the cells' volume budget; 2 = dt U* (the
   ! transport the rho cells' volumes are stepped with), no closure
   integer(kind=4), public, protected :: sl_mvol = 1
@@ -229,6 +236,7 @@ contains
     use error_handling_mod, only: error_log
     use param, only: mynode
     use imex_igw, only: imex_on, imex_corr_adv, imex_corr_adv_vimp
+    use imex_igw, only: imex_diag_level
     implicit none
     integer(kind=4) :: namelist_unit, ios
     character(len=15) :: sr_name = "read_nml_sl_adv"
@@ -252,6 +260,11 @@ contains
       call error_log%raise_global(context=module_name//"/"//sr_name,&
       &info="sl_adv requires imex_igw = .true. (IMEX_IGW_SETTINGS)")
       return
+    end if
+    if (imex_diag_level >= 0) then           ! the diagnostics level takes over sl_diag
+      sl_dlev = imex_diag_level
+      sl_diag = 0
+      if (sl_dlev >= 2) sl_diag = 1
     end if
     ! With imex_corr_adv = 0 there is no X and IMEX ignores imex_corr_adv_vimp
     if (imex_corr_adv == 1 .and. imex_corr_adv_vimp /= 1) call error_log%raise_global(&
@@ -308,6 +321,14 @@ contains
       allocate(sl_sh(GLOBAL_2D_ARRAY,nz)) ; sl_sh = 0._8
     end if
   end subroutine sl_alloc
+
+! ----------------------------------------------------------------------
+  pure logical function sl_dl(n)
+    ! a line (and the work that only feeds it) of diagnostics level n is on: imex_diag_level not set
+    ! (as before) or at least n
+    integer(kind=4), intent(in) :: n
+    sl_dl = (sl_dlev < 0 .or. sl_dlev >= n)
+  end function sl_dl
 
 ! ----------------------------------------------------------------------
   subroutine sl_adv_init
@@ -577,7 +598,11 @@ contains
       sl_tref(:,:,:,1:iTandS) = t(:,:,:,nstp,1:iTandS)
       tref_set = .true.
     end if
-    call mpi_allreduce(lsm, gsm, 9, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
+    if (sl_dl(1)) then                       ! the SL line's sums (lines only) from level 1 on
+      call mpi_allreduce(lsm, gsm, 9, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
+    else
+      gsm = 0._8
+    end if
     dg_edge = max(dg_edge, gsm(7)) ; dg_fb = max(dg_fb, gsm(8))
     nlev = 0
     do k = 1, nz
@@ -593,7 +618,7 @@ contains
       ip = 2*ip
     end do
     prt = (mod(iic, max(1, min(ip, ninfo))) == 0)
-    if (prt .and. mynode == 0) then
+    if (prt .and. mynode == 0 .and. sl_dl(1)) then
       write(*,'(1x,A,I8,4F9.4,2F8.3,2I4,6I6,2I8,F8.3,2I8)') 'SL', iic, 100._8*gsm(2)/max(gsm(1),1._8),&
       &100._8*gsm(5)/max(gsm(4),1._8), 100._8*gsm(3)/max(gsm(1),1._8), 100._8*gsm(6)/max(gsm(4),1._8),&
       &gmx(1), gmx(2), maxval(sl_msub), nlev, sl_cnt, nint(gsm(8)), nint(sl_cfb_max), sl_c2sw,&
@@ -1885,7 +1910,7 @@ contains
       sl_eu = sl_eun ; sl_ev = sl_evn
     end if
     sl_hotprev = sl_anyhot
-    if (sl_diag == 0) return
+    if (sl_diag == 0 .and. sl_dlev /= 1) return  ! level 1 has SL_TRC without sl_diag
     jp = min(iic, 2*ninfo) - 1
     ip = 1
     do while (ip < jp)
@@ -1893,10 +1918,12 @@ contains
     end do
     if (mod(iic, max(1, min(ip, ninfo))) /= 0) return
     allocate(gb(2,nt), lc(nt_step), gc(nt_step), lmn(nt_step), gmn(nt_step), lmxx(nt_step), gmxx(nt_step))
-    lsh = [dg_sh, dg_czmax] ; lcz(1) = dg_czn
-    call mpi_allreduce(lsh, gsh, 2, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
-    call mpi_allreduce(lcz, gcz, 1, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
-    call mpi_allreduce(dg_bud, gb, 2*nt, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
+    if (sl_diag > 0) then
+      lsh = [dg_sh, dg_czmax] ; lcz(1) = dg_czn
+      call mpi_allreduce(lsh, gsh, 2, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
+      call mpi_allreduce(lcz, gcz, 1, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
+      call mpi_allreduce(dg_bud, gb, 2*nt, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
+    end if
     lc = 0._8 ; lmn = huge(1._8) ; lmxx = -huge(1._8)
     do itrc = 1, nt_step
       do k = 1, nz
@@ -1914,13 +1941,14 @@ contains
     call mpi_allreduce(lmxx, gmxx, nt_step, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
     if (mynode == 0) then
       write(fmt,'(A,I0,A)') '(1x,A,I8,', 5+nt_step, 'ES11.3)'
-      write(*,fmt) 'SL_DIAG', iic, gsh(1), dg_edge, dg_fb, gsh(2), gcz(1),&
+      if (sl_diag > 0) write(*,fmt) 'SL_DIAG', iic, gsh(1), dg_edge, dg_fb, gsh(2), gcz(1),&
       &            (abs(gb(1,itrc))/max(gb(2,itrc),1.e-300_8), itrc = 1, nt_step)
       do itrc = 1, nt_step
         write(*,'(1x,A,I8,I4,ES24.16,2ES24.16)') 'SL_TRC', iic, itrc, gc(itrc), gmn(itrc), gmxx(itrc)
       end do
     end if
     dg_sh = 0._8 ; dg_bud = 0._8 ; dg_edge = 0._8 ; dg_fb = 0._8 ; dg_czmax = 0._8 ; dg_czn = 0._8
+    if (sl_diag == 0) return                     ! level 1: SL_TRC only
     ! momentum: SL_MDIAG = step, most hot u- and v-cell faces, most sub-passes, most fallback faces (per
     ! step since the last line), budget residual of the swept-flux changes (u, v), largest u-cell
     ! continuity defect against the rho cells' in hot u-columns (stock, blended transports), the
@@ -2707,6 +2735,7 @@ contains
     use swept_flux_mod, only: subpass_crit, subpass_count
     use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_max, mpi_sum
     use error_handling_mod, only: error_log
+    use timers, only: reg_tic, reg_toc, rg_sl_mp1, rg_sl_mp2, rg_sl_mp3, rg_sl_mp4, rg_sl_mp5, rg_sl_mp6
     implicit none
     integer(kind=4), intent(in) :: istr, iend, jstr, jend
     character(len=160) :: info
@@ -2723,6 +2752,7 @@ contains
       end if
       return
     end if
+    call reg_tic(rg_sl_mp1)                 ! the blocks: weights, volumes, fallback, criterion, diag, departure
     call sl_malloc(istr, iend, jstr, jend)
     if (.not. allocated(wtu)) then
       allocate(wtu(GLOBAL_2D_ARRAY,nz), wtv(GLOBAL_2D_ARRAY,nz), degu(GLOBAL_2D_ARRAY,nz), degv(GLOBAL_2D_ARRAY,nz))
@@ -2733,6 +2763,8 @@ contains
     if (sl_mvol == 2) then          ! swept volume dt U* alone (the means below then give dt U*)
       sl_fu0 = FlxU ; sl_fv0 = FlxV
     end if
+    call reg_toc(rg_sl_mp1)
+    call reg_tic(rg_sl_mp2)
     ! swept volumes of the momentum faces and the cell volumes
     do k = 1, nz
       do j = jstr-2, jend+2
@@ -2756,6 +2788,8 @@ contains
     end do
     call exchange_xxx(mvux, mvuy, mvvx, mvvy)
     call exchange_xxx(mvolu, mvolv)
+    call reg_toc(rg_sl_mp2)
+    call reg_tic(rg_sl_mp3)
     ! face weights before the fallback
     mwux = 0._8 ; mwuy = 0._8 ; mwvx = 0._8 ; mwvy = 0._8
     degu = 0._8 ; degv = 0._8
@@ -2891,6 +2925,8 @@ contains
       end do
       lmx(k) = lsm(1) + lsm(2)
     end do
+    call reg_toc(rg_sl_mp3)
+    call reg_tic(rg_sl_mp4)
     ! (e) the levels with a kept momentum face (all ranks), then the sub-pass criterion
     call mpi_allreduce(lkm, gkm, nz, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
     do k = 1, nz
@@ -2917,6 +2953,8 @@ contains
       call error_log%raise_global(context=module_name//"/sl_uv_prep_tile", info=info)
       call error_log%abort_check()
     end if
+    call reg_toc(rg_sl_mp4)
+    call reg_tic(rg_sl_mp5)
     if (sl_diag > 0) then
       call mpi_allreduce(lsm, gsm, 3, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
       dm_hot(1) = max(dm_hot(1), gsm(1)) ; dm_hot(2) = max(dm_hot(2), gsm(2)) ; dm_fb = max(dm_fb, gsm(3))
@@ -2930,7 +2968,9 @@ contains
       endif
     endif
     sl_eun = 0._8 ; sl_evn = 0._8 ; sl_dfu = 0._8 ; sl_dfv = 0._8
+    call reg_toc(rg_sl_mp5)
     if (.not. sl_mon) return
+    call reg_tic(rg_sl_mp6)
     ! departure fields
     sl_uw = u(:,:,:,nstp) ; sl_vw = v(:,:,:,nstp)
     sl_ur = 0._8 ; sl_vr = 0._8 ; sl_ue = 0._8 ; sl_ve = 0._8
@@ -2990,6 +3030,7 @@ contains
       end do
     end if
     call exchange_xxx(sl_ut, sl_vt, sl_ue, sl_ve)
+    call reg_toc(rg_sl_mp6)
   contains
     real(kind=8) function czr(ii, jj, kk)
       ! the key's vertical Courant number dt pm pn |We + Wi| / min Hz of rho cell (ii,jj,kk): the larger of
@@ -3341,7 +3382,7 @@ contains
         qu = dtpp*(we_(k)-we_(k-1)+wi_(k)-wi_(k-1))/hzc(k)
         def = qu + dtpp*sl_dvu(i,j,k)/hzc(k) - 0.5_8*(qr0+qr1)
         if (sl_mvol == 1 .and. wmx(k) > 0._8) ru(i,j,k) = ru(i,j,k) + x(k)*hzc(k)*dlim(def)/dtpp
-        if (sl_diag > 0) then        ! the residual the term cancels (stock and blended transports)
+        if (sl_vstat > 0) then       ! the residual the term cancels (stock and blended transports; every level)
           dm_def(1) = max(dm_def(1), abs(qu + dtpp*sl_dsu(i,j,k)/hzc(k) - 0.5_8*(qr0+qr1)))
           dm_def(2) = max(dm_def(2), abs(def))
         end if
@@ -3447,7 +3488,7 @@ contains
       integer(kind=4) :: kk
       do kk = 1, nz
         v1(kk) = hzc(kk) - dtpp*dv(kk)
-        if (sl_diag > 0) then
+        if (sl_vstat > 0) then     ! every level
           dm_v1(2) = min(dm_v1(2), v1(kk)/hzc(kk))
           if (wx(kk) > 0._8) then
             dm_v1(1) = min(dm_v1(1), v1(kk)/hzc(kk))

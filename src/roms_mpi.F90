@@ -1137,6 +1137,7 @@ contains
   end subroutine grow_buffers !]
 !--------------------------------------------------------
   subroutine pack_buffers(A,nxl,nyl,nzl) ![
+    use timers, only: reg_tic, reg_toc, rg_xpack   ! packing timed
     implicit none
 
     !input/output
@@ -1146,6 +1147,7 @@ contains
     !local
     integer(kind=4) :: il0,il1,jl0,jl1
 
+    call reg_tic(rg_xpack)
     il0=1; il1=nxl; jl0=1; jl1=nyl
 
     if (inode==0)        il0=0
@@ -1206,10 +1208,12 @@ contains
       sendNW(szNW+1:szNW+szCr) = reshape(A(1:hl,nyl+1-hl:nyl,:),(/szCr/))
       szNW = szNW+szCr
     endif
+    call reg_toc(rg_xpack)
 
   end subroutine pack_buffers !]
 !--------------------------------------------------------
   subroutine unpack_buffers(A,nxl,nyl,nzl) ![
+    use timers, only: reg_tic, reg_toc, rg_xpack   ! unpacking timed
     implicit none
 
     !input/output
@@ -1220,6 +1224,7 @@ contains
     integer(kind=4),dimension(3) :: shEW,shNS,shCr
     integer(kind=4) :: il0,il1,jl0,jl1
 
+    call reg_tic(rg_xpack)
     il0=1; il1=nxl; jl0=1; jl1=nyl
 
     if (inode==0)        il0=0
@@ -1306,11 +1311,12 @@ contains
 !        A(nxl+1:nxl+hl,nyl+1:nyl+hl,:) = A(nxl+1-hl:nxl,nyl+1-hl:nyl,:)
 !#endif
     endif
+    call reg_toc(rg_xpack)
 
   end subroutine unpack_buffers !]
 !--------------------------------------------------------
   subroutine mpi_buffer_exchange ![
-    use timers, only: reg_tic, reg_toc, rg_exchange
+    use timers, only: reg_tic, reg_toc, rg_exchange, rg_xwait   ! the wait timed apart
     implicit none
 
     ! local
@@ -1422,7 +1428,9 @@ contains
 
 ! Wait until every message has been sent and received
 !----------------------------------------------
+    call reg_tic(rg_xwait)
     if (nreq > 0) call MPI_Waitall (nreq, req, statuses, ierr)
+    call reg_toc(rg_xwait)
     call reg_toc(rg_exchange)
 
   end subroutine mpi_buffer_exchange !]

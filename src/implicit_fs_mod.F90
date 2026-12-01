@@ -42,6 +42,7 @@ module implicit_fs_mod
   public :: fs_step
   public :: fs_rst_def, fs_rst_wrt, fs_rst_get, fs_rst_wrt_scal
   public :: fs_src_diag
+  public :: fs_diag_set                ! imex_igw's imex_diag_level
   ! level kernels of the multigrid (section 3), also used by the IMEX mode-split preconditioner (imex_igw, pcm_*)
   ! on its own level arrays
   public :: mg_smooth, mg_resid, mg_restrict, mg_prolong, mg_coarsen, mg_exch, mg_exch_reserve, mg_tmp_reserve
@@ -102,6 +103,7 @@ module implicit_fs_mod
   integer(kind=4) :: fs_verbose = 0            ! 1 FS_SOLVE line per step and FS_COST, FS_MGLEV at the end;
                                                ! 2 + FS_VOL and FS_SRC lines
                                                ! (FS_SRC also in fs_mode = 'split')
+  integer(kind=4) :: fs_dlev = -1              ! imex_igw's imex_diag_level (fs_diag_set); -1 not set
   integer(kind=4) :: fs_selftest = 0           ! 1: at the first step, a manufactured solution of
                                                ! A (FS_TEST lines), then the step as usual
   integer(kind=4) :: fs_nsub = 2               ! implicit barotropic sub-steps of dt/fs_nsub per 3-D step (1..4);
@@ -1368,6 +1370,20 @@ contains
   end subroutine fs_step_tile
 
   !----------------------------------------------------------------------
+  subroutine fs_diag_set(level)
+    ! imex_igw's imex_diag_level (0-3; from init_arrays_imex_igw, after both groups are read): fs_verbose
+    ! 0 at level 0, 1 at levels 1 and 2, 2 at level 3; the end-of-run tables (FS_COST, FS_MGLEV) at every level
+    implicit none
+    integer(kind=4), intent(in) :: level
+    if (level < 0) return
+    fs_dlev = level
+    fs_verbose = 1
+    if (level == 0) fs_verbose = 0
+    if (level == 3) fs_verbose = 2
+    fs_srcdiag = (fs_verbose >= 2)
+  end subroutine fs_diag_set
+
+  !----------------------------------------------------------------------
   subroutine fs_unconv_stop(k, its, resid)
     ! The solve of sub-step k reached fs_maxit without meeting fs_tol: stop the run through the
     ! error log, as diag's BLOWUP does (the error is raised on rank 0, every rank calls abort_check;
@@ -2440,7 +2456,7 @@ contains
       &  ' unconverged', n_unconv
       if (fs_nsub > 1) write(*,'(1x,A,I7,A,I2,A)') 'FS_STAT steps', n_step, ' (', fs_nsub, ' sub-steps each)'
     end if
-    if (fs_verbose < 1) return
+    if (fs_verbose < 1 .and. fs_dlev < 0) return   ! with imex_diag_level set, the tables at every level
     call mpi_allreduce(tm, g, ntm, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
     tt(1) = sum(tm)
     call mpi_allreduce(tt, gt, 1, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)

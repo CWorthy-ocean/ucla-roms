@@ -760,6 +760,7 @@ Solver and development settings. They can be added to the group and keep their d
 | `imex_obc_nmodes` | `3` | `'modal'`: vertical modes with their own admittance; the rest take the last one's |
 | `imex_obc_cmin` | `0.3` | `'modal'`: floor (m/s) on the mode speeds in the admittances (0: off) |
 | `imex_obc_mprint` | `0` | `'modal'` diagnostic: `OBCM` and `OBCF` lines per open edge every `imex_obc_mprint` steps (0: off) |
+| `imex_diag_level` | `-1` | One diagnostics level for IMEX, SL and the implicit free surface (it sets `imex_verbose`, `sl_diag`, `fs_verbose`): 0 no per-step line (the stops, the unconverged-solve line and the end-of-run totals remain), 1 the `SL`, `SL_TRC`, `IMEX it`, `IMEX_BREF_E` and `FS_SOLVE` lines, 2 the output of `imex_verbose = 1`, 3 that of `imex_verbose = 2`; every level gives the same results. -1: not set (`imex_verbose`, `sl_diag` and `fs_verbose` act as before) |
 
 Keys removed on 2026-11-13 stop ROMS at the read with a message that names them; `src/namelist.nml` gives a `sed` line that deletes them (see [removed keys](implicit_internal_waves.md#removed-keys)).
 
