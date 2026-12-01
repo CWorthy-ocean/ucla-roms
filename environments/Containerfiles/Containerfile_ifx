@@ -164,7 +164,7 @@ ENV PATH=$NETCDF_FORTRAN_HOME/bin:$PATH \
     LIBRARY_PATH=$NETCDF_FORTRAN_HOME/lib:$LIBRARY_PATH
 
 # Install PnetCDF (required to build ParallelIO below; ROMS also links
-# -lpnetcdf whenever PARALLEL_IO is defined in cppdefs.opt)
+# -lpnetcdf in a make PIO=yes build)
 WORKDIR $INSTALL_BASE_DIR
 ENV PNETCDF_HOME=$INSTALL_BASE_DIR/pnetcdf-1.14.0-install
 RUN bash -c "source /opt/intel/oneapi/setvars.sh \

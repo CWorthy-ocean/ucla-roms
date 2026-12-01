@@ -69,12 +69,12 @@ mpi_masking = .false. ! Choose NP_XI x NP_ETA at start-up from the land mask, wi
 
 &PIO_SETTINGS                                                       !pio_roms.F90
 !---------------------------
-! Files: .true. (the default) reads and writes joined files with the ParallelIO
-! library and needs a build made with make PIO=yes (was the cpp key
-! PARALLEL_IO); .false. uses files with one piece per rank, in a build without
-! PIO. ROMS stops when it does not match the build.
+! Files: .true. reads and writes joined files with the ParallelIO library and
+! needs a build made with make PIO=yes (was the cpp key PARALLEL_IO); .false.
+! uses files with one piece per rank, in a build without PIO. The default is
+! the build's; ROMS stops when a value set here does not match the build.
 !---------------------------
-parallel_io = .false.
+! parallel_io = .false.
 !---------------------------
 ! Stride between MPI ranks assigned as PIO I/O tasks (parallel_io = .true. only)
 !---------------------------

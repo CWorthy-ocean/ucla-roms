@@ -93,7 +93,7 @@ Read in every build.
 
 | Setting | Description |
 |--------|-------------|
-| `parallel_io` | `.true.` (default): read and write joined NetCDF files with the ParallelIO library; needs a build made with `make PIO=yes`. `.false.`: files with one piece per rank (`partit` the inputs, `ncjoin` the output), in a build without PIO. ROMS stops when it does not match the build, so every case built without PIO sets `parallel_io = .false.` (as the template does). A missing group or key means `.true.`. Replaces the cpp key `PARALLEL_IO` |
+| `parallel_io` | `.true.`: read and write joined NetCDF files with the ParallelIO library; needs a build made with `make PIO=yes`. `.false.`: files with one piece per rank (`partit` the inputs, `ncjoin` the output), in a build without PIO. The default is the build's (`.true.` with `make PIO=yes`, `.false.` without), so the key can be left out; ROMS stops when a value set in the namelist does not match the build. Replaces the cpp key `PARALLEL_IO` |
 | `pio_stride` | With `parallel_io` only. Stride between the MPI ranks that do parallel I/O: ROMS uses `max(1, ranks / pio_stride)` I/O tasks. The default, `1`, makes every rank an I/O task. |
 | `pio_direct_read` | How the grid file and the initial or restart file are read at start-up. `'on'` (default): ROMS reads them itself with O_DIRECT, instead of through PIO, when they are classic netCDF (CDF-1, CDF-2 or CDF-5). The results are the same bit for bit, and start-up is much faster on Lustre: on 2 Derecho CPU nodes (Pacific MARBL case, measured on `main`), the grid and a 118-GB restart are read in 32 s instead of 75-78 s. A netCDF-4 file, or a variable that cannot be read this way, is read through PIO as before, and rank 0 says why. `'off'`: read through PIO, as before. Use it on a file system that rejects or slows down O_DIRECT reads (the direct reads were tuned on Lustre), or to rule them out while debugging. `'verify'`: read every variable both ways, report how many values differ (there should be none), and run on PIO's values; for checking a new system. Forcing files and all output always go through PIO. |
 
@@ -525,7 +525,7 @@ Optional: without the group all four sides are open, with the defaults below. A 
 | `obc_m3` | Scheme of `u` and `v` (and `w`, if non-hydrostatic): `'orlanski'` (radiation, the default) or `'gradient'` (zero gradient) |
 | `obc_t` | Scheme of the tracers: `'orlanski'` (the default) or `'gradient'` |
 | `obc_rad` | Phase speed of the Orlanski scheme of `u` and `v`: `'oblique'` (the default), `'normal'` (from the normal gradient only) or `'npo'` (the phase speed of `'oblique'`, with no propagation along the boundary) |
-| `use_m3_boundary_data` | Relax `u` and `v` toward boundary data while water flows in (default `.true.`; reads `u` and `v`, and `w` if non-hydrostatic). No effect with `obc_m3 = 'gradient'` |
+| `use_m3_boundary_data` | Relax `u` and `v` toward boundary data while water flows in (default `.true.`; reads `u` and `v`). Non-hydrostatic runs (`nhmg`) also relax `w` toward 0 at the western and eastern sides; no `w` data are read. No effect with `obc_m3 = 'gradient'` |
 | `use_t_boundary_data` | Relax the tracers toward boundary data while water flows in (default `.true.`; reads every tracer). No effect with `obc_t = 'gradient'` |
 
 Boundary data that are read must be in the forcing files for every open side (the tracers of the biogeochemical model have their own rules for missing variables); the run stops if a variable is missing.

@@ -24,7 +24,8 @@ all:
 	@rm Compile/*.f	2>/dev/null || :
 	@# Files of the cpp-key era that a Compile/ from an older build may still hold
 	@cd Compile && rm -f cppdefs.opt retired_cpp_keys.h strings.F90 cpp_keys_mod.F90 \
-	  srcscheck.F check_switches1.F check_srcs.F track_advec_switches.h 2>/dev/null || :
+	  srcscheck.F check_switches1.F check_srcs.F track_advec_switches.h \
+	  bec2_driver.F90 bec2_params.F90 bec2_vars.F90 transp_nodes.F 2>/dev/null || :
 	cp -p *.h *.F *.F90 Makedefs.inc Compile 2>/dev/null || :
 	cd Compile; make depend 2>/dev/null || :
 	cd Compile; make -j6; mv roms ..

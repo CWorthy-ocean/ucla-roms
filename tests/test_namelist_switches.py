@@ -1,7 +1,7 @@
 """Namelist settings that the build cannot honour stop ROMS at start-up.
 
 A group whose cpp key is off is still read, only to stop when it switches its
-feature on (gated_nml_found, check_nml_cpp_switch and check_nml_needs_marbl in
+feature on (gated_nml_found and check_nml_needs_marbl in
 namelist_open_mod). Every case runs one physics-only build, without MARBL (no
 make MARBL=yes), with flux forcing, against a mutated test namelist.
 
@@ -14,6 +14,8 @@ BGC_SETTINGS is read only with use_marbl = .true., so a leftover nbgc_flx
 key is not checked here: this build never reads the group. These runs write
 no hashed output and need no reference results.
 """
+from pathlib import Path
+
 import pytest
 
 from ._helpers import (
@@ -100,11 +102,8 @@ STOPS = {
     "calc_pflx_without_timescale": ("CALC_PFLX_SETTINGS", {"calc_pflx": True, "pflx_timescale": 0},
                                     ["pflx_timescale must be > 0"]),
     "parallel_io_without_pio_build": ("PIO_SETTINGS", {"parallel_io": True},
-                                      ["PIO_SETTINGS parallel_io = .true. (the default) needs a build made with make PIO=yes",
-                                       "set parallel_io = .false. for files with one piece per rank"]),
-    # the group without parallel_io: its default, .true., needs a PIO build
-    "parallel_io_left_out": ("PIO_SETTINGS", {"pio_stride": 1},
-                             ["PIO_SETTINGS parallel_io = .true. (the default) needs a build made with make PIO=yes"]),
+                                      ["PIO_SETTINGS parallel_io = .true. needs a build made with make PIO=yes",
+                                       "set parallel_io = .false. (or leave it out) for files with one piece per rank"]),
     "numerics_misspelled": ("NUMERICS_SETTINGS", {"adv_isoneutal": True},
                             ["could not read the NUMERICS_SETTINGS section"]),
     "bad_eos": ("NUMERICS_SETTINGS", {"eos": "nonlinaer"},
@@ -116,7 +115,7 @@ STOPS = {
     "reference_date_misspelled": ("REFERENCE_DATE_SETTINGS", {"referenc_date": [2000, 1, 1]},
                                   ["could not read REFERENCE_DATE_SETTINGS"]),
 }
-REPLACED_GROUPS = {"reference_date_misspelled", "parallel_io_left_out"}
+REPLACED_GROUPS = {"reference_date_misspelled"}
 
 
 @pytest.mark.parametrize("case", STOPS)
@@ -179,6 +178,29 @@ def test_cartesian_setting_with_spherical_grid(physics_conf, input_dir, tmp_path
         physics_conf, nml, tmp_path,
         ["is spherical (spherical = 'T'), but GRID_SETTINGS spherical = .false.: set spherical = .true."],
         label="cartesian_setting_with_spherical_grid", absent=[RUN_END],
+    )
+
+
+def test_spherical_setting_with_cartesian_grid(physics_conf, input_dir, tmp_path):
+    """spherical = .true., the default, with a Cartesian grid file (its variable spherical
+    is 'F') stops when the grid is read, naming the setting: the run would otherwise read
+    lon_rho and lat_rho and compute f from them. Here the per-rank grid files are copies
+    of the suite's, marked Cartesian."""
+    import numpy as np
+    import xarray as xr
+    grid = Path(_namelist(input_dir)["GRID_SETTINGS"]["grdname"])
+    for rank_file in sorted(grid.parent.glob(grid.stem + ".*.nc")):
+        with xr.open_dataset(rank_file, decode_cf=False) as ds:
+            ds = ds.load()
+        ds["spherical"] = xr.DataArray(np.array("F", dtype="S1"), attrs=ds["spherical"].attrs)
+        ds.to_netcdf(tmp_path / rank_file.name)
+    nml = _namelist(input_dir)
+    nml["GRID_SETTINGS"]["grdname"] = str(tmp_path / grid.name)
+    assert_run_rejected(
+        physics_conf, nml, tmp_path,
+        ["is Cartesian (spherical = 'F'), but GRID_SETTINGS spherical = .true. (the default):"
+         " set spherical = .false."],
+        label="spherical_setting_with_cartesian_grid", absent=[RUN_END],
     )
 
 
@@ -247,7 +269,13 @@ def _extra_tracer_values(nml):
     nml["VERTICAL_MIXING_SETTINGS"]["akt_bak"] = [1.0e-5, 1.0e-5, 1.0, 1.0]
 
 
+def _parallel_io_left_out(nml):
+    # the group without parallel_io: its default is the build's, .false. here
+    nml["PIO_SETTINGS"] = {"pio_stride": 1}
+
+
 NO_STOPS = {
+    "parallel_io_left_out": _parallel_io_left_out,
     "mixing_groups_missing": _drop_mixing_groups,
     "extra_tracer_values": _extra_tracer_values,
     "optional_groups_missing": _drop_optional_groups,

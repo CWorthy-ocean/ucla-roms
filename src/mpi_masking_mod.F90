@@ -104,7 +104,7 @@ contains
       return
     endif
 
-    ocean = sum(msk) / real(gnx*gny, kind=8)
+    ocean = sum(msk(1:gnx,1:gny)) / real(gnx*gny, kind=8)   ! interior only: msk has the boundary ring
     if (ocean <= 0.0_8) then
       call error_log%raise_global(&
       &context=module_name//'/'//sr_name,&
