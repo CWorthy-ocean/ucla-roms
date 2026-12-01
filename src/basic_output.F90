@@ -18,6 +18,7 @@ module basic_output
   &dn_yr, dn_yv, dn_zr, dn_zw,&
   &avg_output, create_file, sec2date, output_root_name,&
   &refdatestr, put_global_atts, append_date_node, def_avg_window_times
+  use roms_read_write, only: frc_rst_def, frc_rst_wrt_scal, frc_slots_merge
   use sponge_tune, only:  wrt_rst_ub, apply_sponge_tune
   use calc_pflx_mod, only: wrt_rst_diag_slow, calc_pflx
   use implicit_fs_mod, only: fs_rst_def, fs_rst_wrt, fs_rst_wrt_scal
@@ -845,6 +846,8 @@ contains                  !]
     logical,save           :: first_step=.true.
     integer(kind=4)                :: tile, ierr, i, j, k
 
+    call frc_slots_merge     ! every rank: the forcing record pairs of all ranks, for frc_rst_wrt_scal
+
 #ifdef PARALLEL_IO
     if (rec_rst==2) then
       time = time + dt
@@ -864,6 +867,7 @@ contains                  !]
       call write_time_step( ncid, rec_rst, total_rec_rst)
       call fs_rst_wrt_scal(ncid, rec_rst)      ! fs_mode = 'implicit': restart scalars
       if (imex_on) call imex_rst_wrt_scal(ncid, rec_rst)    ! imex_igw: restart scalars
+      call frc_rst_wrt_scal(ncid, rec_rst)     ! the forcing record pairs held
       if (apply_sponge_tune) then                        ! wrt_rst_ub writes the open sides only
         if (.not. obc_west)  call nc_fill_record(ncid,'ub_west',rec_rst)
         if (.not. obc_east)  call nc_fill_record(ncid,'ub_east',rec_rst)
@@ -980,6 +984,7 @@ contains                  !]
     call write_time_step( ncid, rec_rst, total_rec_rst )
     call fs_rst_wrt_scal(ncid, rec_rst)      ! fs_mode = 'implicit': restart scalars
     if (imex_on) call imex_rst_wrt_scal(ncid, rec_rst)    ! imex_igw: restart scalars
+    call frc_rst_wrt_scal(ncid, rec_rst)     ! the forcing record pairs held
 
     start=1; start(3)=rec_rst                                    ! back to 2D vars
     call ncwrite(ncid,vname(1,indxZ), zeta(i0:i1,j0:j1,knew),start)
@@ -1407,6 +1412,7 @@ contains                  !]
       call imex_rst_def(ncid)   ! imex_igw: the state carried across steps (exact restart)
       call sl_rst_def(ncid)     ! SL_ADV: the swept-volume advection's state (sl_adv on)
     end if
+    call frc_rst_def(ncid)    ! the forcing record pairs held
 
     if (lmd_kpp) then
       varid = nccreate(ncid,vname(1,indxHbls),&
