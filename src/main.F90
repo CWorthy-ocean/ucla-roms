@@ -552,8 +552,8 @@ contains
     use timers, only: rg_filter, rg_hkeep, rg_imex_p0, rg_imex_p1, rg_fd_keep, rg_bt_feed
     use imex_igw, only: imex_on, imex_begin_step, imex_shift_levels, imex_solver_enabled,&
     &  imex_mix_split, imex_solve_stage, imex_stage_corr
-    use imex_igw, only: imex_corr_bt                                         ! (SL_FIX9)
-    use imex_igw, only: imex_fd_keep, imex_bt_feed, imex_fd_back             ! (SL_FD12)
+    use imex_igw, only: imex_corr_bt
+    use imex_igw, only: imex_fd_keep, imex_bt_feed, imex_fd_back
     use tracers, only: exchange_tracers, nt_step
     implicit none
     integer(kind=4) :: nrhs_sv
@@ -711,12 +711,12 @@ contains
 
     if (visc_on) call visc3d
     if (imex_on .and. imex_corr_bt == 3) then
-      ! (SL_FD12, tree fd12; SL_BLOOP.md sec. 5) imex_corr_bt = 3, the two-way pass: pass 0, the corrector's solve
+      ! imex_corr_bt = 3, the two-way pass: pass 0, the corrector's solve
       ! as without the key, only for the depth integral of its implicit force (the feed, imex_bt_feed); its
-      ! correction discarded (imex_fd_keep, imex_fd_back); then the barotropic step before the corrector's solve
-      ! (SL_FIX9), which takes the feed (implicit_fs_mod's fs_feed_add), and pass 1, the solve with DU_avg2, DV_avg2
+      ! correction discarded (imex_fd_keep, imex_fd_back); then the barotropic step before the corrector's solve,
+      ! which takes the feed (implicit_fs_mod's fs_feed_add), and pass 1, the solve with DU_avg2, DV_avg2
       ! in X. The hooks stand round pass 1 only. imex_corr_bt = 0: the else branch (the stock order)
-      ! (SL_PBB, T5) pass 0, pass 1, keep + back and the feed are rows of their own (nested)
+      ! Timers: pass 0, pass 1, keep + back and the feed are rows of their own (nested)
       call reg_tic(rg_fd_keep)
       call imex_fd_keep                            ! u, v (nnew) and the statistics kept; pass 0
       call reg_toc(rg_fd_keep)
@@ -779,7 +779,7 @@ contains
     endif
     call reg_toc(rg_step2d)
     if (fs_srcdiag) call fs_src_diag   ! IMPLICIT_FS fs_verbose >= 2: FS_SRC line (both fs_mode values)
-    end if                             ! (SL_FIX9) imex_corr_bt
+    end if                             ! imex_corr_bt
     ! step3d_uv2 re-computes FlxU,FlV but still for n+1/2
     call reg_tic(rg_uv2_omega)
     call step3d_uv2(0)

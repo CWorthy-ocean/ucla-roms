@@ -42,7 +42,7 @@ module implicit_fs_mod
   public :: fs_step
   public :: fs_rst_def, fs_rst_wrt, fs_rst_get, fs_rst_wrt_scal
   public :: fs_src_diag
-  public :: fs_feed_set                ! (SL_FD12, tree fd12) imex_igw's imex_corr_bt = 3
+  public :: fs_feed_set                ! imex_igw's imex_corr_bt = 3
   public :: fs_diag_set                ! imex_igw's imex_diag_level
   ! level kernels of the multigrid (section 3), also used by the IMEX mode-split preconditioner (imex_igw, pcm_*)
   ! on its own level arrays
@@ -207,7 +207,7 @@ module implicit_fs_mod
   ! the part of the explicit momentum increment kept out of the memory [m3/s] (the Coriolis estimate), and the
   ! cell transports U^n, V^n used by the estimate
   real(kind=8), allocatable, dimension(:,:) :: xru, xrv, cou, cov
-  ! (SL_FD12, tree fd12) imex_igw's imex_corr_bt = 3: the feed [m4 s-2, rufrc's units] on the faces (fs_feed_set, from
+  ! imex_igw's imex_corr_bt = 3: the feed [m4 s-2, rufrc's units] on the faces (fs_feed_set, from
   ! imex_bt_feed), and fd_on: it is set for this step's barotropic step (fs_feed_add clears it in the last sub-step)
   real(kind=8), allocatable, dimension(:,:) :: fdu, fdv
   logical :: fd_on = .false.
@@ -862,7 +862,7 @@ contains
         enddo
       enddo
     end if
-    if (fd_on) call fs_feed_add(k, dts)     ! (SL_FD12) imex_corr_bt = 3: the feed, every sub-step
+    if (fd_on) call fs_feed_add(k, dts)     ! imex_corr_bt = 3: the feed, every sub-step
     ! river faces: Dirichlet transport (owned faces, as step2d)
     if (river_source) then
       do iface=1,nriv_u
@@ -1377,7 +1377,7 @@ contains
 
   !----------------------------------------------------------------------
   subroutine fs_feed_set(fu, fv)
-    ! (SL_FD12, tree fd12) imex_igw's imex_corr_bt = 3 (imex_bt_feed, before this step's fs_step): the feed f_u, f_v
+    ! imex_igw's imex_corr_bt = 3 (imex_bt_feed, before this step's fs_step): the feed f_u, f_v
     ! [m4 s-2, rufrc's units] on the faces, kept for the next barotropic step, and fd_on set
     use param, only: lm, mm
     implicit none
@@ -1405,7 +1405,7 @@ contains
 
   !----------------------------------------------------------------------
   subroutine fs_feed_add(k, dts)
-    ! (SL_FD12, tree fd12; SL_BLOOP.md sec. 4.0 piece 3, sec. 5.1 step 5) fd_on, from fs_step_tile after (B) and the
+    ! fd_on, from fs_step_tile after (B) and the
     ! k > 1 block of every sub-step k, before the river and open-edge faces: the feed at the new level and outside
     ! the rates, at weight 1 (not beta1), on the faces and with df, ainv, gam, m of (B)'s u and v loops:
     !   c = m dts dn_u ainv f_u/(1 + gam),  usu += c,  ftu += th_d c,  xru += c   (v likewise, dm_v),
