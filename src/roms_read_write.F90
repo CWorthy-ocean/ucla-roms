@@ -191,13 +191,13 @@ module roms_read_write
   logical, public :: frc_restart_exact = .false.
   integer(kind=4), allocatable, public :: ifile_max_recs(:)   ! records in each forcing file
 
-  ! (SL_RST, tree fd12d) The record pair of an exact restart, from the restart file. The rule above holds only
+  ! The record pair of an exact restart, from the restart file. The rule above holds only
   ! when the continuous run's previous lookup fell strictly between records. When successive lookups fall on
   ! successive record times (3600 s steps with half-hourly boundary records: n+1/2 and n+1 are both record times),
   ! a refresh at a lookup exactly at t_k skips t_k (the search takes the first record later than the model time,
   ! and refills the first slot with t_k), so the continuous run holds (k,k+1) at every other such lookup and
-  ! (k-1,k) at the others, depending on its whole history; the two pairs' weights then differ by an ulp
-  ! (SL_RST.md sec. 4). So the restart file also holds, with each record, the times of the pair each
+  ! (k-1,k) at the others, depending on its whole history; the two pairs' weights then differ by an ulp.
+  ! So the restart file also holds, with each record, the times of the pair each
   ! time-interpolated forcing variable holds when the record is written (frc_slots: frc_rst_def,
   ! frc_rst_wrt_scal; the pairs held are noted at every slot fill, frc_slot_note), and an exact restart reads
   ! those of the record it continues from (frc_rst_get). The first record search of a variable that has one
@@ -699,7 +699,7 @@ contains
   end subroutine init_coarse !]
 ! ----------------------------------------------------------------------
   subroutine frc_slot_note(vn, tt)  ![
-    ! (SL_RST, tree fd12d) a forcing variable's slots were filled: note the times of the pair it holds (earlier,
+    ! a forcing variable's slots were filled: note the times of the pair it holds (earlier,
     ! later), under its name (frc_nm_now, frc_t_now; for frc_rst_wrt_scal). Bookkeeping only: no forcing value
     ! depends on it. Every rank (the slot times are broadcast with the record).
     !DIR$ ATTRIBUTES NOINLINE :: frc_slot_note
@@ -721,7 +721,7 @@ contains
   end subroutine frc_slot_note  !]
 ! ----------------------------------------------------------------------
   subroutine frc_rst_pair(vn, found, t2)  ![
-    ! (SL_RST, tree fd12d) the time of the second record of the pair the restart file holds for this variable
+    ! the time of the second record of the pair the restart file holds for this variable
     implicit none
     character(len=*), intent(in) :: vn
     logical, intent(out) :: found
@@ -739,7 +739,7 @@ contains
   end subroutine frc_rst_pair  !]
 ! ----------------------------------------------------------------------
   subroutine frc_rst_def(ncid)  ![
-    ! (SL_RST, tree fd12d) the restart file's frc_slots (per record): the number of variables, then per variable
+    ! the restart file's frc_slots (per record): the number of variables, then per variable
     ! its name (frc_nky character codes) and the times of its pair (earlier, later)
     implicit none
     integer(kind=4), intent(in) :: ncid
@@ -751,7 +751,7 @@ contains
   end subroutine frc_rst_def  !]
 ! ----------------------------------------------------------------------
   subroutine frc_rst_wrt_scal(ncid, rec)  ![
-    ! (SL_RST, tree fd12d) frc_slots of record rec (plain netCDF, as imex_rst_wrt_scal: rank 0 with PARALLEL_IO,
+    ! frc_slots of record rec (plain netCDF, as imex_rst_wrt_scal: rank 0 with PARALLEL_IO,
     ! every rank's own file without)
     use netcdf, only: nf90_put_var
     implicit none
@@ -773,7 +773,7 @@ contains
   end subroutine frc_rst_wrt_scal  !]
 ! ----------------------------------------------------------------------
   subroutine frc_rst_get(ncid, record, tindx)  ![
-    ! (SL_RST, tree fd12d) get_init (tindx = 1, the record the run continues from), exact restart: the pairs of
+    ! get_init (tindx = 1, the record the run continues from), exact restart: the pairs of
     ! frc_slots for find_new_record's first searches; a file without them leaves frc_restart_exact's rule alone
     use scalars, only: forw_start
     implicit none
@@ -1236,8 +1236,8 @@ contains
     real(kind=8)    :: cycle_length             ! cyclical data
     logical :: first                    ! first time call for this variable
     logical :: exact_rst                ! initial search of an exact restart (see frc_restart_exact)
-    logical :: rst_pair                 ! (SL_RST, fd12d) the restart file holds this variable's pair
-    real(kind=8)    :: rst_t2           ! (SL_RST, fd12d) and the time of its second record
+    logical :: rst_pair                 ! the restart file holds this variable's pair
+    real(kind=8)    :: rst_t2           ! and the time of its second record
 
     allow_miss = .false.
     if (present(allow_missing)) allow_miss = allow_missing
@@ -1247,7 +1247,7 @@ contains
       if (first_fill) exact_rst = frc_restart_exact
     endif
     rst_pair = .false. ; rst_t2 = 0._8
-    if (exact_rst) call frc_rst_pair(vname, rst_pair, rst_t2)    ! (SL_RST, fd12d)
+    if (exact_rst) call frc_rst_pair(vname, rst_pair, rst_t2)
 
     if (ifile==0) then                                             ! first time for this variable
       first = .true.
@@ -1302,7 +1302,7 @@ contains
           irec=irec+1
           vtime = frc_meta(islot)%tax(itax)%t(irec)
 
-          if (rst_pair) then                                       ! (SL_RST, fd12d) the restart file's pair
+          if (rst_pair) then                                       ! the restart file's pair
             if (rst_t2 >= time) then                               ! (the first search returns the record before)
               found_rec = vtime >= rst_t2
             else                                                   ! past it: the continuous run's refresh
@@ -1869,7 +1869,7 @@ contains
 
     nc%irec  = irec
     nc%ifile = ifile
-    call frc_slot_note(nc%vname, nc%times)   ! (SL_RST, fd12d) the pair held now, for the restart file
+    call frc_slot_note(nc%vname, nc%times)   ! the pair held now, for the restart file
 
   end subroutine fill_frc_slice_aux !]
 ! ----------------------------------------------------------------------
@@ -2120,7 +2120,7 @@ contains
 
     nc%irec  = irec
     nc%ifile = ifile
-    call frc_slot_note(nc%vname, nc%times)   ! (SL_RST, fd12d) the pair held now, for the restart file
+    call frc_slot_note(nc%vname, nc%times)   ! the pair held now, for the restart file
 
   end subroutine fill_frc_slice_aux3d !]
 ! ----------------------------------------------------------------------
@@ -2262,7 +2262,7 @@ contains
 
     nc%irec  = irec
     nc%ifile = ifile
-    call frc_slot_note(nc%vname, nc%times)   ! (SL_RST, fd12d) the pair held now, for the restart file
+    call frc_slot_note(nc%vname, nc%times)   ! the pair held now, for the restart file
 
   end subroutine fill_frc_slice_surf !]
 ! ----------------------------------------------------------------------
