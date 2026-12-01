@@ -248,7 +248,7 @@ contains
     use nhmg, only: nhmg_matrices, nhmg_init, halo
     use ocean_vars, only: dzdeta, dzdxi, hz
     use diag_mod, only: diag
-    use basic_output, only: init_restarts, wrt_his_ocean_vars
+    use basic_output, only: wrt_his_ocean_vars
     use scalars, only:&
     &diag_sync, dt, iic, iif, knew, kstp,&
     &nnew, nrhs, nstp, numthreads, priv_count, sec2day,&
@@ -391,8 +391,6 @@ contains
       call get_init(nrrec-1,2)
       call set_depth(0)
       call get_init(nrrec, 1)
-
-      call init_restarts
 
     endif    !<-- .not. ana_initial .or. len_trim(inifile)>0
 

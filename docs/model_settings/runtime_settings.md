@@ -189,7 +189,7 @@ Each record of the `_avg` files averages the model state at the end of every ste
 | Setting | Description |
 |--------|-------------|
 | `wrt_file_rst` | Enable restart file output (capturing full model state to be used as initial conditions for subsequent runs) if `.true.` |
-| `monthly_restarts` | Output restarts at the beginning of each calendar month if `.true.` |
+| `monthly_restarts` | Output restarts at the beginning of each calendar month if `.true.`. Like a periodic restart, the file holds two steps, here the last step of the month and the month start, and is named by the month start, where a run continued from it begins |
 | `output_period_rst` | Restart interval (s) (if not `monthly_restarts`)|
 
 
@@ -358,7 +358,7 @@ Write an output file containing CDR-relevant fields.
 |--------|-------------|
 | `do_cdr_output` | Write output file for CDR-relevant fields if `.true.`|
 | `wrt_cdr_avg` | Write averaged (if `.true.`) or instantaneous (if `.false.`) output |
-| `cdr_monthly_averages` | Write averaged outputs per calendar month if `.true.`|
+| `cdr_monthly_averages` | Write averaged outputs per calendar month if `.true.`: each window ends with the step that ends at the month start, the last record of a monthly restart (`monthly_restarts`) |
 | `output_period_cdr` | Frequency of CDR-relevant output. With averaging on (and `cdr_monthly_averages` off) it must be a whole multiple of the MARBL timestep ROMS uses (`marbl_timestep` rounded down to a multiple of `dt`), or ROMS stops at startup: each window then ends on a MARBL step, averages the MARBL fields (`FG_CO2`, `pCO2SURF`, carbonate) MARBL applied within it, and a restarted run's records match an uninterrupted run's bit for bit |
 | `nrpf_cdr` | Time records per output file |
 
@@ -385,7 +385,7 @@ Output of the `CDR_LITE` tracers (`CDR_OAE_ALK<n>`, `CDR_OAE_DIC<n>`, `CDR_DOR_D
 |--------|-------------|
 | `do_cdr_lite_output` | Write the `CDR_LITE` output file if `.true.` |
 | `wrt_cdr_lite_avg` | Write averaged (if `.true.`) or instantaneous (if `.false.`) output |
-| `cdr_lite_monthly_averages` | Write averaged outputs per calendar month if `.true.` |
+| `cdr_lite_monthly_averages` | Write averaged outputs per calendar month if `.true.`: each window ends with the step that ends at the month start, the last record of a monthly restart (`monthly_restarts`) |
 | `output_period_cdr_lite` | Output frequency (s) |
 | `nrpf_cdr_lite` | Time records per output file |
 | `wrt_tracers` | Write the tracer concentrations |
@@ -407,7 +407,7 @@ Output of the carbonate sensitivities `ddic_dco2` (beta) and `ddic_dalk` (eta), 
 |--------|-------------|
 | `do_cdr_gas_exch_output` | Write the gas-exchange sensitivity file if `.true.` |
 | `wrt_cdr_gas_avg` | Write averaged (if `.true.`) or instantaneous (if `.false.`) output |
-| `cdr_gas_monthly_averages` | Write averaged outputs per calendar month if `.true.` |
+| `cdr_gas_monthly_averages` | Write averaged outputs per calendar month if `.true.`: each window ends with the step that ends at the month start, the last record of a monthly restart (`monthly_restarts`) |
 | `output_period_cdr_gas` | Output frequency (s) |
 | `nrpf_cdr_gas` | Time records per output file |
 

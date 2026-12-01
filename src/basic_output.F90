@@ -23,7 +23,7 @@ module basic_output
   use implicit_fs_mod, only: fs_rst_def, fs_rst_wrt, fs_rst_wrt_scal
   use scalars, only:&
   &NT, iic, knew, nstp, time,&
-  &nz, dt, start_time, nnew, tdays,&
+  &nz, dt, nnew, tdays,&
   &lmd_kpp, lmd_bkpp   ! hbls and hbbl: in the output only with these (VERTICAL_MIXING_SETTINGS)
   use ocean_vars, only:&
   &zeta_avg, ubar_avg, vbar_avg, u_avg, v_avg,&
@@ -105,15 +105,13 @@ module basic_output
   integer(kind=4) :: navg_ovars = 0                             ! number of samples in average
   character(len=max_name_size),public :: fname_rst                 ! restart filename needed by diagnostics
   integer(kind=4),public         :: rec_rst=2          ! current file output record needed by diags
-  integer(kind=4)                :: month_at_prev_timestep
-  logical                :: write_another_step = .false.
+  logical                :: write_another_step = .false.  ! monthly: next step is the month's first
 
   public :: wrt_his_ocean_vars
   public :: wrt_avg_ocean_vars
   public :: calc_avg_ocean_vars
   public :: wrt_rst_ocean_vars
   public :: init_avg_arrays
-  public :: init_restarts
   public :: read_nml_basic_output
 
 contains                  !]
@@ -164,21 +162,6 @@ contains                  !]
 
   end subroutine read_nml_basic_output
 
-!----------------------------------------------------------------------
-  subroutine init_restarts  ![
-
-    implicit none
-
-    integer(kind=4),dimension(6)   :: date
-
-    if (wrt_file_rst .and. monthly_restarts) then
-      ! Look one timestep ahead to initialize the "previous month", so that
-      ! when we restart we don't immediately write out a file.
-      call sec2date(start_time+dt,date)
-      month_at_prev_timestep = date(2)
-    endif
-
-  end subroutine init_restarts !]
 !----------------------------------------------------------------------
   subroutine init_avg_arrays  ![
     implicit none
@@ -774,29 +757,30 @@ contains                  !]
 
     ! local
     real(kind=8),save              :: output_time_rst=0                    ! time since last output
-    integer(kind=4),dimension(6)   :: date
+    integer(kind=4),dimension(6)   :: date, date_next
     character(len=15)      :: datestr
 
     if (wrt_file_rst) then
 
       if (monthly_restarts) then
-        ! We need to save the last two timesteps of the month, so that when the new simulation
-        ! loads the restart file the first timestep it takes will be the first timestep of the
-        ! new month.
-        ! time + 2*dt here so that it looks two timesteps ahead to see if we're changing months.
-        call sec2date(time+2*dt,date)
-
+        ! Write the last step of each month and the first step of the next,
+        ! records Tm-dt and Tm for a month start Tm, as a periodic restart
+        ! holds t-dt and t; wrt_restart_file names the file by Tm, and a run
+        ! continued from it starts at Tm. "time" is the end of this step
+        ! (n+1): it is the month's last step when the next step ends in
+        ! another month. A run that starts at Tm-dt has no step ending there,
+        ! so it writes no restart for Tm.
         if (write_another_step) then
           call wrt_restart_file
           write_another_step = .false.
+        else
+          call sec2date(time,date)
+          call sec2date(time+dt,date_next)
+          if (date_next(2) /= date(2)) then
+            call wrt_restart_file
+            write_another_step = .true.
+          endif
         endif
-
-        if ((date(2) - month_at_prev_timestep) /= 0) then
-          call wrt_restart_file
-          write_another_step = .true.
-        endif
-
-        month_at_prev_timestep = date(2)
       else
 !     if (.not. first_step) output_time_rst = output_time_rst + dt   ! only start count after first timestep
 !     first_step=.false.                                             ! as first step the ocean_vars values are for t=0
