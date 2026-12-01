@@ -24,8 +24,8 @@ module timers
   ! exchanges made while an SL row runs, and the SL routines (nested in 27,
   ! 28; the two predictor rows run in pre_step3d); rows 18-39 are printed
   ! only when used.
-  ! (SL_PBB, timers T1-T7 of SL_PERF sec. 1.5) rows 40-62 are SL rows too (nested): A2's and F4's parts
-  ! (split, factor loop, exchange, apply, lines / census), sl_uv_prep_tile's blocks and sl_filter_tile's
+  ! rows 40-62 are SL rows too (nested): the parts of the predictor's and the corrector's tracer limiters
+  ! (sl_plim, sl_ctr_fct: split, factor loop, exchange, apply, lines / census), sl_uv_prep_tile's blocks and sl_filter_tile's
   ! blocks; 63 sl_filter and 64 the IMEX / SL housekeeping calls of the step (imex_begin_step,
   ! sl_uv_carry_in, imex_shift_levels) are top-level regions counted in the step sum with 1-15; 65-68 split
   ! the corrector's two-way pass (pass 0, pass 1, imex_fd_keep + imex_fd_back, imex_bt_feed; nested in
@@ -78,9 +78,9 @@ module timers
   &  '  IMEX corr pass 0',     '  IMEX corr pass 1',     '  IMEX fd_keep+fd_back',&
   &  '  IMEX bt_feed',         '  halo exch wait',       '  halo pack+unpack']
   real(kind=8) :: reg_t(nreg) = 0._8, reg_t0(nreg) = 0._8
-  real(kind=8) :: reg_n(nreg) = 0._8                 ! (SL_PBB) calls of each region
-  real(kind=8) :: reg_xt(nreg) = 0._8, reg_xn(nreg) = 0._8   ! (SL_PBB) exchange time and calls in each SL row
-  integer(kind=4) :: sl_stk(32) = 0  ! (SL_PBB) the SL rows running, innermost last
+  real(kind=8) :: reg_n(nreg) = 0._8                 ! calls of each region
+  real(kind=8) :: reg_xt(nreg) = 0._8, reg_xn(nreg) = 0._8   ! exchange time and calls in each SL row
+  integer(kind=4) :: sl_stk(32) = 0  ! the SL rows running, innermost last
   integer(kind=4) :: sl_nest = 0     ! > 0 while an SL row (26-62) runs: exchanges also go to row 29
   integer(kind=4) :: reg_ij(2) = -1   ! this rank's (inode, jnode), set by reg_set_node (sl_adv_init)
   public :: reg_tic, reg_toc, print_region_timers, reg_set_node
@@ -152,7 +152,7 @@ contains
     call mpi_reduce(reg_t, tmax, nreg, mpi_double_precision, mpi_max, 0, ocean_grid_comm, ierr)
     call mpi_reduce(reg_t, tsum, nreg, mpi_double_precision, mpi_sum, 0, ocean_grid_comm, ierr)
     call mpi_reduce(reg_t, tmin, nreg, mpi_double_precision, mpi_min, 0, ocean_grid_comm, ierr)
-    call mpi_reduce(reg_n, nmax, nreg, mpi_double_precision, mpi_max, 0, ocean_grid_comm, ierr)       ! (SL_PBB)
+    call mpi_reduce(reg_n, nmax, nreg, mpi_double_precision, mpi_max, 0, ocean_grid_comm, ierr)
     call mpi_reduce(reg_xt, xmax, nreg, mpi_double_precision, mpi_max, 0, ocean_grid_comm, ierr)
     call mpi_reduce(reg_xt, xsum, nreg, mpi_double_precision, mpi_sum, 0, ocean_grid_comm, ierr)
     call mpi_reduce(reg_xt, xmin, nreg, mpi_double_precision, mpi_min, 0, ocean_grid_comm, ierr)
@@ -161,7 +161,7 @@ contains
     call mpi_gather(reg_t, nreg, mpi_double_precision, tall, nreg, mpi_double_precision, 0, ocean_grid_comm, ierr)
     call mpi_gather(reg_ij, 2, mpi_integer, ijall, 2, mpi_integer, 0, ocean_grid_comm, ierr)
     if (mynode == 0) then
-      ! (SL_PBB, T1-T3) the step sum takes sl_filter and the housekeeping region too; four decimals; calls (max
+      ! the step sum takes sl_filter and the housekeeping region too; four decimals; calls (max
       ! rank, whole run and a step); the order: 1-15, 63, 64, then 16-62 and 65-70
       s115 = sum(tmax(1:15))
       stepsum = s115 + tmax(rg_filter) + tmax(rg_hkeep)

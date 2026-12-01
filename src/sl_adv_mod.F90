@@ -62,10 +62,10 @@ module sl_adv_mod
   real(kind=8), public, protected :: sl_c_hi = 0.9_8   ! c2d from which faces are fully swept
   real(kind=8), public, protected :: sl_cmax = 5._8    ! stop when the largest c2d exceeds it
   integer(kind=4), public, protected :: sl_diag = 0    ! 1: SL_DIAG line (shadow tracer constancy, budgets)
-  ! (SL_PORT1, O1) imex_igw's imex_diag_level (read_nml_sl_adv; -1 not set): sl_diag = 1 from level 2 on; the lines
+  ! imex_igw's imex_diag_level (read_nml_sl_adv; -1 not set): sl_diag = 1 from level 2 on; the lines
   ! without a switch of their own print from level 2 on (the SL line and SL_TRC from level 1 on)
   integer(kind=4) :: sl_dlev = -1
-  ! (SL_PORT1, O1 fix) sl_uv_vcol's two statistics blocks (dm_def, dm_v1) run at every diagnostics level: under
+  ! sl_uv_vcol's two statistics blocks (dm_def, dm_v1) run at every diagnostics level: under
   ! "sl_diag > 0" the u closure's round-off depended on sl_diag (ifx -O3, fp-model fast); with this flag, which is
   ! never changed, every level gets sl_diag 1's results bit for bit. Not a parameter, so the tests stay compiled
   integer(kind=4) :: sl_vstat = 1
@@ -236,7 +236,7 @@ contains
     use error_handling_mod, only: error_log
     use param, only: mynode
     use imex_igw, only: imex_on, imex_corr_adv, imex_corr_adv_vimp
-    use imex_igw, only: imex_diag_level         ! (SL_PORT1, O1)
+    use imex_igw, only: imex_diag_level
     implicit none
     integer(kind=4) :: namelist_unit, ios
     character(len=15) :: sr_name = "read_nml_sl_adv"
@@ -261,7 +261,7 @@ contains
       &info="sl_adv requires imex_igw = .true. (IMEX_IGW_SETTINGS)")
       return
     end if
-    if (imex_diag_level >= 0) then           ! (SL_PORT1, O1) the diagnostics level takes over sl_diag
+    if (imex_diag_level >= 0) then           ! the diagnostics level takes over sl_diag
       sl_dlev = imex_diag_level
       sl_diag = 0
       if (sl_dlev >= 2) sl_diag = 1
@@ -324,7 +324,7 @@ contains
 
 ! ----------------------------------------------------------------------
   pure logical function sl_dl(n)
-    ! (SL_PORT1, O1) a line (and the work that only feeds it) of diagnostics level n is on: imex_diag_level not set
+    ! a line (and the work that only feeds it) of diagnostics level n is on: imex_diag_level not set
     ! (as before) or at least n
     integer(kind=4), intent(in) :: n
     sl_dl = (sl_dlev < 0 .or. sl_dlev >= n)
@@ -598,7 +598,7 @@ contains
       sl_tref(:,:,:,1:iTandS) = t(:,:,:,nstp,1:iTandS)
       tref_set = .true.
     end if
-    if (sl_dl(1)) then                       ! (SL_PORT1, O1) the SL line's sums (lines only) from level 1 on
+    if (sl_dl(1)) then                       ! the SL line's sums (lines only) from level 1 on
       call mpi_allreduce(lsm, gsm, 9, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
     else
       gsm = 0._8
@@ -1910,7 +1910,7 @@ contains
       sl_eu = sl_eun ; sl_ev = sl_evn
     end if
     sl_hotprev = sl_anyhot
-    if (sl_diag == 0 .and. sl_dlev /= 1) return  ! (SL_PORT1, O1: level 1 has SL_TRC without sl_diag)
+    if (sl_diag == 0 .and. sl_dlev /= 1) return  ! level 1 has SL_TRC without sl_diag
     jp = min(iic, 2*ninfo) - 1
     ip = 1
     do while (ip < jp)
@@ -1948,7 +1948,7 @@ contains
       end do
     end if
     dg_sh = 0._8 ; dg_bud = 0._8 ; dg_edge = 0._8 ; dg_fb = 0._8 ; dg_czmax = 0._8 ; dg_czn = 0._8
-    if (sl_diag == 0) return                     ! (SL_PORT1, O1) level 1: SL_TRC only
+    if (sl_diag == 0) return                     ! level 1: SL_TRC only
     ! momentum: SL_MDIAG = step, most hot u- and v-cell faces, most sub-passes, most fallback faces (per
     ! step since the last line), budget residual of the swept-flux changes (u, v), largest u-cell
     ! continuity defect against the rho cells' in hot u-columns (stock, blended transports), the
@@ -2735,7 +2735,7 @@ contains
     use swept_flux_mod, only: subpass_crit, subpass_count
     use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_max, mpi_sum
     use error_handling_mod, only: error_log
-    use timers, only: reg_tic, reg_toc, rg_sl_mp1, rg_sl_mp2, rg_sl_mp3, rg_sl_mp4, rg_sl_mp5, rg_sl_mp6   ! (SL_PBB)
+    use timers, only: reg_tic, reg_toc, rg_sl_mp1, rg_sl_mp2, rg_sl_mp3, rg_sl_mp4, rg_sl_mp5, rg_sl_mp6
     implicit none
     integer(kind=4), intent(in) :: istr, iend, jstr, jend
     character(len=160) :: info
@@ -2752,7 +2752,7 @@ contains
       end if
       return
     end if
-    call reg_tic(rg_sl_mp1)                 ! (SL_PBB, T7) the blocks: weights, volumes, fallback, criterion, diag, departure
+    call reg_tic(rg_sl_mp1)                 ! the blocks: weights, volumes, fallback, criterion, diag, departure
     call sl_malloc(istr, iend, jstr, jend)
     if (.not. allocated(wtu)) then
       allocate(wtu(GLOBAL_2D_ARRAY,nz), wtv(GLOBAL_2D_ARRAY,nz), degu(GLOBAL_2D_ARRAY,nz), degv(GLOBAL_2D_ARRAY,nz))
@@ -3382,7 +3382,7 @@ contains
         qu = dtpp*(we_(k)-we_(k-1)+wi_(k)-wi_(k-1))/hzc(k)
         def = qu + dtpp*sl_dvu(i,j,k)/hzc(k) - 0.5_8*(qr0+qr1)
         if (sl_mvol == 1 .and. wmx(k) > 0._8) ru(i,j,k) = ru(i,j,k) + x(k)*hzc(k)*dlim(def)/dtpp
-        if (sl_vstat > 0) then       ! the residual the term cancels (stock and blended transports; O1 fix)
+        if (sl_vstat > 0) then       ! the residual the term cancels (stock and blended transports; every level)
           dm_def(1) = max(dm_def(1), abs(qu + dtpp*sl_dsu(i,j,k)/hzc(k) - 0.5_8*(qr0+qr1)))
           dm_def(2) = max(dm_def(2), abs(def))
         end if
@@ -3488,7 +3488,7 @@ contains
       integer(kind=4) :: kk
       do kk = 1, nz
         v1(kk) = hzc(kk) - dtpp*dv(kk)
-        if (sl_vstat > 0) then     ! (O1 fix) every level
+        if (sl_vstat > 0) then     ! every level
           dm_v1(2) = min(dm_v1(2), v1(kk)/hzc(kk))
           if (wx(kk) > 0._8) then
             dm_v1(1) = min(dm_v1(1), v1(kk)/hzc(kk))

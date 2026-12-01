@@ -1137,7 +1137,7 @@ contains
   end subroutine grow_buffers !]
 !--------------------------------------------------------
   subroutine pack_buffers(A,nxl,nyl,nzl) ![
-    use timers, only: reg_tic, reg_toc, rg_xpack   ! (SL_PBB, T3) packing timed
+    use timers, only: reg_tic, reg_toc, rg_xpack   ! packing timed
     implicit none
 
     !input/output
@@ -1213,7 +1213,7 @@ contains
   end subroutine pack_buffers !]
 !--------------------------------------------------------
   subroutine unpack_buffers(A,nxl,nyl,nzl) ![
-    use timers, only: reg_tic, reg_toc, rg_xpack   ! (SL_PBB, T3) unpacking timed
+    use timers, only: reg_tic, reg_toc, rg_xpack   ! unpacking timed
     implicit none
 
     !input/output
@@ -1316,7 +1316,7 @@ contains
   end subroutine unpack_buffers !]
 !--------------------------------------------------------
   subroutine mpi_buffer_exchange ![
-    use timers, only: reg_tic, reg_toc, rg_exchange, rg_xwait   ! (SL_PBB, T3: the wait timed apart)
+    use timers, only: reg_tic, reg_toc, rg_exchange, rg_xwait   ! the wait timed apart
     implicit none
 
     ! local

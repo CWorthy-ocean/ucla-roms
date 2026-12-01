@@ -146,14 +146,14 @@ module imex_igw
   integer(kind=4) :: imex_verbose = 0            ! 0 quiet, 1 solver statistics, 2 + true residual
                                                  ! (IMEX_PCHK), residual history (IMEX_RH) and max |dp|;
                                                  ! 0, 1 and 2 give the same results
-  ! (SL_PORT1, O1) imex_diag_level: one diagnostics level for IMEX, SL and the implicit free surface; when set
-  ! (0-3) it takes over imex_verbose, sl_diag and fs_verbose (SL_PRUNE.md sec. 5):
+  ! imex_diag_level: one diagnostics level for IMEX, SL and the implicit free surface; when set
+  ! (0-3) it takes over imex_verbose, sl_diag and fs_verbose:
   !   0  no per-step line from the three modules and no work that only feeds one (SL's shadow tracer, the filter's
   !      statistics, the line-only reductions); kept: the guards and their lines (sl_cmax, SL_MSUB_*, the unconverged
   !      count), the end-of-run totals and the timer tables;
   !   1  at the step line's cadence SL (hot faces, sub-passes), SL_TRC, 'IMEX it' (iterations, unconverged),
   !      IMEX_BREF_E and FS_SOLVE;
-  !   2  every line of imex_verbose = 1, sl_diag = 1, fs_verbose = 1 (the 3600 s goal runs' output);
+  !   2  every line of imex_verbose = 1, sl_diag = 1, fs_verbose = 1;
   !   3  2 with imex_verbose = 2 and fs_verbose = 2.
   ! Every level gives the same results. -1 (default): not set; imex_verbose, sl_diag and fs_verbose act as before.
   ! imex_dlev is the level in effect (2 when the key is not set: the lines without a switch print as before)
@@ -473,12 +473,11 @@ module imex_igw
   ! imex_corr_adv = 1 (imex_advb_save, imex_advb_rhs; allocated at first use): rho_b at level n (copied at
   ! the predictor solve), b* with halos, and the corrector's memory term dps - X
   real(kind=8), allocatable, dimension(:,:,:) :: advb_rn, advb_bs, advb_mem
-  ! (SL_PBB, the imex_verbose fix) advb_lstat: the run-time test of the IMEX_ADVB / IMEX_VIMP statistics inside the
+  ! advb_lstat: the run-time test of the IMEX_ADVB / IMEX_VIMP statistics inside the
   ! loops that form X (imex_advb_rhs_b, imex_advb_rhs_eos, imex_advb_rhs_eos_bt). It is never set, so those
   ! statements never run: with imex_verbose 2 taking them there, the loops' compiled arithmetic changed the results
-  ! at round-off (SL_PERF's p3v, p5v, p6v; SL_PORT1 O1's kind). The test is kept, not deleted, so that the loops
-  ! compile as on imex-sl-dev2 (imex_verbose 0 and 1 bit for bit with roms_dv_c2a); imex_advb_stats forms the
-  ! line's numbers after the loops instead
+  ! at round-off. The test is kept, not deleted, so that the loops compile as before (imex_verbose 0 and 1 bit
+  ! for bit); imex_advb_stats forms the line's numbers after the loops instead
   integer(kind=4) :: advb_lstat = 0
   real(kind=8), allocatable, dimension(:,:,:) :: wk_fu, wk_fv, wk_r0, wk_b, wk_dp
   ! Statistics since the last diagnostics line: solves, iterations (sum,
@@ -486,7 +485,7 @@ module imex_igw
   integer(kind=4) :: st_n(2) = 0, st_it(2) = 0, st_itmax(2) = 0, st_bad = 0
   real(kind=8) :: st_dp(2) = 0._8, st_du(2) = 0._8
   integer(kind=4) :: st_duloc(3,2) = 0            ! local (i,j,k) of st_du (imex_verbose >= 1)
-  ! (SL_PORT1, O1) the run's totals of st_n, st_it, st_bad (IMEX_STAT line at the end with imex_diag_level set)
+  ! the run's totals of st_n, st_it, st_bad (IMEX_STAT line at the end with imex_diag_level set)
   integer(kind=4) :: tot_n(2) = 0, tot_it(2) = 0, tot_bad = 0
   ! Setup levels: per run (geometry, above), per step (the operator and the Hz sums,
   ! computed at the first solve of a step and reused by the second: N2 is
@@ -588,7 +587,7 @@ module imex_igw
   real(kind=8), allocatable, dimension(:,:,:) :: ad_n2raw   ! N2 of b_ref before its floor (taper)
   real(kind=8) :: tmr(10) = 0._8, tlast = 0._8      ! cost breakdown (imex_tlap, imex_tm_print)
   ! fine cost breakdown (tq_start, tq_mark; IMEX_COST2 line at the end of the run)
-  ! (SL_PBB, T4) 36-44 split pcg_warm_ovh: the preconditioner build's switch histogram, column modes, K and mass
+  ! 36-44 split pcg_warm_ovh: the preconditioner build's switch histogram, column modes, K and mass
   ! part, probe and lines (pcm_build), the stage parts (pcm_stage), the FP64 and FP32 coefficient sets and the
   ! warm start's operator application (imex_stage_sf); pcg_warm_ovh keeps the rest
   integer(kind=4), parameter :: ntq = 44
@@ -600,8 +599,8 @@ module imex_igw
   &  'ptr_omega', 'shift_levels', 'obc_pre', 'pcg_exch', 'pcg_allred', 'pcg_op', 'pcg_pc', 'pcg_vec', 'corr_advb',&
   &  'bref_expo', 'bref_expo_red', 'pcm_hist', 'pcm_cmodes', 'pcm_kmass', 'pcm_probe', 'pcm_lines',&
   &  'pcm_stage', 'pf_setup8', 'pf_setup4', 'warm_op']
-  real(kind=8) :: pcm_napp = 0._8                 ! (SL_PBB, T4) the probe's operator applications (rank 0's count)
-  ! (SL_PBB, T8) per solve of imex_pcgf4: the iteration's alpha and beta (the Lanczos tridiagonal of the
+  real(kind=8) :: pcm_napp = 0._8                 ! the probe's operator applications (rank 0's count)
+  ! per solve of imex_pcgf4: the iteration's alpha and beta (the Lanczos tridiagonal of the
   ! preconditioned operator), cn_m of them; imex_solve_line prints its extreme eigenvalues (IMEX_COND)
   integer(kind=4), parameter :: cn_nmax = 256
   real(kind=8) :: cn_al(cn_nmax) = 0._8, cn_be(cn_nmax) = 0._8
@@ -976,7 +975,7 @@ contains
       write(info,'(A,I0,A)') 'imex_verbose = ', imex_verbose, ' must be 0, 1 or 2'
       call error_log%raise_global(context=context, info=trim(info))
     end if
-    if (imex_diag_level < -1 .or. imex_diag_level > 3) then      ! (SL_PORT1, O1)
+    if (imex_diag_level < -1 .or. imex_diag_level > 3) then
       write(info,'(A,I0,A)') 'imex_diag_level = ', imex_diag_level, ' must be -1 (not set), 0, 1, 2 or 3'
       call error_log%raise_global(context=context, info=trim(info))
     else if (imex_diag_level >= 0) then
@@ -1223,8 +1222,8 @@ contains
     use implicit_fs_mod, only: fs_diag_set
     implicit none
 
-    ! (SL_FIX9) here and not in check_settings: the IMPLICIT_FS group is read after IMEX_IGW_SETTINGS
-    if (imex_diag_level >= 0) call fs_diag_set(imex_diag_level)                           ! (SL_PORT1, O1)
+    ! here and not in check_settings: the IMPLICIT_FS group is read after IMEX_IGW_SETTINGS
+    if (imex_diag_level >= 0) call fs_diag_set(imex_diag_level)
     if (.not. allocated(pg_nm1_u)) then
       allocate( pg_nm1_u(GLOBAL_2D_ARRAY,nz) ); pg_nm1_u = 0._8
     end if
@@ -1815,7 +1814,7 @@ contains
 
   !----------------------------------------------------------------------
   subroutine imex_advb_stats(c1, rhob, loc, xm, xl)
-    ! (SL_PBB, the imex_verbose fix) imex_verbose >= 2, after the loops of imex_advb_rhs_b / _eos / _eos_bt: the
+    ! imex_verbose >= 2, after the loops of imex_advb_rhs_b / _eos / _eos_bt: the
     ! IMEX_ADVB line's sums over the active cells (NW^2, X^2, dps^2, count) and the largest |X| with its global
     ! cell, with X = dps - advb_mem (the vimp_col cells' X too) and NW = c1 ga (rho_b - rho_b^n) - dps (c1 = ad_n2c,
     ! or eos_c1s for the eos routines); in the loops' cell order (j, i, k). Reads only (diagnostics); its own
@@ -2018,7 +2017,7 @@ contains
             xc_cnt(2) = xc_cnt(2) + act(i,j)
           end if
           advb_mem(i,j,k) = dps(i,j,k) - x
-          if (advb_lstat >= 2 .and. act(i,j) > 0._8) then   ! (SL_PBB) never taken: see advb_lstat
+          if (advb_lstat >= 2 .and. act(i,j) > 0._8) then   ! never taken: see advb_lstat
             loc(1) = loc(1) + nw*nw ; loc(2) = loc(2) + x*x ; loc(3) = loc(3) + dps(i,j,k)**2
             loc(4) = loc(4) + 1._8
             if (abs(x) > xm) then
@@ -2031,7 +2030,7 @@ contains
       st = s0 ; s0 = s1 ; s1 = st
     enddo
     if (imex_verbose >= 2) then
-      call imex_advb_stats(ad_n2c, rhob, loc, xm, xl)  ! (SL_PBB) the line's statistics, after the loops that form X
+      call imex_advb_stats(ad_n2c, rhob, loc, xm, xl)  ! the line's statistics, after the loops that form X
       call mpi_allreduce(loc, glob, 4, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
       call mpi_allreduce(xm, xmg, 1, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
       glob(4) = max(glob(4), 1._8)
@@ -2097,7 +2096,7 @@ contains
         end if
         advb_mem(i,j,kk) = dps(i,j,kk) - xv
         nv = nv + act(i,j)
-        if (advb_lstat >= 2 .and. act(i,j) > 0._8) then   ! (SL_PBB) never taken: see advb_lstat
+        if (advb_lstat >= 2 .and. act(i,j) > 0._8) then   ! never taken: see advb_lstat
           loc(2) = loc(2) + xv*xv
           if (abs(xv) > xm) then
             xm = abs(xv) ; xl = [isw_corn + i, jsw_corn + j, kk]
@@ -2375,9 +2374,9 @@ contains
       i = 2*i
     enddo
     if (mod(iic, min(i, ninfo)) /= 0) return
-    tot_n = tot_n + st_n ; tot_it = tot_it + st_it ; tot_bad = tot_bad + st_bad   ! (SL_PORT1, O1) the run's totals
+    tot_n = tot_n + st_n ; tot_it = tot_it + st_it ; tot_bad = tot_bad + st_bad   ! the run's totals
     if (imex_verbose == 0) then                ! no reductions, statistics reset
-      ! (SL_PORT1, O1) the guard at level 0: unconverged solves (the same count on every rank) still get a line
+      ! the guard at level 0: unconverged solves (the same count on every rank) still get a line
       if (imex_diag_level == 0 .and. st_bad > 0 .and. mynode == 0) write(*,'(1x,A,I8,A,I4)') 'IMEX unconverged',&
       &  iic, ' solves since the last step line:', st_bad
       st_n = 0 ; st_it = 0 ; st_itmax = 0 ; st_bad = 0 ; st_dp = 0._8 ; st_du = 0._8 ; st_duloc = 0
@@ -2394,7 +2393,7 @@ contains
       &dble(st_it(1))/max(st_n(1),1), '/', st_itmax(1), ' corr', dble(st_it(2))/max(st_n(2),1),&
       &'/', st_itmax(2), '  max|du| pred, corr', glob(2), glob(4), '  unconverged', st_bad
     end if
-    if (imex_verbose >= 1 .and. imex_dlev >= 2) then   ! global (i,j,k) of max |du| per stage (SL_PORT1: level 2)
+    if (imex_verbose >= 1 .and. imex_dlev >= 2) then   ! global (i,j,k) of max |du| per stage (level 2)
       do is=1,2
         cand = huge(1)
         if (st_du(is) == glob(2*is)) cand = mynode
@@ -2586,7 +2585,7 @@ contains
     call tq_mark(26)
     if (iic == ntstart+ntimes-1) call imex_tm_print
     if (iic == ntstart+ntimes-1) call bre_line(3, 'run')   ! (IMEX_BREF_E: the run's largest exposure)
-    if (iic == ntstart+ntimes-1 .and. imex_diag_level >= 0 .and. mynode == 0)&   ! (SL_PORT1, O1) the run's totals
+    if (iic == ntstart+ntimes-1 .and. imex_diag_level >= 0 .and. mynode == 0)&   ! the run's totals
     &  write(*,'(1x,A,2(A,I7,A,F7.2),A,I6)') 'IMEX_STAT run:', ' predictor solves', tot_n(1),&
     &  ' mean its', dble(tot_it(1))/max(tot_n(1),1), ', corrector solves', tot_n(2), ' mean its',&
     &  dble(tot_it(2))/max(tot_n(2),1), ', unconverged', tot_bad
@@ -4060,7 +4059,7 @@ contains
     end if
     ! (3) no N2 floor here (b_ref stays the smoothed reference; the floor acts on
     ! the operator's vertical coefficients, imex_cz_split and imex_eta_setup)
-    if (imex_verbose >= 1 .and. imex_dlev >= 2) then    ! (SL_PORT1, O1: IMEX_BGRAD's copy from level 2 on)
+    if (imex_verbose >= 1 .and. imex_dlev >= 2) then    ! IMEX_BGRAD's copy from level 2 on
       if (.not. allocated(bsm)) allocate( bsm(GLOBAL_2D_ARRAY,nz) )
       bsm = ad_bb
     end if
@@ -5762,7 +5761,7 @@ contains
       enddo
       if (pcm_nbuild > 0) write(*,'(1x,A,I7,A,F8.2,A,F9.3)') 'IMEX_COST3 preconditioner builds', pcm_nbuild,&
       &  ', probe applications per build', pcm_napp/real(pcm_nbuild,8), ', probe ms per build (max rank)',&
-      &  1.e3_8*gq(39)/real(pcm_nbuild,8)                ! (SL_PBB, T4)
+      &  1.e3_8*gq(39)/real(pcm_nbuild,8)
     end if
     if (pcm_on) call pcm_tm_print
   end subroutine imex_tm_print
@@ -6033,7 +6032,7 @@ contains
       if (bre_dem) age = bre_dage
       write(what,'(A,A,A,F7.2,A)') 'rebuild (', trim(merge('demand ', 'cadence', bre_dem)), ') at b_ref age',&
       &dble(age)*dt/3600._8, ' h; since the last rebuild'
-      if (imex_dlev >= 2) call bre_line(2, trim(what))   ! (SL_PORT1, O1) the rebuild line from level 2 on
+      if (imex_dlev >= 2) call bre_line(2, trim(what))   ! the rebuild line from level 2 on
     end if
     bre_dem = .false. ; bre_tv(2) = -huge(1._8) ; bre_tl(:,2) = -huge(1._8)
   end subroutine bre_rebuild_line
@@ -7132,7 +7131,7 @@ contains
       integer(kind=4) :: qmode
       logical :: mom, bfx
       real(kind=8) :: pq, t0
-      call tq_mark(16)                                    ! (SL_PBB, T4) up to here pcg_warm_ovh, as before
+      call tq_mark(16)                                    !up to here pcg_warm_ovh, as before
       if (pcm_on) call pcm_setup(stage, c2, hv, ru, rv)   ! imex_pc = 'modes' (before the d_K reciprocal)
       if (pf_prec == 8 .or. pf_chk) call imex_pf_setup8(stage, c2, hv)
       call tq_mark(42)
@@ -7152,7 +7151,7 @@ contains
         end if
         op_tapply = op_tapply + (mpi_wtime() - t0) ; op_napply = op_napply + 1._8
       end if
-      call tq_mark(44)                                    ! (SL_PBB, T4) the warm start's application
+      call tq_mark(44)                                    !the warm start's application
       if (.not. warm) ps_h(:,:,:,sl,stage) = 0._8
       call tq_mark(16)
       mom = (stage == 2)
@@ -7694,7 +7693,7 @@ contains
       call pcm_stage(stage, c2, hv)
       pcm_sver(stage) = pcm_ver ; pcm_sc2(stage) = c2
     end if
-    call tq_mark(41)                               ! (SL_PBB, T4) the stage parts
+    call tq_mark(41)                               !the stage parts
   end subroutine pcm_setup
 
   !----------------------------------------------------------------------
@@ -7825,7 +7824,7 @@ contains
     &                  hist(nhb,4), ghist(nhb,4), ntot, acc, kold
     logical :: ok, smod
     t0 = mpi_wtime()
-    call tq_mark(16)                               ! (SL_PBB, T4) up to here pcg_warm_ovh, as before
+    call tq_mark(16)                               !up to here pcg_warm_ovh, as before
     if (.not. allocated(pcm_phi)) call pcm_alloc
     kold = pcm_k
     pcm_phi = 0._8 ; pcm_act = 0._8 ; pcm_cm = 0._8 ; pcm_ci = 0._8 ; pcm_cb = 0._8
@@ -7867,7 +7866,7 @@ contains
         return
       end if
     end if
-    call tq_mark(36)                               ! (SL_PBB, T4) the switch histogram
+    call tq_mark(36)                               !the switch histogram
     do j=jb0,jb1
       do i=ib0,ib1
         if (act(i,j) <= 0._8) cycle
@@ -7928,7 +7927,7 @@ contains
         enddo
       enddo
     enddo
-    call tq_mark(37)                               ! (SL_PBB, T4) the column modes
+    call tq_mark(37)                               !the column modes
     ! K: medians of the mode Courant numbers (global histograms)
     call mpi_allreduce(hist, ghist, nhb*4, mpi_integer, mpi_sum, ocean_grid_comm, ierr)
     med = 0._8
@@ -7980,7 +7979,7 @@ contains
       enddo
       if (allocated(pcm_phi4)) pcm_phi4(:,:,:,m) = real(pcm_phi(:,:,:,m), 4)
     enddo
-    call tq_mark(38)                               ! (SL_PBB, T4) K, the modes' exchange, activity and mass part
+    call tq_mark(38)                               !K, the modes' exchange, activity and mass part
     ! probing (imex_pf_op8 mode 0 with its FP64 coefficient set: rczk = -act/n2k with halos, wr = W/n2c): colour
     ! c's columns of mode m; at a column of colour col the stencil member of colour c is offset o = (c - col) mod 5:
     ! 0 centre, 1 east (i+1), 2 north (j+1), 3 south, 4 west
@@ -8033,13 +8032,13 @@ contains
         call exchange_xxx(pcm_ci(:,:,2,m), pcm_ci(:,:,3,m))   ! east, north couplings of the halo columns
       enddo
       deallocate(rcz, wrz)
-      pcm_napp = pcm_napp + real(pcm_k*5*merge(2, 1, smod), 8)   ! (SL_PBB, T4) the probe's applications
+      pcm_napp = pcm_napp + real(pcm_k*5*merge(2, 1, smod), 8)   !the probe's applications
     end if
-    call tq_mark(39)                               ! (SL_PBB, T4) the probe
+    call tq_mark(39)                               !the probe
     pcm_nbuild = pcm_nbuild + 1
     pcm_tbuild = mpi_wtime() - t0
     ! (collective) the build line: K, the median and maximum mode Courant numbers (theta_c dt c_m max(pm, pn))^2
-    if (imex_dlev < 2) then                   ! (SL_PORT1, O1) the lines and their reductions from level 2 on
+    if (imex_dlev < 2) then                   ! the lines and their reductions from level 2 on
       call tq_mark(40)
       return
     end if
@@ -8054,7 +8053,7 @@ contains
     if (mynode == 0) write(*,'(1x,A,I7,A,I6,A,I8,A,F9.2,A,A)') 'IMEX_PCM', iic, ' modes not converged',&
     &  gcnt(1), ', dropped (column, mode)', gcnt(2), ', build', 1.e3_8*s1, ' ms (max rank)',&
     &  merge(' -> Jacobi (no mode fast enough)', '                                ', pcm_k == 0)
-    call tq_mark(40)                               ! (SL_PBB, T4) the lines
+    call tq_mark(40)                               !the lines
   end subroutine pcm_build
 
   !----------------------------------------------------------------------
@@ -9526,7 +9525,7 @@ contains
     integer(kind=4) :: i, j, k, it, ierr, mode
     logical :: broke, pend
     broke = .false. ; pend = .false.
-    cn_m = 0                                      ! (SL_PBB, T8)
+    cn_m = 0
     rp1 = 1._8 ; rp2 = 1._8                       ! 'modes': the last two relative residuals (early test)
     pr = .false.
     if (present(pre)) pr = pre
@@ -9613,7 +9612,7 @@ contains
         exit
       end if
       alpha = rho/pqg
-      cn_m = min(it, cn_nmax) ; cn_al(cn_m) = alpha   ! (SL_PBB, T8) the Lanczos coefficients (no communication)
+      cn_m = min(it, cn_nmax) ; cn_al(cn_m) = alpha   ! the Lanczos coefficients (no communication)
       t0 = mpi_wtime()
       call imex_pf_up4(alpha, wk_r, pf_q4, pf_dinv4(:,:,:,stage), pf_z4, loc(1))
       pc_tapply = pc_tapply + (mpi_wtime() - t0) ; pc_napply = pc_napply + 1._8
@@ -9674,7 +9673,7 @@ contains
       if (resid <= tole) exit
       rp2 = rp1 ; rp1 = resid
       beta = glob(1)/rho
-      cn_be(cn_m) = beta                          ! (SL_PBB, T8)
+      cn_be(cn_m) = beta
       rho = glob(1)
     enddo
     sf_alpha = alpha ; sf_pend = pend
@@ -10786,7 +10785,7 @@ contains
     &1.e3_8*(op_tapply-sv_t(1))/max(no,1._8), ' pc n,ms', nint(np),&
     &1.e3_8*((pc_tapply-sv_t(3)) - (cb_tbuild-sv_t(5)))/max(np,1._8),&
     &' col build[ms]', 1.e3_8*(cb_tbuild-sv_t(5))
-    ! (SL_PBB, T8) the IMEX_COND line (rank 0, after a solve of imex_pcgf4): the extreme eigenvalues of the solve's
+    ! the IMEX_COND line (rank 0, after a solve of imex_pcgf4): the extreme eigenvalues of the solve's
     ! Lanczos tridiagonal (from its alpha, beta: no communication), estimates of those of the preconditioned
     ! operator, and their ratio, the condition number estimate
     if (mynode == 0 .and. cn_m > 0) then
