@@ -41,6 +41,7 @@ contains
     &nf90_open
     use nc_read_write, only: ncread
     use roms_read_write, only: inifile, frc_restart_exact
+    use roms_read_write, only: frc_rst_get
     use grid, only:&
     &riv_umask, riv_vmask, rmask, umask, vmask
     use dimensions, only: i0, i1, j0, j1, nz, x_,x0,x1,y_,y0,y1
@@ -595,6 +596,7 @@ contains
 
     if (calc_pflx) call get_init_slow(ncid,record,tindx)
     if (apply_sponge_tune)   call get_init_ub(ncid,record)
+    call frc_rst_get(ncid, record, tindx)      ! the forcing record pairs held (exact restart)
 
 ! Close input NetCDF file and  write greeting message depending
 ! on the the type of initial/restart procedure performed above.
