@@ -60,8 +60,8 @@ contains
     &dxdyi_u, dxdyi_v
     use ext_copy_prv2shr_mod, only: ext_copy_prv2shr_2d_tile
     use sl_adv_mod, only: sl_adv, sl_uv_pred, sl_t_pred, sl_t_pred_add,&
-    &sl_madv, sl_diag, sl_madv_stat, sl_madv_line,&   ! (SL_MADV) key sl_madv
-    &sl_plim_on, sl_pfct_h, sl_pfct_v, sl_pfct_apply   ! (SL_PLIM) the bounded tracer predictor: A2 (with sl_adv)
+    &sl_madv, sl_diag, sl_madv_stat, sl_madv_line,&   ! key sl_madv
+    &sl_plim_on, sl_pfct_h, sl_pfct_v, sl_pfct_apply   ! the bounded tracer predictor, sl_plim 2 (with sl_adv)
     use t3dbc_mod, only: t3dbc_tile
     use u3dbc_mod, only: u3dbc_tile
     use v3dbc_mod, only: v3dbc_tile
@@ -95,7 +95,7 @@ contains
     integer(kind=4) indx, itrc, iAkt
     integer(kind=4) ipass, npass
     logical do_t, do_uv   ! this pass advances the tracers, the momentum
-    ! (SL_MADV, tree fd6; SL_UPSTREAM.md sec. 5.2) key sl_madv 1: the momentum's implicit vertical advection in
+    ! key sl_madv 1: the momentum's implicit vertical advection in
     ! advective form (mpo); mE = WC(k-1) - WC(k) of the row; the SL_MADV line's statistics with sl_diag > 0 (mdg):
     ! mdx/mdc the largest Dm, the largest non-flux-form increment, the largest row-sum error (and the row's
     ! diagonal / Hz_f at it), mdn the face-levels with |Dm| > 0.5
@@ -183,7 +183,7 @@ contains
         ! horizontal fluxes. Also
 # include "compute_horiz_tracer_fluxes.h"
 !! river included in above include file
-        ! (SL_PLIM, A2) the low-order fluxes in FX, FE, the antidiffusive rest kept; bounds before t(indx) is overwritten
+        ! (sl_plim 2) the low-order fluxes in FX, FE, the antidiffusive rest kept; bounds before t(indx) is overwritten
         if (sl_plim_on) call sl_pfct_h(k, itrc, FX, FE, cf_stp, cf_bak, istr, iend, jstr, jend)
         ! swept-volume advection: the tracer predictor's change in the swept cells (added after the update)
         if (sl_adv) call sl_t_pred(k, itrc, FX, FE, Hz_bak, dtau, cf_stp, cf_bak, istr, iend, jstr, jend)
@@ -238,9 +238,9 @@ contains
 ! monotonicity constraint; linear interpolation is considered obsolete,
 ! but the code is retained for reference].
 
-    ! (SL_PLIM, A2: sl_plim = 2) the explicit vertical stage of every row first, with the low-order fluxes (the rest
+    ! (sl_plim = 2) the explicit vertical stage of every row first, with the low-order fluxes (the rest
     ! kept); then the limiter, which needs the neighbouring rows and one exchange; the row loop below then skips
-    ! that stage (SL_PFCT.md sec. 8.2; F3's pattern in step3d_t)
+    ! that stage (the pattern of sl_ctr_fct in step3d_t)
     if (do_t .and. sl_plim_on) then
       do j=jstr,jend
         do itrc=1,nt_step
@@ -261,7 +261,7 @@ contains
       if (do_t) then
 
       do itrc=1,nt_step
-        if (.not. sl_plim_on) then   ! (SL_PLIM, A2: done above)
+        if (.not. sl_plim_on) then   ! (sl_plim 2: done above)
 # include "compute_vert_tracer_fluxes.h"
 
         do k=1,nz
@@ -514,7 +514,7 @@ contains
         &-CF(i,1)*(FC(i,1)-min(WC(i,1),0._8))&
         &)
       enddo
-      else   ! (SL_MADV) advective form: row k's diagonal + mE, right-hand side + mE u(nstp), mE = WC(k-1) - WC(k)
+      else   ! advective form: row k's diagonal + mE, right-hand side + mE u(nstp), mE = WC(k-1) - WC(k)
       do i=istrU,iend
         FC(i,nz-1)= 2._8*dtau*(Akv(i,j,nz-1)+Akv(i-1,j,nz-1))&
         &/( Hz_fwd(i,j,nz  )+Hz_fwd(i-1,j,nz  )&
@@ -561,13 +561,13 @@ contains
         &-CF(i,1)*(FC(i,1)-min(WC(i,1),0._8))&
         &+mE )
       enddo
-      endif  ! (SL_MADV)
+      endif  ! key sl_madv
       do k=2,nz,+1          !--> backsubstitution
         do i=istrU,iend
           u(i,j,k,nnew)=DC(i,k) +CF(i,k-1)*u(i,j,k-1,nnew)
         enddo
       enddo
-      if (mdg) then   ! (SL_MADV) the SL_MADV line's statistics of the u rows (reads only)
+      if (mdg) then   ! the SL_MADV line's statistics of the u rows (reads only)
         do k=1,nz
           do i=istrU,iend
             if (umask(i,j) < 0.5_8) cycle
@@ -641,7 +641,7 @@ contains
           &-CF(i,1)*(FC(i,1)-min(WC(i,1),0._8))&
           &)
         enddo
-        else   ! (SL_MADV) advective form, as for u
+        else   ! advective form, as for u
         do i=istr,iend
           FC(i,nz-1)= 2._8*dtau*(Akv(i,j,nz-1)+Akv(i,j-1,nz-1))&
           &/( Hz_fwd(i,j,nz  )+Hz_fwd(i,j-1,nz  )&
@@ -688,13 +688,13 @@ contains
           &-CF(i,1)*(FC(i,1)-min(WC(i,1),0._8))&
           &+mE )
         enddo
-        endif  ! (SL_MADV)
+        endif  ! key sl_madv
         do k=2,nz,+1          !--> backsubstitution
           do i=istr,iend
             v(i,j,k,nnew)=DC(i,k) +CF(i,k-1)*v(i,j,k-1,nnew)
           enddo
         enddo
-        if (mdg) then   ! (SL_MADV) the SL_MADV line's statistics of the v rows (reads only)
+        if (mdg) then   ! the SL_MADV line's statistics of the v rows (reads only)
           do k=1,nz
             do i=istr,iend
               if (vmask(i,j) < 0.5_8) cycle
@@ -718,7 +718,7 @@ contains
     !! velocities are now in m/s
 
     if (do_uv) then
-    if (imex_on .and. mdg) call sl_madv_line(1, mdx, mdc, mdn)   ! (SL_MADV) the predictor's SL_MADV line
+    if (imex_on .and. mdg) call sl_madv_line(1, mdx, mdc, mdn)   ! the predictor's SL_MADV line
     if (imex_on) call imex_solve_stage(imex_stage_pred, dtau, cf_bak)   ! elliptic correction of u*, v*
     if (river_source) then
       do iface=1,nriv_u

@@ -83,77 +83,76 @@ module sl_adv_mod
   ! the tracers of the dynamics step. The stock predictor amplifies grid-scale velocity 1.2 to 2.2 times at
   ! c2d 2 (a sign-flipping mode of u* that stopped a Gulf of Mexico nest at 1800 s).
   integer(kind=4), public, protected :: sl_pred = 2
-  ! (SL_FILT) sl_filt = 1: at the end of the step (main, after step3d_t and t3dmix, before rho_eos(nnew)) two
+  ! sl_filt = 1: at the end of the step (main, after step3d_t and t3dmix, before rho_eos(nnew)) two
   ! explicit passes of q <- q - Lk(Lk q) on u, v, T and S, Lw = div(w grad) in flux form with SL's face weights w of
   ! the step (sl_wu, sl_wv; momentum: mwux .. mwvy), so it acts only across hot faces, and Lk the operator Lw with
   ! every face's conductance times sqrt(k_f) (symmetric, flux form); land and physical-edge faces closed; u, v keep
-  ! their depth integrals (sl_filter). (SL_NU4, law 2; laws 0 and 1 of the test rounds are not carried) the per-step
+  ! their depth integrals (sl_filter). (law 2) the per-step
   ! coefficient of a face is
   !     k_f = min(sl_filt_kmax, sl_filt_beta max(0, c_f - sl_filt_cstar)),  c_f = sl_filt_uref dt / dx_f
   ! (dx_f the face's own spacing across it, from pm, pn; momentum faces take the larger of the two tracer faces whose
   ! weights make theirs, as mwux .. mwvy do): uniform on a uniform grid and constant in time, i.e. a law in dt and dx
   ! only: nu4_f = 2 k_f dx^4 / dt = 2 beta (uref dx^3 - cstar dx^4 / dt) above dt* = cstar dx/uref, 0 below.
-  ! sl_filt_uref: the speed of the flow whose swept step needs F (N6: 1.512 m/s, SL_NU4.md sec. 4).
+  ! sl_filt_uref: the speed of the flow whose swept step needs F (1.512 m/s on our steepest test domain).
   integer(kind=4), public, protected :: sl_filt = 0
   real(kind=8), public, protected :: sl_filt_uref = 1.512_8
   real(kind=8), public, protected :: sl_filt_beta = 0.058_8
   real(kind=8), public, protected :: sl_filt_cstar = 2.18_8
   real(kind=8), public, protected :: sl_filt_kmax = 1._8/32._8
-  ! (test key, SL_EDGE) sl_edge_fix = 1: the vertical carry of e^n in sl_vflux (the T, S carry Gd of the next step) takes
+  ! sl_edge_fix = 1: the vertical carry of e^n in sl_vflux (the T, S carry Gd of the next step) takes
   ! its pseudo-density (Hz^n e^n + Gd_h)/v1 only where its pseudo-volume v1 = Hz^n - dt pm pn div(w F) is at least
   ! sl_v1min of the cell, as the scheme's other pseudo-densities do; elsewhere v1 = Hz^n (the plain e^n + Gd_h/Hz^n).
-  ! With partial weights (a stock inflow face, a swept outflow face) v1 can vanish: B3's step 536 had v1 = 3e-5 Hz^n.
+  ! With partial weights (a stock inflow face, a swept outflow face) v1 can vanish (3e-5 Hz^n was seen in a test run).
   ! 0: unguarded (as before)
   integer(kind=4), public, protected :: sl_edge_fix = 0
-  ! (test key, SL_VSTEP) the near-degenerate fallback's upper constant (c2d above it: a flagged face goes back to
+  ! the near-degenerate fallback's upper constant (c2d above it: a flagged face goes back to
   ! stock); default the parameter's former value 3.5
   real(kind=8), public, protected :: sl_ckeep_t = 3.5_8
-  ! (test keys, SL_VSTEP) sl_box = 1: a box dump (stream files slbox_r<rank>.bin in the run directory) of global
+  ! (diagnosis) sl_box = 1: a box dump (stream files slbox_r<rank>.bin in the run directory) of global
   ! columns sl_box_i +- sl_box_hw, sl_box_j +- sl_box_hw, levels sl_box_k0..sl_box_k1, steps sl_box_s0..sl_box_s1
-  ! (format of tree d2's dump: int32 header 7341, step, fid, box 1, gi0, gi1, gj0, gj1, k0, k1, then float64 a(i,j,k))
+  ! (format: int32 header 7341, step, fid, box 1, gi0, gi1, gj0, gj1, k0, k1, then float64 a(i,j,k))
   integer(kind=4), public, protected :: sl_box = 0, sl_box_i = 64, sl_box_j = 26, sl_box_hw = 8
   integer(kind=4), public, protected :: sl_box_k0 = 44, sl_box_k1 = 50, sl_box_s0 = 0, sl_box_s1 = 2000000000
-  ! (test keys, SL_OBC) the explicit lateral tracer mixing t3dmix (TS_DIF2; the sponge's v_sponge_trc band, which
+  ! sl_tmix_dcap: the explicit lateral tracer mixing t3dmix (TS_DIF2; the sponge's v_sponge_trc band, which
   ! reaches diffusion numbers diff2 dt max(pm, pn)^2 of 0.19-0.24 at the open edges at long steps) with each step's
   ! largest diffusion number held at or below sl_tmix_dcap (> 0; 0 = off, as before): n = ceiling(dn_max /
   ! sl_tmix_dcap) passes of t3dmix with dt/n, each from the previous pass's tracers (exchanged), so the step's
   ! diffusion is the requested one without the forward step's overshoot (needs t3dmix to mix t^n+1 in place, IMEX
-  ! imex_mix_split = 2; otherwise one pass). (The test rounds' flux-cap form, sl_tmix_mode = 2, is not carried.)
+  ! imex_mix_split = 2; otherwise one pass).
   ! dn_max is the global largest diff2 dt max(pm, pn)^2 over the wet cells and tracers (set once). Flux form
   ! (content kept, a uniform field stays uniform). With sl_diag > 0 an SL_TMIX line per step.
   real(kind=8), public, protected :: sl_tmix_dcap = 0._8
-  ! (test keys, SL_LAW5, tree k1)
   ! sl_cor_mask = 1: sl_uv_cor multiplies its working copies sl_zu, sl_zv of u, v(nnew)/Hz by umask, vmask, so the
   !   Coriolis averages coru, corv of the hot (wet) faces do not read the land faces' unmasked step3d_uv1 values
-  !   (SL_VCORNER.md sec. 2: up to 1.08 m/s at N6's south-east corner at 2200 s). 0: as before.
+  !   (up to 1.08 m/s at a domain corner in a test run). 0: as before.
   ! With sl_diag > 0 an SL_VPASS line per step (sl_x_prep): fully swept cells (all four face weights 1) with the key's
   !   cz above 0.5, 1, 2, 4, the sum over those above 0.5 of ceil(cz / 0.5), the same sum on the busiest rank, hot
   !   columns, hot columns with such a cell; a cell's cz is the larger of its two interfaces'.
   integer(kind=4), public, protected :: sl_cor_mask = 0
-  ! (SL_MSUB, tree k2; ported to fd3, SL_KEY11) sl_msubmax: the most swept sub-passes a level may take (tracers or
+  ! sl_msubmax: the most swept sub-passes a level may take (tracers or
   ! momentum); a level that needs more stops the run, naming the cell (sl_subpasses, sl_uv_prep_tile). Was a
   ! parameter (16); now a key of SL_ADV_SETTINGS, default 16, at least 1. What a correct count can reach: see the
   ! comment above sl_cstock.
   integer(kind=4), public, protected :: sl_msubmax = 16
   namelist /SL_ADV_SETTINGS/ sl_msubmax
-  ! (test key, SL_DDAMP, tree fd4; SL_DRAIN.md sec. 5.8 item 2, rank 1a) sl_tfloor = 1: with the weights frozen (the
-  ! sl_ctr keys that call sl_ctr_guard in place of the second sl_cfallback: 1, 3, 7, 11) every level takes
+  ! sl_tfloor = 1: with the weights frozen (sl_ctr 11, which calls sl_ctr_guard in place of the second
+  ! sl_cfallback) every level takes
   ! the floor sl_vfloor in the T, S call (sl_t_prep: sl_keept true before its sl_subpasses; the criterion and the
-  ! sweeps of step3d_t), in place of 1e-3 on levels without a kept face. 0: as fd3.
+  ! sweeps of step3d_t), in place of 1e-3 on levels without a kept face. 0: off.
   integer(kind=4), public, protected :: sl_tfloor = 0
   namelist /SL_ADV_SETTINGS/ sl_tfloor
-  ! (test key, SL_MADV, tree fd6; SL_UPSTREAM.md sec. 5.2, rank 1) sl_madv: the momentum's implicit vertical advection
+  ! sl_madv: the momentum's implicit vertical advection
   ! in advective form. In each tridiagonal of the momentum step (pre_step3d's u, v and step3d_uv1's u, v) row k's
   ! diagonal takes + E_k and its right-hand side + E_k u_ref,k, E_k = WC_k-1 - WC_k (WC the implicit vertical
   ! transport of the face column over the stage, WC_0 = WC_nz = 0), u_ref = u(nstp) in the predictor and u(nrhs) in
   ! the corrector (the level whose flux the explicit horizontal advection took). Every row then sums to Hz_f (plus
   ! the drag at k = 1): a depth-uniform acceleration has gain 1. 0: off (the old statements, untouched); 1: both
-  ! stages (the test rounds' one-stage values 2, 3 are not carried). With sl_diag > 0 an SL_MADV line
+  ! stages. With sl_diag > 0 an SL_MADV line
   ! per step and stage where it is on (sl_madv_line).
   integer(kind=4), public, protected :: sl_madv = 0
   namelist /SL_ADV_SETTINGS/ sl_madv
   namelist /SL_ADV_SETTINGS/ sl_cor_mask
-  ! (test key, SL_FIXA, tree fa1; SL_VPREV.md sec. 7.2, fix A) sl_ctr: the tracer step takes the transports of the
+  ! sl_ctr: the tracer step takes the transports of the
   ! corrector's solve (FlxU, FlxV, We, Wi as imex_advb_rhs and the X routine read them,
   ! kept after sl_ts_prep: sl_ctr_keep), the first sl_cfallback's weights (the second call is skipped; only its
   ! sl_cmax guard is kept: sl_ctr_guard), and adds the transport difference dF = F2 - F1 (final less kept) times
@@ -161,32 +160,32 @@ module sl_adv_mod
   ! sl_ctr_v after the explicit vertical fluxes, before the implicit step, which runs with the kept Wi). The kept
   ! transports are swapped in around step3d_t and the final ones put back after it (sl_ctr_swap). Face values: the
   ! operator's (imex_bcoef: centred 4th-order cu, cv and the thickness-aware C4 interface value cz of t_vadv_c4).
-  ! Values: 11 (key 11, below; the only value carried besides 0); 0: off. An SL_CTR line every step (sl_ctr_stats).
+  ! Values: 11 (below); 0: off. An SL_CTR line every step (sl_ctr_stats).
   integer(kind=4), public, protected :: sl_ctr = 0
   namelist /SL_ADV_SETTINGS/ sl_ctr
-  ! (SL_FIXA) the kept transports (ctr_f*, ctr_w*), the final ones during step3d_t (ctr_s*), the difference
+  ! the kept transports (ctr_f*, ctr_w*), the final ones during step3d_t (ctr_s*), the difference
   ! dF, dW = (We + Wi) final less kept (ctr_du, ctr_dv, ctr_dw; with halos as FlxU, We)
   real(kind=8), allocatable, dimension(:,:,:) :: ctr_fu, ctr_fv, ctr_we, ctr_wi, ctr_su, ctr_sv, ctr_swe,&
   &                                              ctr_swi, ctr_du, ctr_dv, ctr_dw
-  ! (SL_FIXD, deviation) sl_ctr 7 = 1 with the hot columns' pseudo-volume made consistent with the
+  ! (deviation) The hot columns' pseudo-volume made consistent with the
   ! content: sl_ctr_h adds dF's flux to t(nnew) before sl_vflux, whose pseudo-density divides that content by
-  ! Hz^n - dt pm pn div_h(F1) (fa1, keys 1, 3). With sl_ctr_pv the divisor also takes div_h(dF) on the wet faces
+  ! Hz^n - dt pm pn div_h(F1). With sl_ctr_pv the divisor also takes div_h(dF) on the wet faces
   ! (ctr_pvd), in the tracers' and the shadow tracer's pseudo-density (sl_vflux), and the shadow's
   ! horizontal content takes dF too (sl_ctr_h), so that SL_DIAG's shadow tests the chain with the difference flux
   logical, public, protected :: sl_ctr_pv = .false.
-  ! (test key value, SL_KEY11, tree fd3; SL_VPREV.md sec. 12.6, key 11) sl_ctr 11 = key 7 (fix A corrected: the
-  ! explicit centred difference fluxes sl_ctr_h, sl_ctr_v, the pseudo-volume with div_h(dF), sl_ctr_pv) with the
+  ! sl_ctr 11: the explicit centred difference fluxes sl_ctr_h, sl_ctr_v and the pseudo-volume with div_h(dF)
+  ! (sl_ctr_pv), with the
   ! difference first passed through the scaling s per face column (sl_ctr_scale, at sl_ctr_swap(1)): s = 0 on a wet
   ! face with a cell within sl_ctr_eb cells of an open edge (bre_edge's rule; 0 = no band), else s = min(1,
   ! sl_ctr_ch / C), C the largest dt pm pn |dF| / min(Hz) of the face's levels: the share 1 - s of dF goes back to
   ! the kept transports, omega remakes the kept We, Wi in the touched columns, and dW is formed from the final
-  ! arrays after that, so key 7's fluxes act on the scaled difference.
+  ! arrays after that, so the difference fluxes act on the scaled difference.
   ! sl_ctr_sc = the scaling is on (11); its counts are printed in the SL_CTRS line (sl_ctr_sline)
   logical, public, protected :: sl_ctr_sc = .false.
   real(kind=8), public, protected :: sl_ctr_ch = 0.5_8
   integer(kind=4), public, protected :: sl_ctr_eb = 2
   namelist /SL_ADV_SETTINGS/ sl_ctr_ch, sl_ctr_eb
-  ! (test key, SL_FD12C, tree fd12c; SL_N6SL.md sec. 5, F3) sl_ctr_cv: key 11's explicit vertical difference flux dW
+  ! sl_ctr_cv: sl_ctr 11's explicit vertical difference flux dW
   ! capped at the Courant number sl_ctr_cv per interface (sl_ctr_cvcap, called from sl_ctr_swap(1) after dW is formed
   ! and before the swap): c = dt pm pn |dW| / min(Hz(k), Hz(k+1)) (Hz^n+1, as sl_ctr_stats); where c > sl_ctr_cv,
   ! r = sl_ctr_cv / c, ctr_wi += (1 - r) dW, dW := r dW, so the excess is carried by the kept implicit Wi. Default
@@ -196,8 +195,8 @@ module sl_adv_mod
   real(kind=8), public, protected :: sl_ctr_cv = 1.d30
   namelist /SL_ADV_SETTINGS/ sl_ctr_cv
   real(kind=8) :: cv_n = 0._8, cv_pre(2) = 0._8, cv_post = 0._8
-  ! (SL_K11FIX; SL_N2N6.md sec. 2.6, F3) the flux-corrected (Zalesak) limiter of key 11's added tracer fluxes, the
-  ! part of value 2 below (F3's own value 1, key 11's fluxes alone, is not carried). Each added flux, dF Tc
+  ! sl_ctr_fct: the flux-corrected (Zalesak) limiter of sl_ctr 11's added tracer fluxes, the
+  ! part of value 2 below. Each added flux, dF Tc
   ! (sl_ctr_h's centred C4 value of T*) and dW Tz (sl_ctr_v's C4 value of T*), is split into a low-order part dF Tu
   ! with the upwind value Tu of S^n = t(nstp), applied in place (sl_ctr_hf, sl_ctr_vf), and the antidiffusive rest
   ! A = dF (Tc - Tu), kept (fct_ax, fct_ay, fct_az). After step3d_t's explicit vertical stage, before the surface
@@ -210,12 +209,12 @@ module sl_adv_mod
   namelist /SL_ADV_SETTINGS/ sl_ctr_fct
   real(kind=8), allocatable, dimension(:,:,:,:) :: fct_ax, fct_ay, fct_az
   real(kind=8), allocatable, dimension(:,:,:) :: fct_rp, fct_rm
-  ! (test key, SL_F4; SL_BAYM.md sec. 5) sl_ctr_fct = 2 (needs sl_ctr 11, diag_trc, adv_isoneutral and
-  ! parabolic_splines off): F3's limiter on the corrector's whole explicit tracer flux. The stock fluxes (UP3 of T* =
+  ! sl_ctr_fct = 2 (needs sl_ctr 11, diag_trc, adv_isoneutral and
+  ! parabolic_splines off): that limiter on the corrector's whole explicit tracer flux. The stock fluxes (UP3 of T* =
   ! t(nrhs) on the kept FlxU, FlxV, compute_horiz_tracer_fluxes.h; U3 of T* on the kept We, t_vadv_up3) are split into
   ! the upwind S^n = t(nstp) flux on the same transport, applied in place (sl_f4_hpre, sl_f4_vsplit), and the
-  ! antidiffusive rest (stock - upwind), kept in fct_sx, fct_sy, fct_sz and added to key 11's fct_ax, fct_ay, fct_az
-  ! (sl_f4_hpost, sl_f4_vsplit); then sl_ctr_fct2_apply: one Zalesak limiter on the sum, F3's bounds (S^n and T*
+  ! antidiffusive rest (stock - upwind), kept in fct_sx, fct_sy, fct_sz and added to sl_ctr 11's fct_ax, fct_ay, fct_az
+  ! (sl_f4_hpost, sl_f4_vsplit); then sl_ctr_fct2_apply: one Zalesak limiter on the sum, the same bounds (S^n and T*
   ! over the wet 3 x 3 x 3) and exchange. step3d_t calls the value's own entries sl_hflux_f4, sl_vflux_f4 and
   ! sl_ctr_fct2_apply. Not split (all low order, as coded): the edge
   ! faces of the physical sides, land faces, river faces; and SL's fluxes: a hot face keeps w F_swept/dt + (1 - w) x
@@ -226,10 +225,9 @@ module sl_adv_mod
   ! steps. sl_ctr_fct 2 does not require sl_plim (any value of it is accepted)
   real(kind=8), allocatable, dimension(:,:,:,:) :: fct_sx, fct_sy, fct_sz
   real(kind=8), allocatable, dimension(:,:,:) :: fct_mk, fct_ve, fct_tx, fct_tn, fct_co
-  ! (test key, SL_PLIM; SL_PFCT.md sec. 8.2) sl_plim: the tracer predictor's explicit stages (pre_step3d pass 2, the
+  ! sl_plim: the tracer predictor's explicit stages (pre_step3d pass 2, the
   ! horizontal stage H and the explicit vertical stage E, every tracer) bounded. 0: off (the code as before).
-  ! (Value 1, B of SL_PFCT.md sec. 5, is not carried on this branch.)
-  ! 2 (A2; SL_PFCT.md sec. 8.2): a Zalesak limiter on the predictor's six explicit faces. H and E run with the
+  ! 2: a Zalesak limiter on the predictor's six explicit faces. H and E run with the
   ! low-order fluxes Flx x the donor's start field q = cf_stp t^n + cf_bak t^n-1 (sl_pfct_h, sl_pfct_v; sl_t_pred sees
   ! them), the antidiffusive rest A = F_C4 - F_L is kept (pf_ax, pf_ay, pf_az; 0 on land, river and physical-edge
   ! faces); after every row's explicit vertical stage and before the implicit solves (sl_pfct_apply), per wet cell
@@ -241,17 +239,17 @@ module sl_adv_mod
   ! step (diagnostics level 2). Nothing is kept across steps. Momentum is not touched.
   integer(kind=4), public, protected :: sl_plim = 0
   namelist /SL_ADV_SETTINGS/ sl_plim
-  ! (SL_CONS) the keys that act outside this module (pre_step3d: sl_plim; step3d_t: sl_ctr_fct; t3dmix: sl_tmix_dcap)
+  ! the keys that act outside this module (pre_step3d: sl_plim; step3d_t: sl_ctr_fct; t3dmix: sl_tmix_dcap)
   ! take effect only with sl_adv: the call sites test these flags, set once by read_nml_sl_adv (all .false. when
   ! the group is absent or sl_adv is off, whatever the keys' values)
   logical, public, protected :: sl_plim_on = .false., sl_fct_on = .false., sl_tmix_on = .false.
-  ! (SL_PLIM, A2) the antidiffusive fluxes, the start field q, per level the max / min of t^n and t^n-1 over the wet
+  ! the antidiffusive fluxes, the start field q, per level the max / min of t^n and t^n-1 over the wet
   ! 3 x 3 cells, sl_t_pred's weight w per cell, R+ and R-; all refilled every step
   real(kind=8), allocatable, dimension(:,:,:,:) :: pf_ax, pf_ay, pf_az, pf_q, pf_mx, pf_mn, pf_rp, pf_rm
   real(kind=8), allocatable, dimension(:,:,:) :: pf_w
-  ! (SL_FIXD2) the face factors s of the scaling (u, v faces; 1 = unscaled)
+  ! the face factors s of the scaling (u, v faces; 1 = unscaled)
   real(kind=8), allocatable, dimension(:,:) :: ctr_shu, ctr_shv
-  ! (SL_FIXD2) the scaling's counts (sl_ctr_scale): wet band faces set to 0, faces capped outside the band, touched
+  ! the scaling's counts (sl_ctr_scale): wet band faces set to 0, faces capped outside the band, touched
   ! columns, the smallest s outside the band, the largest C outside the band, 1 if omega was called
   real(kind=8) :: c2_scl(6) = 0._8
   namelist /SL_ADV_SETTINGS/ sl_tmix_dcap,&
@@ -278,7 +276,7 @@ module sl_adv_mod
   ! momentum: u-, v-cells next to an interface whose vertical Courant number (the key's) exceeds sl_czmom count
   ! as near-degenerate; <= 0 off (the default: with the pseudo-density guard of the hot columns it is not needed)
   real(kind=8), parameter :: sl_czmom = 0._8
-  ! (SL_MSUB) the run stops when a level needs more than sl_msubmax swept sub-passes (the key, declared above the
+  ! the run stops when a level needs more than sl_msubmax swept sub-passes (the key, declared above the
   ! namelist; default 16). What a correct count can reach: on a level without a kept face the near-degenerate
   ! fallback keeps the pseudo-volumes of swept cells above half the cell (sl_v1min) and sl_cmax bounds c2d, so the
   ! count stays within about 2 sl_cmax / 0.95 (11 at sl_cmax 5, 17 at 8); on a level with a kept face the criterion's
@@ -293,14 +291,14 @@ module sl_adv_mod
   ! criterion and the passes floor a cell's pass volume at sl_vfloor of the cell (below it the cell keeps its
   ! concentration)
   real(kind=8), parameter :: sl_cstock = 0.9_8, sl_vfloor = 0.25_8
-  real(kind=8) :: sl_ckeep = 3.5_8      ! (SL_VSTEP) = sl_ckeep_t (read_nml_sl_adv); was a parameter
-  ! (SL_LAW5) SL_VPASS's per-step counts (sl_x_prep)
+  real(kind=8) :: sl_ckeep = 3.5_8      ! = sl_ckeep_t (read_nml_sl_adv); was a parameter
+  ! SL_VPASS's per-step counts (sl_x_prep)
   real(kind=8) :: vp_l(7) = 0._8
-  ! (SL_VSTEP, sl_diag) SL_CKEEP: faces the near-degenerate fallback puts to stock above sl_ckeep this step (tracer
+  ! (sl_diag) SL_CKEEP: faces the near-degenerate fallback puts to stock above sl_ckeep this step (tracer
   ! level-n test, tracer corrector tests, momentum) and the largest c2d among them with its cell code (gi*1000+gj)*100+k
   real(kind=8) :: vs_ckn(3) = 0._8, vs_ckm(2) = [0._8, 0._8]
-  ! (SL_VSTEP, sl_box) the box dump's unit and whether it is open (h1b: a flag; newunit= gives negative units, so h1's
-  ! test vs_bxu < 0 reopened, i.e. replaced, the file at every record), and saved u, v (nnew) before the corrector solve
+  ! (sl_box) the box dump's unit and whether it is open (a flag: newunit= gives negative units, so a
+  ! test vs_bxu < 0 would reopen, i.e. replace, the file at every record), and saved u, v (nnew) before the corrector solve
   integer(kind=4) :: vs_bxu = -1
   logical :: vs_bxo = .false.
   real(kind=8), allocatable, dimension(:,:,:) :: vs_bsu, vs_bsv
@@ -322,7 +320,7 @@ module sl_adv_mod
   real(kind=8), allocatable, dimension(:,:,:) :: sl_actf
   real(kind=8) :: sl_c2sw = 0._8
   integer(kind=4) :: sl_cfb_call = 0
-  ! (SL_EDGE, sl_edge_fix = 1) the carry's cell-levels taken by the guard (T) and the smallest v1/Hz^n met (T) with its
+  ! (sl_edge_fix = 1) the carry's cell-levels taken by the guard (T) and the smallest v1/Hz^n met (T) with its
   ! cell code ((gi*1000 + gj)*100 + k) since the last SL_EDGE line
   real(kind=8) :: eg_n = 0._8, eg_min(2) = [1.e30_8, 0._8]
 
@@ -332,11 +330,11 @@ module sl_adv_mod
   public :: sl_ts_prep, sl_t_prep, sl_hflux, sl_vflux, sl_t_finish, sl_cfallback
   public :: sl_uv_carry_in, sl_uv_hflux, sl_uv_vcol, sl_uv_cor, sl_uv_pred, sl_t_pred, sl_t_pred_add
   public :: sl_filter
-  public :: sl_madv_stat, sl_madv_line   ! (SL_MADV) the SL_MADV line
-  public :: sl_box_hook   ! (SL_VSTEP) box dump
-  public :: sl_ctr_keep, sl_ctr_swap, sl_ctr_guard   ! (SL_FIXA) fix A
-  public :: sl_hflux_f4, sl_vflux_f4, sl_ctr_fct2_apply   ! (SL_F4) sl_ctr_fct = 2's entries, from step3d_t
-  public :: sl_pfct_h, sl_pfct_v, sl_pfct_apply      ! (SL_PLIM) A2, from pre_step3d
+  public :: sl_madv_stat, sl_madv_line   ! the SL_MADV line
+  public :: sl_box_hook   ! box dump
+  public :: sl_ctr_keep, sl_ctr_swap, sl_ctr_guard   ! sl_ctr
+  public :: sl_hflux_f4, sl_vflux_f4, sl_ctr_fct2_apply   ! sl_ctr_fct = 2's entries, from step3d_t
+  public :: sl_pfct_h, sl_pfct_v, sl_pfct_apply      ! sl_plim 2, from pre_step3d
 
   ! blend weights of the u- and v-faces (0 stock .. 1 fully swept) for the
   ! step from level n: u-faces istr..iend+1 x jstr..jend, v-faces istr..iend
@@ -420,7 +418,7 @@ module sl_adv_mod
   ! budget residual and scale per grid, the u-cell continuity defect
   ! against the rho cells' (stock and blended transports)
   real(kind=8) :: dm_hot(3) = 0._8, dm_fb = 0._8, dm_bud(2,2) = 0._8, dm_def(2) = 0._8
-  ! (SL_PLAN's predictor check) grid-scale spikes of the predictor-level density rho* and KPP's hbl at
+  ! (the predictor check) grid-scale spikes of the predictor-level density rho* and KPP's hbl at
   ! n+1/2: the largest |q - mean of the 4 neighbours| in cells with a hot face / in the other cells
   real(kind=8) :: dm_spk(4) = 0._8
   ! hot u-, v-columns: the smallest pseudo-volume v1/Hz at levels with a hot face and at all levels, and the largest
@@ -489,7 +487,7 @@ contains
     &context=module_name//"/"//sr_name, info="sl_adv: sl_filt must be 0 or 1")
     if (sl_edge_fix < 0 .or. sl_edge_fix > 1) call error_log%raise_global(&
     &context=module_name//"/"//sr_name, info="sl_adv: sl_edge_fix must be 0 or 1")
-    ! (SL_LAW5) the corner mask, omega's switch
+    ! the corner mask, omega's switch
     if (sl_cor_mask < 0 .or. sl_cor_mask > 1) call error_log%raise_global(&
     &context=module_name//"/"//sr_name, info="sl_adv: sl_cor_mask must be 0 or 1")
     if (mynode == 0 .and. sl_cor_mask /= 0) write(*,'(1x,A,I2)') 'SL_ADV: trajectory Coriolis sweeps read'&
@@ -497,21 +495,21 @@ contains
     if (mynode == 0 .and. sl_diag > 0) write(*,'(1x,A)') 'SL_ADV: SL_VPASS line (every step, SL_LAW5) = step,'&
     &//' fully swept cells with the key''s cz above 0.5, 1, 2, 4; sum of ceil(cz/0.5) over those above 0.5; the'&
     &//' same sum on the busiest rank; hot columns; % of them with such a cell'
-    ! (SL_VSTEP) the fallback constant, the box dump
+    ! the fallback constant, the box dump
     if (sl_ckeep_t <= sl_cstock .or. sl_ckeep_t > sl_cmax) call error_log%raise_global(&
     &context=module_name//"/"//sr_name, info="sl_adv: need sl_cstock (0.9) < sl_ckeep_t <= sl_cmax")
     sl_ckeep = sl_ckeep_t
-    ! (SL_MSUB) the sub-pass cap
+    ! the sub-pass cap
     if (sl_msubmax < 1) call error_log%raise_global(&
     &context=module_name//"/"//sr_name, info="sl_adv: need sl_msubmax >= 1")
     if (mynode == 0 .and. sl_msubmax /= 16) write(*,'(1x,A,I0)') 'SL_ADV: sub-pass cap (tracers and momentum)'&
     &//' sl_msubmax = ', sl_msubmax
-    ! (SL_DDAMP) the T, S call's floor
+    ! the T, S call's floor
     if (sl_tfloor < 0 .or. sl_tfloor > 1) call error_log%raise_global(context=module_name//"/"//sr_name,&
     &  info="sl_adv: sl_tfloor must be 0 or 1")
     if (mynode == 0 .and. sl_tfloor > 0) write(*,'(1x,A,I2)') 'SL_ADV: T, S call with the floor on every level'&
     &//' when the weights are frozen, sl_tfloor =', sl_tfloor
-    ! (SL_MADV) the momentum's implicit vertical advection in advective form
+    ! the momentum's implicit vertical advection in advective form
     if (sl_madv < 0 .or. sl_madv > 1) call error_log%raise_global(context=module_name//"/"//sr_name,&
     &  info="sl_adv: sl_madv must be 0 or 1 (2 and 3, one stage only, were test values and are not carried)")
     if (mynode == 0 .and. sl_madv > 0) write(*,'(1x,A,I2)') 'SL_ADV: momentum implicit vertical advection in'&
@@ -522,23 +520,23 @@ contains
     &//' and its face code, the largest |row sum/Hz_f - 1| of the rows k >= 2 and that row''s diagonal/Hz_f'
     if (sl_box < 0 .or. sl_box > 1 .or. sl_box_hw < 0 .or. sl_box_k0 < 0 .or. sl_box_k1 < sl_box_k0)&
     &  call error_log%raise_global(context=module_name//"/"//sr_name, info="sl_adv: bad sl_box keys")
-    ! (SL_FIXA) fix A needs the corrector's X (imex_corr_adv = 1: the solve's assumed change of b)
+    ! sl_ctr needs the corrector's X (imex_corr_adv = 1: the solve's assumed change of b)
     if (sl_ctr /= 0 .and. sl_ctr /= 11)&
     &  call error_log%raise_global(context=module_name//"/"//sr_name, info="sl_adv: sl_ctr must be 0 or 11 (the"&
     &//" other values of the fix-A rounds were test values and are not carried)")
-    sl_ctr_pv = (sl_ctr == 11)                                    ! (SL_FIXD) the consistent pseudo-volume (key 11)
-    sl_ctr_sc = (sl_ctr == 11)                                    ! (SL_KEY11) the scaling s (sl_ctr_scale)
+    sl_ctr_pv = (sl_ctr == 11)                                    ! the consistent pseudo-volume (sl_ctr 11)
+    sl_ctr_sc = (sl_ctr == 11)                                    ! the scaling s (sl_ctr_scale)
     if (sl_ctr_ch <= 0._8 .or. sl_ctr_eb < 0)&
     &  call error_log%raise_global(context=module_name//"/"//sr_name,&
     &  info="sl_adv: need sl_ctr_ch > 0, sl_ctr_eb >= 0")
-    if (.not. (sl_ctr_cv > 0._8)) call error_log%raise_global(context=module_name//"/"//sr_name,&   ! (SL_FD12C)
+    if (.not. (sl_ctr_cv > 0._8)) call error_log%raise_global(context=module_name//"/"//sr_name,&
     &  info="sl_adv: need sl_ctr_cv > 0")
     if (mynode == 0 .and. sl_ctr_cv < 1.d29) write(*,'(1x,A,ES10.3,A)') 'SL_ADV: sl_ctr_cv =', sl_ctr_cv,&
     &' (SL_FD12C): the explicit vertical difference flux dW is capped at this Courant number per interface, the'&
     &//' excess goes to the kept implicit Wi; the SL_CTR line then ends with the interfaces capped, the largest dW'&
     &//' Courant number before the cap and its cell (i, j, k), and the largest after it'
     if ((sl_ctr_fct /= 0 .and. sl_ctr_fct /= 2) .or. (sl_ctr_fct == 2 .and. (sl_ctr /= 11&
-    &   .or. adv_isoneutral .or. parabolic_splines)))&   ! F4 (F3's value 1 is not carried)
+    &   .or. adv_isoneutral .or. parabolic_splines)))&   ! sl_ctr_fct 2
     &  call error_log%raise_global(context=module_name//"/"//sr_name,&
     &  info="sl_adv: sl_ctr_fct must be 0 or 2; 2 needs sl_ctr = 11, and adv_isoneutral and"&
     &  //" parabolic_splines off")
@@ -553,7 +551,7 @@ contains
     &//' edge or river face (E), else other (O); wet cells with Ve <= 0; cells out of the bounds after the limiter by'&
     &//' kind S, C, E, V (within the volume-closure residual), O, and O by > 1e-3; the largest excess of kind O and of'&
     &//' all kinds (tolerance 1e-9 max(1, |bound|))'
-    if ((sl_plim /= 0 .and. sl_plim /= 2) .or. (sl_plim > 0 .and. parabolic_splines))&   ! (SL_PLIM)
+    if ((sl_plim /= 0 .and. sl_plim /= 2) .or. (sl_plim > 0 .and. parabolic_splines))&
     &  call error_log%raise_global(context=module_name//"/"//sr_name,&
     &  info="sl_adv: sl_plim must be 0 or 2 (value 1, B, is not carried), and 2 needs parabolic_splines = .false.")
     if (mynode == 0 .and. sl_plim == 2) write(*,'(1x,A,I2,A)') 'SL_ADV: sl_plim =', sl_plim,&
@@ -562,7 +560,7 @@ contains
     &//' neighbourhood); SL_PFCT line (every step, per tracer) = step, tracer, faces limited (C < 1), faces with an'&
     &//' antidiffusive flux, smallest C, domain sum of dtau (div_h(C A) + d_z(C A)) dA and of its absolute value'&
     &//' [tracer m3], the sl_t_pred-weighted part dtau w div_h(C A) dA, cells with Ve <= 0'
-    if (mynode == 0 .and. sl_ctr == 11) then   ! (SL_KEY11) key 11's settings and its SL_CTRS line
+    if (mynode == 0 .and. sl_ctr == 11) then   ! sl_ctr 11's settings and its SL_CTRS line
       write(*,'(1x,A,ES10.3,A,I3)') 'SL_ADV: key 11 sl_ctr = 11 (key 7 with the scaling s of key 9); sl_ctr_ch =',&
       &  sl_ctr_ch, ' sl_ctr_eb =', sl_ctr_eb
       write(*,'(1x,A)') 'SL_ADV: SL_CTRS line (every step, key 11) = step; wet faces in the edge band (s = 0); faces'&
@@ -572,7 +570,7 @@ contains
     end if
     if (mynode == 0 .and. sl_ctr_pv) write(*,'(1x,A,I2,A)') 'SL_ADV: sl_ctr =', sl_ctr,&
     &  ': the pseudo-volume of the hot columns takes the difference transport dF (key 11)'
-    if (sl_ctr /= 0 .and. imex_corr_adv /= 1) call error_log%raise_global(&   ! (SL_PORT1: was under IMEX_IGW)
+    if (sl_ctr /= 0 .and. imex_corr_adv /= 1) call error_log%raise_global(&
     &context=module_name//"/"//sr_name, info="sl_adv: sl_ctr /= 0 needs imex_corr_adv = 1")
     if (mynode == 0 .and. sl_ctr /= 0) write(*,'(1x,A,I2,A)') 'SL_ADV: fix A sl_ctr =', sl_ctr, ' (the operator''s'&
     &//' face values); SL_CTR line (every step) = step, largest dt pm pn |dW| /'&
@@ -581,7 +579,7 @@ contains
     &//' with the kept transports and the difference'
     if (sl_filt_uref <= 0._8) call error_log%raise_global(&
     &context=module_name//"/"//sr_name, info="sl_adv: need sl_filt_uref > 0")
-    ! (SL_NU4) the same Gershgorin bound per face: sqrt(k_f) c <= sqrt(kmax) w V, non-amplifying for kmax <= 1/32
+    ! the same Gershgorin bound per face: sqrt(k_f) c <= sqrt(kmax) w V, non-amplifying for kmax <= 1/32
     if (sl_filt_beta < 0._8 .or. sl_filt_cstar < 0._8 .or. sl_filt_kmax <= 0._8 .or.&
     &   sl_filt_kmax > 1._8/32._8) call error_log%raise_global(context=module_name//"/"//sr_name,&
     &info="sl_adv: need sl_filt_beta >= 0, sl_filt_cstar >= 0, 0 < sl_filt_kmax <= 1/32")
@@ -594,7 +592,7 @@ contains
     &', closure limit sl_defmax =', sl_defmax
     if (mynode == 0) write(*,'(1x,A,I2)') 'SL_ADV: predictor on fully swept faces (0 stock, 1 semi-Lagrangian'&
     &//' u, v, 2 also tracers) sl_pred =', sl_pred
-    ! (test keys) lines only when set away from their defaults, so a run with the keys off logs as before
+    ! lines only when set away from their defaults, so a run with the keys off logs as before
     if (mynode == 0 .and. sl_filt /= 0) write(*,'(1x,A,I2)') 'SL_ADV: grid-scale filter across hot faces'&
     &//' (two passes of q - Lk(Lk q) on u, v, T, S at the end of the step) sl_filt =', sl_filt
     if (mynode == 0 .and. sl_filt /= 0) write(*,'(1x,A,4(A,ES10.3))') 'SL_ADV: filter law (per face'&
@@ -605,7 +603,7 @@ contains
     &'; SL_EDGE line = step, cell-levels taken by the guard (T) since the last line, smallest v1/Hz^n (T), its cell'
     if (mynode == 0 .and. sl_diag > 0) write(*,'(1x,A)') 'SL_ADV: SL_UHOT line (every step, SL_FGUARD) = step,'&
     &//' hot tracer faces, 50th / 90th / 99th percentile and maximum of their normal |u| at level n [m/s]'
-    ! (SL_VSTEP) lines only when the keys are set away from their defaults
+    ! lines only when the keys are set away from their defaults
     if (mynode == 0 .and. sl_ckeep_t /= 3.5_8) write(*,'(1x,A,ES10.3)') 'SL_ADV: near-degenerate fallback'&
     &//' constant sl_ckeep_t =', sl_ckeep_t
     if (mynode == 0 .and. sl_diag > 0) write(*,'(1x,A)') 'SL_ADV: SL_CKEEP line (every step, SL_VSTEP) = step,'&
@@ -613,13 +611,13 @@ contains
     &//' among them and its cell (i, j, k)'
     if (mynode == 0 .and. sl_box > 0) write(*,'(1x,A,7I8)') 'SL_ADV: box dump sl_box_i, _j, _hw, _k0, _k1, _s0,'&
     &//' _s1 =', sl_box_i, sl_box_j, sl_box_hw, sl_box_k0, sl_box_k1, sl_box_s0, sl_box_s1
-    ! (SL_OBC) the tracer mixing's diffusion-number limit
+    ! the tracer mixing's diffusion-number limit
     if (sl_tmix_dcap < 0._8) call error_log%raise_global(&
     &context=module_name//"/"//sr_name, info="sl_adv: need sl_tmix_dcap >= 0")
     if (mynode == 0 .and. sl_tmix_dcap > 0._8) write(*,'(1x,A,ES10.3,A)') 'SL_ADV: lateral tracer mixing'&
     &//' (t3dmix) with diffusion numbers diff2 dt max(pm, pn)^2 held at or below sl_tmix_dcap =', sl_tmix_dcap,&
     &' by sub-steps'
-    ! (SL_CONS) the keys that act outside this module, on with sl_adv only (this point is reached only with sl_adv
+    ! the keys that act outside this module, on with sl_adv only (this point is reached only with sl_adv
     ! and imex_igw on)
     sl_plim_on = (sl_plim == 2)
     sl_fct_on = (sl_ctr_fct == 2)
@@ -713,13 +711,13 @@ contains
     if (.not. sl_adv) return
     call reg_tic(rg_sl_adv)
     call sl_weights_tile(istr, iend, jstr, jend)
-    if (sl_diag > 0) call sl_uhot_line(istr, iend, jstr, jend)   ! (SL_FGUARD) diagnostic only
+    if (sl_diag > 0) call sl_uhot_line(istr, iend, jstr, jend)   ! diagnostic only
     call reg_toc(rg_sl_adv)
   end subroutine sl_adv_weights
 
 ! ----------------------------------------------------------------------
   subroutine sl_uhot_line(istr, iend, jstr, jend)
-    ! (SL_FGUARD, sl_diag > 0) SL_UHOT step, hot tracer faces, p50, p90, p99, max of their normal |u| at level n.
+    ! (sl_diag > 0) SL_UHOT step, hot tracer faces, p50, p90, p99, max of their normal |u| at level n.
     ! Each rank counts its own faces (u-faces i <= iendR, v-faces j <= jendR, as sl_weights_tile's statistics); a
     ! global histogram (nb bins of db m/s; the last bin also takes |u| >= its lower edge) gives the percentiles as the
     ! upper edge of the bin where the cumulative count first reaches p N. Reads u, v, sl_wu, sl_wv; writes nothing.
@@ -872,7 +870,7 @@ contains
               if (c2d <= sl_cstock .or. c2d > sl_ckeep) then
                 w = 0._8                               ! stock fallback
                 if (i <= iendR) lsm(8) = lsm(8) + 1._8
-                if (sl_diag > 0 .and. c2d > sl_ckeep .and. i <= iendR) call vs_ck(1, c2d, i, j, k)   ! (SL_VSTEP)
+                if (sl_diag > 0 .and. c2d > sl_ckeep .and. i <= iendR) call vs_ck(1, c2d, i, j, k)
               else                                     ! (e) kept swept
                 lkt(k) = 1._8
                 if (i <= iendR) lsm(9) = lsm(9) + 1._8
@@ -910,7 +908,7 @@ contains
               if (c2d <= sl_cstock .or. c2d > sl_ckeep) then
                 w = 0._8                               ! stock fallback
                 if (j <= jendR) lsm(8) = lsm(8) + 1._8
-                if (sl_diag > 0 .and. c2d > sl_ckeep .and. j <= jendR) call vs_ck(1, c2d, i, j, k)   ! (SL_VSTEP)
+                if (sl_diag > 0 .and. c2d > sl_ckeep .and. j <= jendR) call vs_ck(1, c2d, i, j, k)
               else                                     ! (e) kept swept
                 lkt(k) = 1._8
                 if (j <= jendR) lsm(9) = lsm(9) + 1._8
@@ -1214,7 +1212,7 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine vs_ck(kind, c, i, j, k)
-    ! (SL_VSTEP, sl_diag) one face the near-degenerate fallback puts to stock above sl_ckeep: count it (kind 1 tracer
+    ! (sl_diag) one face the near-degenerate fallback puts to stock above sl_ckeep: count it (kind 1 tracer
     ! level-n test, 2 tracer corrector tests, 3 momentum) and keep the largest c2d with its cell code
     use param, only: iSW_corn, jSW_corn
     integer(kind=4), intent(in) :: kind, i, j, k
@@ -1483,7 +1481,7 @@ contains
     integer(kind=4) :: i, j, k, ilo, ihi, jlo, jhi, ierr, lij(2,nz), nsw
     character(len=160) :: info
     real(kind=8) :: l2(nz), g2(nz)
-    ! (SL_MSUB, ported to fd4, SL_DDAMP) the criterion's terms at each level's largest cell, printed (SL_MSUB_T) when
+    ! the criterion's terms at each level's largest cell, printed (SL_MSUB_T) when
     ! its count exceeds 16
     real(kind=8) :: lt(15,nz)
     call sl_ranges(istr, iend, jstr, jend, ilo, ihi, jlo, jhi)
@@ -1565,7 +1563,7 @@ contains
       if (msub(k) > sl_msubmax .and. lc(k) >= gc(k) .and. lc(k) > 0._8)&
       &  write(*,'(1x,A,I0,A,I0,A,I0,A,I0,A,I0,A)') 'SL_ADV: step ', iic, ', level ', k, ': ', msub(k),&
       &  ' tracer sub-passes, set by the cell (', lij(1,k)+iSW_corn, ', ', lij(2,k)+jSW_corn, ')'
-      ! (SL_MSUB) above 16 (k1's fixed cap), the terms of the criterion at that cell: step, ic, level, count, cell;
+      ! above 16 (the former fixed cap), the terms of the criterion at that cell: step, ic, level, count, cell;
       ! crit, cfc (largest outflow fraction), dvx rv, dvy rv (net x, y outflow fractions), pseudo-volume
       ! 1 - (dvx + dvy) rv, floored (a level with a kept face), Hz^n, rmask W E S N, face volume fractions
       ! vx(i) rv, vx(i+1) rv, vy(j) rv, vy(j+1) rv (positive = towards +x / +y)
@@ -1879,7 +1877,7 @@ contains
     &               fzb(0:nz), fzs(0:nz)
     integer(kind=4) :: i, j, k, i0, i1, j0, j1, msub(nz)
     logical :: hot
-    real(kind=8) :: czb, czt, czc        ! (SL_LAW5) SL_VPASS
+    real(kind=8) :: czb, czt, czc        ! SL_VPASS
     logical :: vpc
     vp_l = 0._8
     if (.not. allocated(advb_slrt)) then
@@ -2015,7 +2013,7 @@ contains
               end if
             end do
           end if
-          if (sl_diag > 0) then        ! (SL_LAW5) SL_VPASS: fully swept cells by the key's cz (larger interface)
+          if (sl_diag > 0) then        ! SL_VPASS: fully swept cells by the key's cz (larger interface)
             czb = 0._8 ; vpc = .false.
             do k = 1, nz
               czt = 0._8
@@ -2078,11 +2076,11 @@ contains
       endif
     end if
     advb_sl = .true.
-    if (sl_diag > 0) call vp_report     ! (SL_LAW5) SL_VPASS
+    if (sl_diag > 0) call vp_report     ! SL_VPASS
   end subroutine sl_x_prep
 
   subroutine vp_report
-    ! (SL_LAW5, sl_diag > 0) the SL_VPASS line of the step from sl_x_prep's counts vp_l (every rank calls it)
+    ! (sl_diag > 0) the SL_VPASS line of the step from sl_x_prep's counts vp_l (every rank calls it)
     use param, only: mynode, ocean_grid_comm
     use scalars, only: iic
     use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_max, mpi_sum
@@ -2105,7 +2103,7 @@ contains
     integer(kind=4), intent(in) :: istr, iend, jstr, jend
     if (.not. sl_anyhot) return
     call reg_tic(rg_sl_trc)
-    ! (SL_DDAMP, sl_tfloor = 1; SL_DRAIN.md sec. 5.8 item 2) with the weights frozen (main calls sl_ctr_guard, not the
+    ! (sl_tfloor = 1) with the weights frozen (main calls sl_ctr_guard, not the
     ! second sl_cfallback, for these keys) the T, S call has no flags of its own: every level takes the floor
     ! sl_vfloor in its criterion and sweeps (sl_keept is set again from level n at the next step's weights)
     if (sl_tfloor == 1 .and. sl_ctr == 11) sl_keept(:) = .true.
@@ -2115,14 +2113,14 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_hflux(k, itrc, FX, FE, istr, iend, jstr, jend)
-    ! (SL_FIXA) step3d_t's entry: sl_hflux_k1 (d4's sl_hflux, unchanged), then with sl_ctr /= 0 fix A's added
-    ! horizontal flux (sl_ctr_h). (SL_F4) with sl_ctr_fct = 2 step3d_t calls sl_hflux_f4, which calls this one
+    ! step3d_t's entry: sl_hflux_k1 (d4's sl_hflux, unchanged), then with sl_ctr /= 0 sl_ctr's added
+    ! horizontal flux (sl_ctr_h). with sl_ctr_fct = 2 step3d_t calls sl_hflux_f4, which calls this one
     implicit none
     integer(kind=4), intent(in) :: k, itrc, istr, iend, jstr, jend
     real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: FX, FE
     call sl_hflux_k1(k, itrc, FX, FE, istr, iend, jstr, jend)
     if (sl_ctr /= 0) then
-      if (sl_ctr_fct >= 1) then                ! (SL_K11FIX, F3) the low-order part; the rest kept for the limiter
+      if (sl_ctr_fct >= 1) then                ! the low-order part; the rest kept for the limiter
         call sl_ctr_hf(k, itrc, FX, FE, istr, iend, jstr, jend)
       else
         call sl_ctr_h(k, itrc, FX, FE, istr, iend, jstr, jend)
@@ -2132,8 +2130,8 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_hflux_f4(k, itrc, FX, FE, istr, iend, jstr, jend)
-    ! (SL_F4: sl_ctr_fct = 2) step3d_t_horiz_adv.h's entry in place of sl_hflux: the stock fluxes split (sl_f4_hpre),
-    ! then sl_hflux (SL's blend, key 11's split), then the stock rest weighted on the hot faces and added to key 11's
+    ! (sl_ctr_fct = 2) step3d_t_horiz_adv.h's entry in place of sl_hflux: the stock fluxes split (sl_f4_hpre),
+    ! then sl_hflux (SL's blend, sl_ctr 11's split), then the stock rest weighted on the hot faces and added to sl_ctr 11's
     ! (sl_f4_hpost). A routine of its own so that sl_hflux and its callees compile as before (sl_ctr_fct 0, 1 bit for bit)
     !DIR$ ATTRIBUTES NOINLINE :: sl_hflux_f4
     implicit none
@@ -2287,14 +2285,14 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_vflux(j, itrc, FC, istr, iend)
-    ! step3d_t's entry: sl_vflux_k1 (tree k1's sl_vflux), then fix A's added vertical flux
+    ! step3d_t's entry: sl_vflux_k1 (tree k1's sl_vflux), then sl_ctr's added vertical flux
     use dimensions, only: nz
     implicit none
     integer(kind=4), intent(in) :: j, itrc, istr, iend
     real(kind=8), intent(inout) :: FC(istr-2:iend+2,0:nz)
     call sl_vflux_k1(j, itrc, FC, istr, iend)
-    if (sl_ctr /= 0) then                    ! (SL_FIXA) fix A's added vertical flux
-      if (sl_ctr_fct >= 1) then              ! (SL_K11FIX, F3) the low-order part; the rest kept for the limiter
+    if (sl_ctr /= 0) then                    ! sl_ctr's added vertical flux
+      if (sl_ctr_fct >= 1) then              ! the low-order part; the rest kept for the limiter
         call sl_ctr_vf(j, itrc, FC, istr, iend)
       else
         call sl_ctr_v(j, itrc, FC, istr, iend)
@@ -2304,7 +2302,7 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_vflux_f4(j, itrc, FC, istr, iend)
-    ! (SL_F4: sl_ctr_fct = 2) step3d_t's entry in place of sl_vflux: sl_vflux (SL's hot columns, the arrival term, key
+    ! (sl_ctr_fct = 2) step3d_t's entry in place of sl_vflux: sl_vflux (SL's hot columns, the arrival term, key
     ! 11's split: FC += dW Tu, fct_az = dW (Tz - Tu)), then the stock (or SL) flux split and added to fct_az
     ! (sl_f4_vsplit). A routine of its own so that sl_vflux and its callees compile as before (sl_ctr_fct 0, 1 bit for bit)
     !DIR$ ATTRIBUTES NOINLINE :: sl_vflux_f4
@@ -2319,7 +2317,7 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_ctr_keep
-    ! (SL_FIXA, sl_ctr /= 0) main, after sl_ts_prep: keep the transports the corrector's solve reads (imex_advb_rhs,
+    ! (sl_ctr /= 0) main, after sl_ts_prep: keep the transports the corrector's solve reads (imex_advb_rhs,
     ! the X routine): FlxU, FlxV (set_HUV1), We, Wi (omega after the first sl_cfallback). Nothing writes them
     ! between here and the solve (set_depth, step3d_uv2 and omega write them).
     !DIR$ ATTRIBUTES NOINLINE :: sl_ctr_keep
@@ -2334,7 +2332,7 @@ contains
       &        ctr_swe(GLOBAL_2D_ARRAY,0:nz), ctr_swi(GLOBAL_2D_ARRAY,0:nz), ctr_du(GLOBAL_2D_ARRAY,nz),&
       &        ctr_dv(GLOBAL_2D_ARRAY,nz), ctr_dw(GLOBAL_2D_ARRAY,0:nz))
       ctr_du = 0._8 ; ctr_dv = 0._8 ; ctr_dw = 0._8
-      if (sl_ctr_sc) then                    ! (SL_FIXD2) the scaling's face factors (SL_KEY11: key 11's)
+      if (sl_ctr_sc) then                    ! the scaling's face factors (sl_ctr 11's)
         allocate(ctr_shu(GLOBAL_2D_ARRAY), ctr_shv(GLOBAL_2D_ARRAY)) ; ctr_shu = 1._8 ; ctr_shv = 1._8
       end if
     end if
@@ -2343,7 +2341,7 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_ctr_swap(stage)
-    ! (SL_FIXA, sl_ctr /= 0) main, around step3d_t. 1 (just before it): dF = FlxU - ctr_fu, FlxV - ctr_fv, dW = (We +
+    ! (sl_ctr /= 0) main, around step3d_t. 1 (just before it): dF = FlxU - ctr_fu, FlxV - ctr_fv, dW = (We +
     ! Wi) - (ctr_we + ctr_wi); keep the final arrays; FlxU, FlxV, We, Wi := the kept ones; the SL_CTR
     ! line. With sl_ctr 2 the kept arrays are first set to the final ones (dF = 0 exactly). 2 (just after it): the
     ! final arrays back (bgc, the diagnostics and the next step read them)
@@ -2357,30 +2355,30 @@ contains
     if (.not. sl_adv .or. sl_ctr == 0) return
     if (.not. allocated(ctr_fu)) return
     if (stage == 1) then
-      if (sl_ctr_sc) c2_scl = [0._8, 0._8, 0._8, 1._8, 0._8, 0._8]   ! (SL_KEY11) the scaling's counts (11)
+      if (sl_ctr_sc) c2_scl = [0._8, 0._8, 0._8, 1._8, 0._8, 0._8]   ! the scaling's counts (11)
       ctr_su = FlxU ; ctr_sv = FlxV ; ctr_swe = We ; ctr_swi = Wi
       if (sl_ctr_sc) then
-        ! (SL_FIXD2) dF, then the scaling s (it may change the kept arrays and dF, and calls omega, after
+        ! dF, then the scaling s (it may change the kept arrays and dF, and calls omega, after
         ! which it puts the final FlxU, FlxV, We, Wi back), then dW from the final We, Wi (= ctr_swe, ctr_swi)
-        ! (SL_KEY11) key 11: key 7's fluxes (sl_ctr_h, sl_ctr_v, ctr_pvd) then read the scaled dF, dW
+        ! sl_ctr 11: the difference fluxes (sl_ctr_h, sl_ctr_v, ctr_pvd) then read the scaled dF, dW
         ctr_du = FlxU - ctr_fu ; ctr_dv = FlxV - ctr_fv
         call sl_ctr_scale(istr, iend, jstr, jend)
         ctr_dw = (ctr_swe + ctr_swi) - (ctr_we + ctr_wi)
       else
         ctr_du = FlxU - ctr_fu ; ctr_dv = FlxV - ctr_fv ; ctr_dw = (We + Wi) - (ctr_we + ctr_wi)
       end if
-      if (sl_ctr_cv < 1.d29) call sl_ctr_cvcap(istr, iend, jstr, jend)   ! (SL_FD12C) F3: dW capped, the excess to Wi
+      if (sl_ctr_cv < 1.d29) call sl_ctr_cvcap(istr, iend, jstr, jend)   ! dW capped, the excess to Wi
       FlxU = ctr_fu ; FlxV = ctr_fv ; We = ctr_we ; Wi = ctr_wi
-      if (sl_dl(2)) call sl_ctr_stats(istr, iend, jstr, jend)   ! (SL_PORT1, O1) the SL_CTR line from level 2 on
+      if (sl_dl(2)) call sl_ctr_stats(istr, iend, jstr, jend)   ! the SL_CTR line from level 2 on
     else
       FlxU = ctr_su ; FlxV = ctr_sv ; We = ctr_swe ; Wi = ctr_swi
-      if (sl_ctr_sc .and. sl_dl(2)) call sl_ctr_sline   ! (SL_KEY11) the SL_CTRS line (key 11) (SL_PORT1: level 2)
+      if (sl_ctr_sc .and. sl_dl(2)) call sl_ctr_sline   ! the SL_CTRS line (sl_ctr 11; level 2)
     end if
   end subroutine sl_ctr_swap
 
 ! ----------------------------------------------------------------------
   subroutine sl_ctr_cvcap(istr, iend, jstr, jend)
-    ! (SL_FD12C, sl_ctr_cv < 1e29; SL_N6SL.md sec. 5, F3) sl_ctr_swap(1), after dW (ctr_dw) is formed and before the
+    ! (sl_ctr_cv < 1e29) sl_ctr_swap(1), after dW (ctr_dw) is formed and before the
     ! swap puts the kept arrays in. Per interface k = 1 .. nz-1 of the whole arrays (halos included, as dW is formed):
     ! c = dt pm pn |dW| / min(Hz(k), Hz(k+1)) (Hz = Hz^n+1; sl_ctr_stats' expression); where c > sl_ctr_cv: r =
     ! sl_ctr_cv / c, ctr_wi += (1 - r) dW, dW := r dW. dW + Wi is unchanged (to rounding), so is the volume closure;
@@ -2420,7 +2418,7 @@ contains
         end do
       end do
     end do
-    if (.not. sl_dl(2)) return                    ! (SL_PORT1, O1) the SL_CTR line's counts from level 2 on
+    if (.not. sl_dl(2)) return                    ! the SL_CTR line's counts from level 2 on
     call mpi_allreduce(lp, gp, 1, mpi_2double_precision, mpi_maxloc, ocean_grid_comm, ierr)
     call mpi_allreduce(ln(1:1), gn(1:1), 1, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
     call mpi_allreduce(ln(2:2), gn(2:2), 1, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
@@ -2429,8 +2427,8 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_ctr_scale(istr, iend, jstr, jend)
-    ! (SL_KEY11: sl_ctr 11; c2_scl is reset at sl_ctr_swap(1) and reduced in sl_ctr_sline)
-    ! (SL_FIXD2; SL_VPREV.md sec. 11.3, D2b) sl_ctr_swap(1), after dF (ctr_du, ctr_dv) is formed and the
+    ! (sl_ctr 11; c2_scl is reset at sl_ctr_swap(1) and reduced in sl_ctr_sline)
+    ! sl_ctr_swap(1), after dF (ctr_du, ctr_dv) is formed and the
     ! final arrays are kept (ctr_su, ctr_sv, ctr_swe, ctr_swi), before dW. Per face column a factor s in
     ! [0, 1] (all levels of a face): s = 0 on a wet face (umask, vmask) with a cell within sl_ctr_eb cells of an open
     ! physical edge (bre_edge's rule, imex_igw; sl_ctr_eb = 0: no band); elsewhere s = min(1, sl_ctr_ch / C), C the
@@ -2456,7 +2454,7 @@ contains
     logical :: anyl, anyg, band, touch
     ctr_shu = 1._8 ; ctr_shv = 1._8
     ilast = iend ; jlast = jend              ! the faces counted here: u faces istr..ilast, v faces jstr..jlast
-    if (EASTERN_EDGE) ilast = iend+1          ! (SL_PORT1: the edge macros test ew_periodic, ns_periodic on dev)
+    if (EASTERN_EDGE) ilast = iend+1          ! (the edge macros test ew_periodic, ns_periodic)
     if (NORTHERN_EDGE) jlast = jend+1
     do j = jstr, jend                        ! u faces (between rho (i-1, j) and (i, j))
       do i = istr, iend+1
@@ -2545,7 +2543,7 @@ contains
       ! open physical edge
       integer(kind=4), intent(in) :: ii, jj
       ctr_edge = .false.
-      ! (SL_PORT1: obc_* of OPEN_BOUNDARY_SETTINGS were the cpp keys OBC_WEST, OBC_EAST, OBC_SOUTH, OBC_NORTH)
+      ! (obc_* of OPEN_BOUNDARY_SETTINGS were the cpp keys OBC_WEST, OBC_EAST, OBC_SOUTH, OBC_NORTH)
       if (obc_west .and. iSW_corn + ii <= sl_ctr_eb) ctr_edge = .true.
       if (obc_east .and. iSW_corn + ii > llm - sl_ctr_eb) ctr_edge = .true.
       if (obc_south .and. jSW_corn + jj <= sl_ctr_eb) ctr_edge = .true.
@@ -2555,8 +2553,8 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_ctr_sline
-    ! (SL_KEY11; was the end of sl_ctr_d2line) sl_ctr 11, after step3d_t: reduce sl_ctr_scale's counts c2_scl and
-    ! write the SL_CTRS line (format in the start-up text; unchanged from fd2's key 9)
+    ! sl_ctr 11, after step3d_t: reduce sl_ctr_scale's counts c2_scl and
+    ! write the SL_CTRS line (format in the start-up text)
     use param, only: mynode, ocean_grid_comm
     use scalars, only: iic
     use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_max, mpi_min, mpi_sum
@@ -2572,12 +2570,12 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_ctr_stats(istr, iend, jstr, jend)
-    ! (SL_FIXA) the SL_CTR line of the step, after the swap (FlxU ... hold the kept transports; Hz = Hz^n+1, sl_hz0 =
+    ! the SL_CTR line of the step, after the swap (FlxU ... hold the kept transports; Hz = Hz^n+1, sl_hz0 =
     ! Hz^n): the largest vertical Courant number of the added flux dt pm pn |dW(k)| / min(Hz(k), Hz(k+1)) and its
     ! cell, the interfaces above 0.5 and 1, the largest horizontal one dt pm pn max|dF| / Hz over a cell's four faces
     ! and its cell, and the largest relative volume closure error of the step as the tracers take it,
     ! |Hz^n - dt pm pn [div_h F1 + d We1 + div_h dF + d dW] - (Hz^n+1 + dt pm pn d Wi1)| / Hz^n+1, which is what a
-    ! uniform tracer's implicit row sum needs to be 0 (SL_VPREV sec. 7.2 condition 2)
+    ! uniform tracer's implicit row sum needs to be 0
     use dimensions, only: nz
     use param, only: mynode, ocean_grid_comm, iSW_corn, jSW_corn
     use scalars, only: dt, iic
@@ -2614,7 +2612,7 @@ contains
     call mpi_allreduce(ln(1:2), gn(1:2), 2, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
     call mpi_allreduce(ln(3:3), gn(3:3), 1, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
     cz =nint(gz(2)) ; ch = nint(gh(2))
-    if (sl_ctr_cv < 1.d29) then              ! (SL_FD12C) sl_ctr_cvcap's counts appended at the end of the line
+    if (sl_ctr_cv < 1.d29) then              ! sl_ctr_cvcap's counts appended at the end of the line
       if (mynode == 0) write(*,'(1x,A,I8,ES11.3,3I5,2I9,ES11.3,3I5,ES11.3,I9,ES11.3,3I5,ES23.15)') 'SL_CTR', iic, gz(1),&
       &  cz/100000, mod(cz/100, 1000), mod(cz, 100), nint(gn(1)), nint(gn(2)), gh(1), ch/100000, mod(ch/100, 1000),&
       &  mod(ch, 100), gn(3), nint(cv_n), cv_pre(1), nint(cv_pre(2))/100000, mod(nint(cv_pre(2))/100, 1000),&
@@ -2628,7 +2626,7 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_ctr_guard
-    ! (SL_FIXA, sl_ctr 1 or 3) main, in place of the second sl_cfallback: the weights stay the first call's (the
+    ! (sl_ctr 1 or 3) main, in place of the second sl_cfallback: the weights stay the first call's (the
     ! tracer step uses the solve's transports); only that call's sl_cmax guard on the faces that stay swept
     use param, only: ieast, iwest, jnorth, jsouth, nsub_e, nsub_x
     implicit none
@@ -2680,7 +2678,7 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_ctr_h(k, itrc, FX, FE, istr, iend, jstr, jend)
-    ! (SL_FIXA, sl_ctr /= 0) step3d_t, level k of tracer itrc, after the horizontal fluxes FX, FE (stock and swept,
+    ! (sl_ctr /= 0) step3d_t, level k of tracer itrc, after the horizontal fluxes FX, FE (stock and swept,
     ! with the kept transports): FX += dFu Tc, FE += dFv Tc on the wet faces (umask, vmask: no land or river face; a
     ! river face's tracer flux is set from the river's own transport at Hz^n+1, which omega's final W already holds).
     ! Tc = the centred face value of T* = t(nrhs): imex_bcoef's cu, cv (centred 4th order, masked differences, edge
@@ -2698,7 +2696,7 @@ contains
     integer(kind=4) :: i, j, i0, i1, j0, j1
     ax = 0._8 ; ay = 0._8
     i0 = istr-1 ; i1 = iend+2
-    if (WESTERN_EDGE) i0 = istr               ! (SL_PORT1: the edge macros test ew_periodic, ns_periodic on dev)
+    if (WESTERN_EDGE) i0 = istr               ! (the edge macros test ew_periodic, ns_periodic)
     if (EASTERN_EDGE) i1 = iend+1
     do j = jstr, jend
       do i = i0, i1
@@ -2746,7 +2744,7 @@ contains
       end do
     end do
     if (sl_ctr_pv .and. sl_diag > 0 .and. itrc == 1 .and. allocated(sl_sh)) then
-      ! (SL_FIXD) the shadow tracer (c = 1) takes the difference flux too: its face value is 1
+      ! the shadow tracer (c = 1) takes the difference flux too: its face value is 1
       do j = jstr, jend
         do i = istr, iend
           sl_sh(i,j,k) = sl_sh(i,j,k) - dt*pm(i,j)*pn(i,j)*ctr_pvd(i,j,k)
@@ -2757,7 +2755,7 @@ contains
 
 ! ----------------------------------------------------------------------
   real(kind=8) function ctr_pvd(i, j, k)
-    ! (SL_FIXD) div_h of the difference transport dF on the wet faces (as sl_ctr_h applies it): dFu(i+1) umask(i+1)
+    ! div_h of the difference transport dF on the wet faces (as sl_ctr_h applies it): dFu(i+1) umask(i+1)
     ! - dFu(i) umask(i) + dFv(j+1) vmask(j+1) - dFv(j) vmask(j)
     use grid, only: umask, vmask
     implicit none
@@ -2768,7 +2766,7 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_ctr_v(j, itrc, FC, istr, iend)
-    ! (SL_FIXA, sl_ctr /= 0) step3d_t, row j of tracer itrc, after the explicit vertical fluxes FC (stock, swept, with
+    ! (sl_ctr /= 0) step3d_t, row j of tracer itrc, after the explicit vertical fluxes FC (stock, swept, with
     ! the kept We): FC(k) += dW(k) Tz(k), k = 1 .. nz-1 (dW(0) = dW(nz) = 0), before the implicit step (kept Wi).
     ! Tz = the centred interface value of T* = t(nrhs): the thickness-aware C4 value of t_vadv_c4 (imex_bcoef's cz,
     ! on the present Hz)
@@ -2809,7 +2807,7 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_ctr_hf(k, itrc, FX, FE, istr, iend, jstr, jend)
-    ! (SL_K11FIX, F3: sl_ctr_fct = 1; key 11) sl_ctr_h split for the limiter: the face values Tc of sl_ctr_h (centred
+    ! (sl_ctr_fct = 1; sl_ctr 11) sl_ctr_h split for the limiter: the face values Tc of sl_ctr_h (centred
     ! C4 values of T* = t(nrhs), its sl_ctr /= 3 branch), the low-order flux al = dF Tu with the upwind S^n value
     ! (t(nstp) of the cell the face's dF leaves) added to FX, FE, the antidiffusive rest dF Tc - al kept in fct_ax,
     ! fct_ay (wet faces only; 0 elsewhere). The shadow tracer as in sl_ctr_h (its face value 1 either way)
@@ -2898,7 +2896,7 @@ contains
       end do
     end do
     if (sl_ctr_pv .and. sl_diag > 0 .and. itrc == 1 .and. allocated(sl_sh)) then
-      ! (SL_FIXD) the shadow tracer (c = 1) takes the difference flux too: its face value is 1
+      ! the shadow tracer (c = 1) takes the difference flux too: its face value is 1
       do j = jstr, jend
         do i = istr, iend
           sl_sh(i,j,k) = sl_sh(i,j,k) - dt*pm(i,j)*pn(i,j)*ctr_pvd(i,j,k)
@@ -2909,7 +2907,7 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_ctr_vf(j, itrc, FC, istr, iend)
-    ! (SL_K11FIX, F3: sl_ctr_fct = 1; key 11) sl_ctr_v split for the limiter: the high-order interface value Tz
+    ! (sl_ctr_fct = 1; sl_ctr 11) sl_ctr_v split for the limiter: the high-order interface value Tz
     ! (sl_ctr_v's C4 value of T* = t(nrhs)), the low-order flux
     ! dW Tu with the upwind S^n value (t(nstp) of the cell below where dW > 0, else above) added to FC, the rest
     ! dW (Tz - Tu) kept in fct_az(:,:,k,itrc), k = 1 .. nz-1
@@ -2958,7 +2956,7 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_f4_hpre(k, itrc, FX, FE, istr, iend, jstr, jend)
-    ! (SL_F4: sl_ctr_fct = 2) sl_hflux, level k, tracer itrc, right after compute_horiz_tracer_fluxes.h (FX, FE = UP3
+    ! (sl_ctr_fct = 2) sl_hflux, level k, tracer itrc, right after compute_horiz_tracer_fluxes.h (FX, FE = UP3
     ! of T* = t(nrhs) on the kept FlxU, FlxV, with the open-boundary inflow and river faces as coded) and before
     ! sl_hflux_k1: on every wet u (v) face of the tile that is neither the edge face of a physical side nor a river
     ! face, the low-order flux al = FlxU x t(nstp) of the donor cell; fct_sx (fct_sy) = FX - al, FX = al. Other faces:
@@ -2972,7 +2970,7 @@ contains
     use grid, only: umask, vmask
     use tracers, only: t, nt_step
     use river_frc, only: river_source, nriv_u, riv_u_i, riv_u_j, nriv_v, riv_v_i, riv_v_j
-    use timers, only: reg_tic, reg_toc, rg_sl_f4h      ! (SL_PBB, T6)
+    use timers, only: reg_tic, reg_toc, rg_sl_f4h
     implicit none
     integer(kind=4), intent(in) :: k, itrc, istr, iend, jstr, jend
     real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: FX, FE
@@ -3056,13 +3054,13 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_f4_hpost(k, itrc, istr, iend, jstr, jend)
-    ! (SL_F4: sl_ctr_fct = 2) sl_hflux, level k, tracer itrc, after sl_hflux_k1 and key 11's sl_ctr_hf: on the hot
+    ! (sl_ctr_fct = 2) sl_hflux, level k, tracer itrc, after sl_hflux_k1 and sl_ctr 11's sl_ctr_hf: on the hot
     ! faces sl_hflux_k1 blended (1 - w) FX + w F_swept/dt with FX the low-order flux, so the stock rest there is
     ! (1 - w) fct_sx; then fct_ax += fct_sx, fct_ay += fct_sy (the faces sl_ctr_hf sets). With diagnostics level 2
     ! the cells beside a hot face take kind 2 in fct_mk
     !DIR$ ATTRIBUTES NOINLINE :: sl_f4_hpost
     use dimensions, only: nz
-    use timers, only: reg_tic, reg_toc, rg_sl_f4h      ! (SL_PBB, T6)
+    use timers, only: reg_tic, reg_toc, rg_sl_f4h
     implicit none
     integer(kind=4), intent(in) :: k, itrc, istr, iend, jstr, jend
     real(kind=8) :: w
@@ -3105,8 +3103,8 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_f4_vsplit(j, itrc, FC, istr, iend)
-    ! (SL_F4: sl_ctr_fct = 2) sl_vflux_f4, row j, tracer itrc, after sl_vflux: FC = the stock U3 flux of T* on the kept
-    ! We (in a hot column SL's flux, sl_vflux_k1) + key 11's low-order dW Tu (sl_ctr_vf; Tu = t(nstp) below where
+    ! (sl_ctr_fct = 2) sl_vflux_f4, row j, tracer itrc, after sl_vflux: FC = the stock U3 flux of T* on the kept
+    ! We (in a hot column SL's flux, sl_vflux_k1) + sl_ctr 11's low-order dW Tu (sl_ctr_vf; Tu = t(nstp) below where
     ! dW > 0, else above). At each wet interface k = 1 .. nz-1 the stock part's low-order flux al = We x t(nstp) of the
     ! donor (level k where We > 0, else k+1): fct_sz = FC - dW Tu - al, FC = al + dW Tu, fct_az += fct_sz. In a hot
     ! column (a cell with wx > 0, sl_vflux_k1's test) an interface whose U3 stencil k-1 .. k+2 holds a cell with
@@ -3118,7 +3116,7 @@ contains
     use ocean_vars, only: we
     use grid, only: rmask
     use tracers, only: t, iTandS
-    use timers, only: reg_tic, reg_toc, rg_sl_f4v      ! (SL_PBB, T6)
+    use timers, only: reg_tic, reg_toc, rg_sl_f4v
     implicit none
     integer(kind=4), intent(in) :: j, itrc, istr, iend
     real(kind=8), intent(inout) :: FC(istr-2:iend+2,0:nz)
@@ -3151,7 +3149,7 @@ contains
         else
           al = We(i,j,k)*t(i,j,k+1,nstp,itrc)
         end if
-        if (ctr_dw(i,j,k) > 0._8) then         ! key 11's low-order part, as sl_ctr_vf formed it
+        if (ctr_dw(i,j,k) > 0._8) then         ! sl_ctr 11's low-order part, as sl_ctr_vf formed it
           du = ctr_dw(i,j,k)*t(i,j,k,nstp,itrc)
         else
           du = ctr_dw(i,j,k)*t(i,j,k+1,nstp,itrc)
@@ -3171,12 +3169,12 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_ctr_fct2_apply(istr, iend, jstr, jend)
-    ! (SL_F4: sl_ctr_fct = 2) step3d_t: Zalesak's limiter (F3's arithmetic, SL_K11FIX; F3's own value 1 is not
-    ! carried) on the summed A (stock rest + key 11's);
+    ! (sl_ctr_fct = 2) step3d_t: Zalesak's limiter (the arithmetic of sl_ctr_fct's
+    ! description) on the summed A (stock rest + sl_ctr 11's);
     ! with diagnostics level 2 also the SL_FCT2 line: faces with A and limited (horizontal, vertical), the share of
     ! the stock rest removed, and the cells out of the bounds before (tL) and after the limiter by kind (fct_mk: 2 = an
     ! SL face, the hot column's SL interfaces or the arrival term; 1 = beside an open edge or river face; outflow Courant
-    ! number co = dt pm pn x the outflow of the kept transports and key 11's dF, dW / Hz^n; V = within the volume-closure
+    ! number co = dt pm pn x the outflow of the kept transports and sl_ctr 11's dF, dW / Hz^n; V = within the volume-closure
     ! residual |Hz^n - dt pm pn (out - in) - Ve| / Ve x the bound)
     !DIR$ ATTRIBUTES NOINLINE :: sl_ctr_fct2_apply
     use dimensions, only: nz
@@ -3187,16 +3185,16 @@ contains
     use tracers, only: t, nt_step
     use roms_mpi, only: exchange_xxx
     use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_sum, mpi_min, mpi_max
-    use timers, only: reg_tic, reg_toc, rg_sl_f4f, rg_sl_f4x, rg_sl_f4a, rg_sl_f4c   ! (SL_PBB, T6)
+    use timers, only: reg_tic, reg_toc, rg_sl_f4f, rg_sl_f4x, rg_sl_f4a, rg_sl_f4c
     implicit none
     integer(kind=4), intent(in) :: istr, iend, jstr, jend
     real(kind=8), dimension(istr:iend+1,jstr:jend+1) :: bx, by
     real(kind=8) :: dtpp, ve, tl, tmx, tmn, pin, pout, qp, qm, c, a, dc, fzb, fzt, ls(4), gs(4), lm(1), gm(1)
     real(kind=8) :: ds(21), dg(21), dx(2), dxg(2), fo, fi, co, ex, tol, tf, vr
-    real(kind=8), allocatable, dimension(:,:,:), save :: b7x, b7n   ! (SL_PBB, B7) per level 3 x 3 extrema
+    real(kind=8), allocatable, dimension(:,:,:), save :: b7x, b7n   ! per level 3 x 3 extrema
     integer(kind=4) :: i, j, k, ii, jj, kk, itrc, ierr, n
     logical :: d2
-    ! (SL_OPF, B4's remainder) both tracers' factor loops first, one exchange of their R+- (four arrays), then both
+    ! both tracers' factor loops first, one exchange of their R+- (four arrays), then both
     ! applies: phases iph 1, 2 the factor loops, 3, 4 the applies; tracer 1's R+-, its diagnostics arrays (level 2)
     ! and its counters ds, dx wait in h_* / dss, dxs (storage swapped with move_alloc: the loops' statements and arrays
     ! are the same)
@@ -3220,12 +3218,12 @@ contains
         if (doa) call f4_swap                ! this tracer's R+-, diagnostics arrays and counters in place
       end if
       if (dof) then
-      call reg_tic(rg_sl_f4f)                ! (SL_PBB, T6) factor loop, exchange, apply, census and lines
+      call reg_tic(rg_sl_f4f)                ! factor loop, exchange, apply, census and lines
       fct_rp = 0._8 ; fct_rm = 0._8
       if (d2) then
         ds = 0._8 ; dx = 0._8
       end if
-      ! (SL_PBB, B7) the bounds in two steps: per level the extrema of t^n and t* over the wet cells of the 3 x 3
+      ! the bounds in two steps: per level the extrema of t^n and t* over the wet cells of the 3 x 3
       ! (b7x, b7n), then over the levels k-1 .. k+1 in the factor loop; max and min are exact, so these are the
       ! values of the 27-cell search (rmask is the same at every level)
       do k = 1, nz
@@ -3264,14 +3262,14 @@ contains
             pin = dtpp*pin ; pout = dtpp*pout
             tl = t(i,j,k,nnew,itrc)/ve
             tmx = -huge(1._8) ; tmn = huge(1._8)
-            do kk = max(1, k-1), min(nz, k+1)             ! (SL_PBB, B7) the levels' 3 x 3 extrema
+            do kk = max(1, k-1), min(nz, k+1)             ! the levels' 3 x 3 extrema
               tmx = max(tmx, b7x(i,j,kk)) ; tmn = min(tmn, b7n(i,j,kk))
             end do
             qp = max(0._8, tmx - tl)*ve ; qm = max(0._8, tl - tmn)*ve
             fct_rp(i,j,k) = 1._8 ; fct_rm(i,j,k) = 1._8
             if (pin > qp) fct_rp(i,j,k) = qp/pin
             if (pout > qm) fct_rm(i,j,k) = qm/pout
-            if (d2) then                     ! (SL_F4) the low-order state against the bounds, by kind
+            if (d2) then                     ! the low-order state against the bounds, by kind
               fo = max(0._8, FlxU(i+1,j,k)) - min(0._8, FlxU(i,j,k)) + max(0._8, FlxV(i,j+1,k)) - min(0._8, FlxV(i,j,k))&
               &  + max(0._8, ctr_du(i+1,j,k)) - min(0._8, ctr_du(i,j,k)) + max(0._8, ctr_dv(i,j+1,k))&
               &  - min(0._8, ctr_dv(i,j,k))
@@ -3313,7 +3311,7 @@ contains
       end do
       call reg_toc(rg_sl_f4f)
       end if
-      if (h12 .and. iph == 1) then           ! (SL_OPF) tracer 1's arrays and counters wait; tracer 2 takes the others
+      if (h12 .and. iph == 1) then           ! tracer 1's arrays and counters wait; tracer 2 takes the others
         if (.not. allocated(h_rp)) then
           allocate(h_rp, mold=fct_rp) ; allocate(h_rm, mold=fct_rm) ; h_rp = 0._8 ; h_rm = 0._8
         end if
@@ -3323,7 +3321,7 @@ contains
         end if
         call f4_swap
       end if
-      if (h12 .and. iph == nt_step) then     ! (SL_OPF) both tracers' R+- in one exchange
+      if (h12 .and. iph == nt_step) then     ! both tracers' R+- in one exchange
         call reg_tic(rg_sl_f4x)
         call exchange_xxx(h_rp, h_rm, fct_rp, fct_rm)
         call reg_toc(rg_sl_f4x)
@@ -3406,7 +3404,7 @@ contains
       call reg_toc(rg_sl_f4a)
       call reg_tic(rg_sl_f4c)
       if (d2) then
-        ! (SL_F4) diagnostics only, after the limiter (nothing of the model changes): the faces' factors C again (as
+        ! diagnostics only, after the limiter (nothing of the model changes): the faces' factors C again (as
         ! above, from the exchanged R+-), the faces with A and limited, the share of the stock rest removed; the state
         ! after the limiter against the bounds, by kind
         do k = 1, nz
@@ -3485,7 +3483,7 @@ contains
         if (mynode == 0) write(*,'(1x,A,I8,I3,2I10,ES11.3,2ES24.16)') 'SL_FCT', iic, itrc, nint(gs(1)), nint(gs(2)),&
         &  gm(1), gs(3), gs(4)
       end if
-      if (d2) then                           ! (SL_F4) the SL_FCT2 line
+      if (d2) then                           ! the SL_FCT2 line
         call mpi_allreduce(ds, dg, 21, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
         call mpi_allreduce(dx, dxg, 2, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
         if (mynode == 0) write(*,'(1x,A,I8,I3,4I11,2ES11.3,13I9,2ES11.3)') 'SL_FCT2', iic, itrc,&
@@ -3496,7 +3494,7 @@ contains
     end do
   contains
     subroutine f4_swap
-      ! (SL_OPF, sl_hk2 part 12) R+-, the diagnostics arrays (level 2) and the counters of the waiting tracer
+      ! R+-, the diagnostics arrays (level 2) and the counters of the waiting tracer
       ! exchanged with the ones in place (storage moved, no copy of the arrays)
       real(kind=8), allocatable, dimension(:,:,:) :: tq
       real(kind=8) :: t21(21), t2(2)
@@ -3528,7 +3526,7 @@ contains
     use grid, only: pm, pn, rmask
     use tracers, only: t, iTandS
     use timers, only: reg_tic, reg_toc, rg_sl_trc, rg_sl_vflux
-    use param, only: iSW_corn, jSW_corn   ! (SL_EDGE) the SL_EDGE line's cell
+    use param, only: iSW_corn, jSW_corn   ! the SL_EDGE line's cell
     implicit none
     integer(kind=4), intent(in) :: j, itrc, istr, iend
     real(kind=8), intent(inout) :: FC(istr-2:iend+2,0:nz)
@@ -3555,7 +3553,7 @@ contains
       do k = 1, nz
         hzc(k) = Hz(i,j,k)
         v1(k) = sl_hz0(i,j,k) - dtpp*(FlxU(i+1,j,k)-FlxU(i,j,k)+FlxV(i,j+1,k)-FlxV(i,j,k))
-        if (sl_ctr_pv) v1(k) = v1(k) - dtpp*ctr_pvd(i,j,k)   ! (SL_FIXD) the content holds dF's flux too
+        if (sl_ctr_pv) v1(k) = v1(k) - dtpp*ctr_pvd(i,j,k)   ! the content holds dF's flux too
         if (wx(k) > 0._8 .and. v1(k) >= sl_v1min*sl_hz0(i,j,k)) then
           a(k) = t(i,j,k,nnew,itrc)
           if (itrc <= iTandS) a(k) = a(k) + sl_hz0(i,j,k)*(sl_nu*sl_en(i,j,k,itrc) + sl_rho*sl_et(i,j,k,itrc))
@@ -3577,7 +3575,7 @@ contains
         do k = 1, nz
           v1(k) = sl_hz0(i,j,k) - dtpp*(sl_wu(i+1,j,k)*FlxU(i+1,j,k)-sl_wu(i,j,k)*FlxU(i,j,k)&
           &     + sl_wv(i,j+1,k)*FlxV(i,j+1,k)-sl_wv(i,j,k)*FlxV(i,j,k))
-          if (sl_edge_fix == 1) then                 ! (SL_EDGE) the pseudo-density only where it is defined
+          if (sl_edge_fix == 1) then                 ! the pseudo-density only where it is defined
             if (itrc == 1 .and. v1(k) < eg_min(1)*sl_hz0(i,j,k)) eg_min = [v1(k)/sl_hz0(i,j,k),&
             &  dble((i+iSW_corn)*1000 + (j+jSW_corn))*100._8 + dble(k)]
             if (v1(k) < sl_v1min*sl_hz0(i,j,k)) then
@@ -3600,7 +3598,7 @@ contains
         ! shadow tracer: content after the explicit vertical step against that volume
         do k = 1, nz
           v1(k) = sl_hz0(i,j,k) - dtpp*(FlxU(i+1,j,k)-FlxU(i,j,k)+FlxV(i,j+1,k)-FlxV(i,j,k))
-          if (sl_ctr_pv) v1(k) = v1(k) - dtpp*ctr_pvd(i,j,k)   ! (SL_FIXD) sl_sh holds dF too (sl_ctr_h)
+          if (sl_ctr_pv) v1(k) = v1(k) - dtpp*ctr_pvd(i,j,k)   ! sl_sh holds dF too (sl_ctr_h)
           sh(k) = sl_sh(i,j,k)
           if (wx(k) > 0._8) then
             a(k) = sh(k)/v1(k) ; vg(k) = v1(k)
@@ -3653,9 +3651,9 @@ contains
       sl_eu = sl_eun ; sl_ev = sl_evn
     end if
     sl_hotprev = sl_anyhot
-    if (sl_edge_fix == 1 .and. sl_dl(2)) call edge_line   ! (SL_EDGE) (SL_PORT1, O1: from level 2 on)
+    if (sl_edge_fix == 1 .and. sl_dl(2)) call edge_line   ! (from level 2 on)
     if (sl_diag == 0 .and. sl_dlev /= 1) return  ! level 1 has SL_TRC without sl_diag
-    if (sl_diag > 0) call vs_lines               ! (SL_VSTEP) every step
+    if (sl_diag > 0) call vs_lines               ! every step
     jp = min(iic, 2*ninfo) - 1
     ip = 1
     do while (ip < jp)
@@ -3710,7 +3708,7 @@ contains
     dm_v1 = [huge(1._8), huge(1._8), 0._8]
   contains
     subroutine edge_line
-      ! (SL_EDGE) at the SL line's cadence: SL_EDGE step, cell-levels the carry's guard took (T), the smallest carry
+      ! at the SL line's cadence: SL_EDGE step, cell-levels the carry's guard took (T), the smallest carry
       ! pseudo-volume v1/Hz^n met (T; 1e30: none in a hot column) and its global cell (i, j, k)
       use mpi_f08, only: mpi_2double_precision, mpi_minloc
       real(kind=8) :: gn(1), gm(2), ln(1)
@@ -3730,9 +3728,8 @@ contains
       eg_n = 0._8 ; eg_min = [1.e30_8, 0._8]
     end subroutine edge_line
     subroutine vs_lines
-      ! (SL_VSTEP, sl_diag) every step: SL_CKEEP step, faces put to stock above sl_ckeep (tracer level-n test,
-      ! tracer corrector tests, momentum), the largest c2d among them and its cell (i, j, k). (The test rounds'
-      ! SL_CZWIN line, a fixed window at N6's slope site, is not carried.)
+      ! (sl_diag) every step: SL_CKEEP step, faces put to stock above sl_ckeep (tracer level-n test,
+      ! tracer corrector tests, momentum), the largest c2d among them and its cell (i, j, k).
       use mpi_f08, only: mpi_2double_precision, mpi_maxloc
       real(kind=8) :: gn(3), gm(2)
       integer(kind=4) :: code
@@ -4436,7 +4433,7 @@ contains
         td = (a00*qt(i0,j0) + a10*qt(i0+1,j0) + a01*qt(i0,j0+1) + a11*qt(i0+1,j0+1))/s
         dh = FlxU(i+1,j,k)-FlxU(i,j,k)+FlxV(i,j+1,k)-FlxV(i,j,k)
         tp_n = tp_n + 1 ; tp_i(tp_n) = i ; tp_j(tp_n) = j
-        if (sl_plim == 2) pf_w(i,j,k) = w             ! (SL_PLIM, A2) the cell's share of the flux taken out
+        if (sl_plim == 2) pf_w(i,j,k) = w             ! the cell's share of the flux taken out
         tp_d(tp_n) = w*(Hz_bak(i,j,k)*(td - qt(i,j)) - pp*dh*t(i,j,k,nstp,itrc)&
         &          + pp*(FX(i+1,j)-FX(i,j)+FE(i,j+1)-FE(i,j)))
       end do
@@ -4469,7 +4466,7 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_pfct_h(k, itrc, FX, FE, cf_stp, cf_bak, istr, iend, jstr, jend)
-    ! (SL_PLIM, A2: sl_plim = 2) pre_step3d pass 2, level k, tracer itrc, right after compute_horiz_tracer_fluxes.h
+    ! (sl_plim = 2) pre_step3d pass 2, level k, tracer itrc, right after compute_horiz_tracer_fluxes.h
     ! and before sl_t_pred and the stock update (which overwrites t(indx) = t^n-1 of the tile's interior cells):
     ! - q = cf_stp t^n + cf_bak t^n-1 (t^n alone where cf_bak = 0) on the tile and its 1-point halo (pf_q);
     ! - per wet interior cell the max / min of t^n and t^n-1 over its wet 3 x 3 cells (pf_mx, pf_mn), widened by the
@@ -4485,7 +4482,7 @@ contains
     use grid, only: umask, vmask, rmask
     use tracers, only: t, nt_step
     use river_frc, only: river_source, riv_trc, riv_uflx, riv_vflx, nriv_u, riv_u_i, riv_u_j, nriv_v, riv_v_i, riv_v_j
-    use timers, only: reg_tic, reg_toc, rg_sl_a2h      ! (SL_PBB, T6)
+    use timers, only: reg_tic, reg_toc, rg_sl_a2h
     implicit none
     integer(kind=4), intent(in) :: k, itrc, istr, iend, jstr, jend
     real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: FX, FE
@@ -4586,14 +4583,14 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_pfct_v(j, itrc, FC, istr, iend)
-    ! (SL_PLIM, A2: sl_plim = 2) pre_step3d pass 2, A2's first row loop, row j, tracer itrc, right after
+    ! (sl_plim = 2) pre_step3d pass 2, the limiter's first row loop, row j, tracer itrc, right after
     ! compute_vert_tracer_fluxes.h (FC = We x the thickness-aware C4 value of t^n): at the wet interfaces k = 1 .. nz-1
     ! the low-order flux al = We x q of the donor (level k where We > 0, else k+1), pf_az = FC - al, FC = al
     !DIR$ ATTRIBUTES NOINLINE :: sl_pfct_v
     use dimensions, only: nz
     use ocean_vars, only: we
     use grid, only: rmask
-    use timers, only: reg_tic, reg_toc, rg_sl_a2v      ! (SL_PBB, T6)
+    use timers, only: reg_tic, reg_toc, rg_sl_a2v
     implicit none
     integer(kind=4), intent(in) :: j, itrc, istr, iend
     real(kind=8), intent(inout) :: FC(istr-2:iend+2,0:nz)
@@ -4620,7 +4617,7 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_pfct_apply(Hz_fwd, dtau, istr, iend, jstr, jend)
-    ! (SL_PLIM, A2: sl_plim = 2) pre_step3d pass 2, after every row's explicit vertical stage (t(nnew) holds the
+    ! (sl_plim = 2) pre_step3d pass 2, after every row's explicit vertical stage (t(nnew) holds the
     ! content with the low-order fluxes) and before the implicit solves: Zalesak's limiter on pf_ax, pf_ay, pf_az
     ! (as sl_ctr_fct2_apply): per wet interior cell Ve = Hz_fwd + dtau pm pn (Wi(k) - Wi(k-1)) (Wi(0) = Wi(nz) = 0, the
     ! implicit rows' sum), tmax / tmin = max / min of pf_mx / pf_mn over levels k-1 .. k+1, P+ (P-) = dtau pm pn x the
@@ -4638,7 +4635,7 @@ contains
     use tracers, only: t, nt_step
     use roms_mpi, only: exchange_xxx
     use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_sum, mpi_min
-    use timers, only: reg_tic, reg_toc, rg_sl_a2f, rg_sl_a2x, rg_sl_a2a, rg_sl_a2l   ! (SL_PBB, T6)
+    use timers, only: reg_tic, reg_toc, rg_sl_a2f, rg_sl_a2x, rg_sl_a2a, rg_sl_a2l
     implicit none
     integer(kind=4), intent(in) :: istr, iend, jstr, jend
     real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2,nz), intent(in) :: Hz_fwd
@@ -4821,7 +4818,7 @@ contains
     ! weights. Nothing to do without a hot tracer face.
     use dimensions, only: nz, inode, jnode
     use param, only: ocean_grid_comm, np_xi, np_eta, lm, mm
-    use param, only: iSW_corn, jSW_corn      ! (SL_MSUB) the SL_MSUB_M line
+    use param, only: iSW_corn, jSW_corn      ! the SL_MSUB_M line
     use scalars, only: dt, nstp, iic
     use ocean_vars, only: u, v, hz, flxu, flxv
     use eos_vars, only: rho1, rho             ! spikes: rho1 (eos = 'nonlinear') or rho ('linear')
@@ -4841,7 +4838,7 @@ contains
     &               cm2
     logical :: hc(istr-2:iend+2,jstr-2:jend+2)
     integer(kind=4) :: i, j, k, ierr
-    ! (SL_MSUB, ported to fd4, SL_DDAMP) the momentum criterion's terms at each level's largest cell (crit, cfc,
+    ! the momentum criterion's terms at each level's largest cell (crit, cfc,
     ! dvx rv, dvy rv, pseudo-volume, floored) and the cell (1 u / 2 v grid, local i, j), printed (SL_MSUB_M) when the
     ! level's count exceeds 16
     real(kind=8) :: mt(6,nz)
@@ -4861,7 +4858,7 @@ contains
     end if
     wtu = sl_wu ; wtv = sl_wv
     ! (e) the tracer faces' c2d on the halo for the momentum faces: exchanged together with the volumes after their
-    ! loop, which does not read these four (SL_OPF, B4's remainder)
+    ! loop, which does not read these four
     if (sl_mvol == 2) then          ! swept volume dt U* alone (the means below then give dt U*)
       sl_fu0 = FlxU ; sl_fv0 = FlxV
     end if
@@ -4888,7 +4885,7 @@ contains
         end do
       end do
     end do
-    ! (SL_OPF) the ten fields in one exchange call (the same values as the separate calls)
+    ! the ten fields in one exchange call (the same values as the separate calls)
     call exchange_xxx(wtu, wtv, sl_c2u, sl_c2v, mvux, mvuy, mvvx, mvvy, mvolu, mvolv)
     call reg_toc(rg_sl_mp2)
     call reg_tic(rg_sl_mp3)
@@ -4962,7 +4959,7 @@ contains
             cm2 = max(sl_c2u(i-1,j,k), sl_c2u(i,j,k))
             if (cm2 <= sl_cstock .or. cm2 > sl_ckeep) then
               mwux(i,j,k) = 0._8 ; lsm(3) = lsm(3) + 1._8
-              if (sl_diag > 0 .and. cm2 > sl_ckeep .and. i <= gu%i1) call vs_ck(3, cm2, i, j, k)   ! (SL_VSTEP)
+              if (sl_diag > 0 .and. cm2 > sl_ckeep .and. i <= gu%i1) call vs_ck(3, cm2, i, j, k)
             else
               lkm(k) = 1._8                      ! (e) kept swept
             end if
@@ -4975,7 +4972,7 @@ contains
             cm2 = max(sl_c2v(i-1,j,k), sl_c2v(i,j,k))
             if (cm2 <= sl_cstock .or. cm2 > sl_ckeep) then
               mwuy(i,j,k) = 0._8 ; lsm(3) = lsm(3) + 1._8
-              if (sl_diag > 0 .and. cm2 > sl_ckeep .and. j <= gu%j1) call vs_ck(3, cm2, i, j, k)   ! (SL_VSTEP)
+              if (sl_diag > 0 .and. cm2 > sl_ckeep .and. j <= gu%j1) call vs_ck(3, cm2, i, j, k)
             else
               lkm(k) = 1._8                      ! (e) kept swept
             end if
@@ -4988,7 +4985,7 @@ contains
             cm2 = max(sl_c2u(i,j-1,k), sl_c2u(i,j,k))
             if (cm2 <= sl_cstock .or. cm2 > sl_ckeep) then
               mwvx(i,j,k) = 0._8 ; lsm(3) = lsm(3) + 1._8
-              if (sl_diag > 0 .and. cm2 > sl_ckeep .and. i <= gv%i1) call vs_ck(3, cm2, i, j, k)   ! (SL_VSTEP)
+              if (sl_diag > 0 .and. cm2 > sl_ckeep .and. i <= gv%i1) call vs_ck(3, cm2, i, j, k)
             else
               lkm(k) = 1._8                      ! (e) kept swept
             end if
@@ -5001,7 +4998,7 @@ contains
             cm2 = max(sl_c2v(i,j-1,k), sl_c2v(i,j,k))
             if (cm2 <= sl_cstock .or. cm2 > sl_ckeep) then
               mwvy(i,j,k) = 0._8 ; lsm(3) = lsm(3) + 1._8
-              if (sl_diag > 0 .and. cm2 > sl_ckeep .and. j <= gv%j1) call vs_ck(3, cm2, i, j, k)   ! (SL_VSTEP)
+              if (sl_diag > 0 .and. cm2 > sl_ckeep .and. j <= gv%j1) call vs_ck(3, cm2, i, j, k)
             else
               lkm(k) = 1._8                      ! (e) kept swept
             end if
@@ -5053,7 +5050,7 @@ contains
       sl_msubm(k) = sl_count(gmx(nz+k))
     end do
     sl_mon = any(sl_levhm)
-    ! (SL_MSUB) above 16 (k1's fixed cap): step, level, count, grid (1 u, 2 v), global i, j of the cell, then crit, cfc,
+    ! above 16 (the former fixed cap): step, level, count, grid (1 u, 2 v), global i, j of the cell, then crit, cfc,
     ! dvx rv, dvy rv, pseudo-volume 1 - (dvx + dvy) rv, floored
     do k = 1, nz
       if (sl_msubm(k) > 16 .and. lmx(nz+k) >= gmx(nz+k) .and. lmx(nz+k) > 0._8)&
@@ -5200,7 +5197,7 @@ contains
       bad = max(dg(ii,jj,k), dg(ii-1,jj,k), dg(ii+1,jj,k), dg(ii,jj-1,k), dg(ii,jj+1,k)) > 0.5_8
     end function bad
     subroutine crit(g, wx_, wy_, vx_, vy_, vol_, mk, fl, cm, ig)
-      ! swept_flux_mod's criterion over the cells of g with a hot face or next to one; (SL_MSUB) ig = 1 (u), 2 (v):
+      ! swept_flux_mod's criterion over the cells of g with a hot face or next to one; ig = 1 (u), 2 (v):
       ! the level's largest cell and its terms go to mt, mij (host, level k)
       type(mgrid_t), intent(in) :: g
       real(kind=8), dimension(GLOBAL_2D_ARRAY), intent(in) :: wx_, wy_, vx_, vy_, vol_, mk
@@ -5711,7 +5708,7 @@ contains
     end do
     call exchange_xxx(pu, pv)
     sl_zu = u(:,:,:,nstp) ; sl_zv = v(:,:,:,nstp)
-    if (sl_cor_mask == 1) then               ! (SL_LAW5) the levels not filled below: masked too
+    if (sl_cor_mask == 1) then               ! the levels not filled below: masked too
       do k = 1, nz
         sl_zu(:,:,k) = sl_zu(:,:,k)*umask(:,:) ; sl_zv(:,:,k) = sl_zv(:,:,k)*vmask(:,:)
       end do
@@ -5722,7 +5719,7 @@ contains
         do j = gu%j0, gu%j1
           do i = gu%i0, gu%i1
             sl_zu(i,j,k) = u(i,j,k,nnew)/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))
-            ! (SL_LAW5) land faces carry unmasked step3d_uv1 values until step3d_uv2 (SL_VCORNER.md sec. 2)
+            ! land faces carry unmasked step3d_uv1 values until step3d_uv2
             if (sl_cor_mask == 1) sl_zu(i,j,k) = sl_zu(i,j,k)*umask(i,j)
             sl_r0u(i,j,k) = sl_zu(i,j,k)
             if (sl_wcu(i,j,k) > 0._8) then
@@ -5734,7 +5731,7 @@ contains
         do j = gv%j0, gv%j1
           do i = gv%i0, gv%i1
             sl_zv(i,j,k) = v(i,j,k,nnew)/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))
-            if (sl_cor_mask == 1) sl_zv(i,j,k) = sl_zv(i,j,k)*vmask(i,j)   ! (SL_LAW5) as sl_zu
+            if (sl_cor_mask == 1) sl_zv(i,j,k) = sl_zv(i,j,k)*vmask(i,j)   ! as sl_zu
             sl_r0v(i,j,k) = sl_zv(i,j,k)
             if (sl_wcv(i,j,k) > 0._8) then
               rvl = dt*0.25_8*(pm(i,j)+pm(i,j-1))*(pn(i,j)+pn(i,j-1))/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))
@@ -5749,7 +5746,7 @@ contains
         do j = gu%j0, gu%j1
           do i = gu%i0, gu%i1
             sl_zu(i,j,k) = u(i,j,k,nnew)/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))
-            if (sl_cor_mask == 1) sl_zu(i,j,k) = sl_zu(i,j,k)*umask(i,j)     ! (SL_LAW5) as with uv_cor
+            if (sl_cor_mask == 1) sl_zu(i,j,k) = sl_zu(i,j,k)*umask(i,j)     ! as with uv_cor
             sl_r0u(i,j,k) = sl_zu(i,j,k)
             if (sl_wcu(i,j,k) > 0._8) then
               rvl = dt*0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))
@@ -5760,7 +5757,7 @@ contains
         do j = gv%j0, gv%j1
           do i = gv%i0, gv%i1
             sl_zv(i,j,k) = v(i,j,k,nnew)/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))
-            if (sl_cor_mask == 1) sl_zv(i,j,k) = sl_zv(i,j,k)*vmask(i,j)     ! (SL_LAW5) as with uv_cor
+            if (sl_cor_mask == 1) sl_zv(i,j,k) = sl_zv(i,j,k)*vmask(i,j)     ! as with uv_cor
             sl_r0v(i,j,k) = sl_zv(i,j,k)
             if (sl_wcv(i,j,k) > 0._8) then
               rvl = dt*0.25_8*(pm(i,j)+pm(i,j-1))*(pn(i,j)+pn(i,j-1))/(0.5_8*(Hz(i,j,k)+Hz(i,j-1,k)))
@@ -5965,19 +5962,18 @@ contains
 
 ! ----------------------------------------------------------------------
   subroutine sl_box_hook(stage)
-    ! (SL_VSTEP, sl_box = 1) the box dump, called from main: 1 start of the step (u, v nstp: fields 1, 2);
+    ! (sl_box = 1) the box dump, called from main: 1 start of the step (u, v nstp: fields 1, 2);
     ! 2 after sl_ts_prep (the key's cz per interface dt pm pn |We + Wi| / min(Hz_k, Hz_k+1) of the corrector-stage
     ! omega: 12; Hz: 113); 3 before the corrector's solve (u, v nnew kept); 4 after it (u, v nnew before 30, 31
     ! and after 32, 33, as they are there (Hz-weighted); the correction after - before 52, 53); 5 after the
-    ! solve (u, v nnew 34, 35; tree h1's IMEX_VORD step stood between 4 and 5); 6 after the second sl_cfallback (sl_wu, sl_wv 20, 21; sl_c2u, sl_c2v 22, 23; the
+    ! solve (u, v nnew 34, 35); 6 after the second sl_cfallback (sl_wu, sl_wv 20, 21; sl_c2u, sl_c2v 22, 23; the
     ! stage-2 flags sl_cdeg 64; FlxU, FlxV 67, 68); 7 after sl_filter (u, v nnew 46, 47). No-op unless sl_box = 1.
-    ! (SL_OBC, tree i1; dump only, fields >= 300) 1: T, S (nstp) 300, 301; 2: prsgrd's ru, rv (the pressure-gradient
+    ! (dump only, fields >= 300) 1: T, S (nstp) 300, 301; 2: prsgrd's ru, rv (the pressure-gradient
     ! term, private scratch A3d 1, 2) 311, 312, We, Wi 313, 314, advb_slrt 315; 7: T, S (nnew) 320, 321; 8 (main, after
     ! pre_step3d): the predictor's u, v (nnew, m/s) 302, 303 and T, S (nnew) 304, 305; 9 (after set_HUV1 and the first
     ! sl_cfallback): the predictor-stage FlxU, FlxV 306, 307 and sl_wu, sl_wv 308, 309; 10 (after step3d_uv1, before
     ! visc3d): u, v (nnew, Hz-weighted) 316, 317 and ru, rv (pressure gradient + Coriolis + advection) 318, 319.
-    ! (The test rounds' IMEX closure fields 400-493 of sl_bdump, stages 11-13, are not carried.)
-    ! (SL_MADV, tree fd6; dump only) 2-D fields, one record each with levels 0..0 (bx2): 1 (start of the step):
+    ! (dump only) 2-D fields, one record each with levels 0..0 (bx2): 1 (start of the step):
     ! zeta(knew) (level n, the step's set_depth) 330 and DU_avg1, DV_avg1 336, 337; 10 (after step3d_uv1): rufrc,
     ! rvfrc (the 3-D forcing of the barotropic step) 331, 332; 6 (after step3d_uv2 and the second sl_cfallback):
     ! zeta(knew) (level n+1) 333 and DU_avg1, DV_avg1 (the barotropic step's transports) 334, 335.
@@ -5999,7 +5995,7 @@ contains
     case (1)
       call bxw(1, u(:,:,:,nstp), 1, nz) ; call bxw(2, v(:,:,:,nstp), 1, nz)
       call bxw(300, t(:,:,:,nstp,itemp), 1, nz) ; call bxw(301, t(:,:,:,nstp,isalt), 1, nz)
-      call bx2(330, zeta(:,:,knew)) ; call bx2(336, DU_avg1) ; call bx2(337, DV_avg1)   ! (SL_MADV)
+      call bx2(330, zeta(:,:,knew)) ; call bx2(336, DU_avg1) ; call bx2(337, DV_avg1)
     case (8)
       call bxw(302, u(:,:,:,nnew), 1, nz) ; call bxw(303, v(:,:,:,nnew), 1, nz)
       call bxw(304, t(:,:,:,nnew,itemp), 1, nz) ; call bxw(305, t(:,:,:,nnew,isalt), 1, nz)
@@ -6009,7 +6005,7 @@ contains
     case (10)
       call bxw(316, u(:,:,:,nnew), 1, nz) ; call bxw(317, v(:,:,:,nnew), 1, nz)
       call bxp(318, A3d(:,1)) ; call bxp(319, A3d(:,2))
-      call bx2(331, rufrc) ; call bx2(332, rvfrc)   ! (SL_MADV)
+      call bx2(331, rufrc) ; call bx2(332, rvfrc)
     case (2)
       call bxp(311, A3d(:,1)) ; call bxp(312, A3d(:,2))
       call bxw(313, We, 0, nz) ; call bxw(314, Wi, 0, nz)
@@ -6040,14 +6036,14 @@ contains
       call bxw(22, sl_c2u, 1, nz) ; call bxw(23, sl_c2v, 1, nz)
       if (allocated(sl_cdeg)) call bxw(64, sl_cdeg, 1, nz)
       call bxw(67, FlxU, 1, nz) ; call bxw(68, FlxV, 1, nz)
-      call bx2(333, zeta(:,:,knew)) ; call bx2(334, DU_avg1) ; call bx2(335, DV_avg1)   ! (SL_MADV)
+      call bx2(333, zeta(:,:,knew)) ; call bx2(334, DU_avg1) ; call bx2(335, DV_avg1)
     case (7)
       call bxw(46, u(:,:,:,nnew), 1, nz) ; call bxw(47, v(:,:,:,nnew), 1, nz)
       call bxw(320, t(:,:,:,nnew,itemp), 1, nz) ; call bxw(321, t(:,:,:,nnew,isalt), 1, nz)
     end select
   contains
     subroutine bxp(fid, q1)
-      ! (SL_OBC) a private-scratch 3-D array (A3d column, laid out as PRIVATE_2D_SCRATCH_ARRAY x nz on this rank's
+      ! a private-scratch 3-D array (A3d column, laid out as PRIVATE_2D_SCRATCH_ARRAY x nz on this rank's
       ! single tile, as prsgrd and step3d_uv1 pass it) into the dump
       use param, only: ieast, iwest, jnorth, jsouth, nsub_e, nsub_x
       integer(kind=4), intent(in) :: fid
@@ -6086,7 +6082,7 @@ contains
       flush(vs_bxu)
     end subroutine bxw
     subroutine bx2(fid, q)
-      ! (SL_MADV) a 2-D field: this rank's part of the box as bxw's, one record with levels 0..0
+      ! a 2-D field: this rank's part of the box as bxw's, one record with levels 0..0
       use param, only: mynode, iSW_corn, jSW_corn
       integer(kind=4), intent(in) :: fid
       real(kind=8), intent(in) :: q(GLOBAL_2D_ARRAY)
@@ -6107,7 +6103,7 @@ contains
   end subroutine sl_box_hook
 
   subroutine sl_madv_stat(mx, cd, cn, hf, wu, fu, wd, fd, uref, unew, code, k)
-    ! (SL_MADV, tree fd6) one row of an advective-form momentum tridiagonal into the SL_MADV statistics (called by
+    ! one row of an advective-form momentum tridiagonal into the SL_MADV statistics (called by
     ! pre_step3d and step3d_uv1 with sl_madv on and sl_diag > 0, after the back-substitution; reads only): wu, fu =
     ! WC, FC at the row's upper interface (0 at k = nz), wd, fd at its lower one (0 at k = 1), hf = Hz_f, E = wd - wu.
     ! mx(1) the largest Dm = E/hf, cd(1) its face code; cn the rows with |Dm| > 0.5; mx(2) the largest
@@ -6139,7 +6135,7 @@ contains
   end subroutine sl_madv_stat
 
   subroutine sl_madv_line(stage, mx, cd, cn)
-    ! (SL_MADV, tree fd6) the SL_MADV line of a stage (1 predictor, 2 corrector; rank 0; collective): step, stage,
+    ! the SL_MADV line of a stage (1 predictor, 2 corrector; rank 0; collective): step, stage,
     ! the largest Dm and its face code ((i*1000 + j)*100 + k global, +1e8 for a v face), the face-levels with
     ! |Dm| > 0.5, the largest |E (u_ref - u_new)|/Hz_f [m/s] and its face code, the largest |row sum/Hz_f - 1| of
     ! the rows k >= 2 and that row's diagonal/Hz_f (sl_madv_stat)
@@ -6162,7 +6158,7 @@ contains
   end subroutine sl_madv_line
 
   subroutine sl_filter
-    ! (sl_filt = 1; SL_FILT test key) main, at the end of the step: after step3d_t (T, S corrector) and t3dmix,
+    ! (sl_filt = 1) main, at the end of the step: after step3d_t (T, S corrector) and t3dmix,
     ! before rho_eos(nnew). Two explicit passes of q <- q - Lk(Lk q) on u, v (nnew), T and S (nnew).
     ! Lw q = (1/V) sum over the 4 faces of c (q_nbr - q), c = w min(V_L, V_R), V the cell volume Hz/(pm pn)
     ! (u, v cells: as mvolu, mvolv) with the step's Hz (n+1), w SL's face weight of the step (T, S: sl_wu, sl_wv
@@ -6188,12 +6184,12 @@ contains
     use roms_mpi, only: exchange_xxx
     use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_max, mpi_min, mpi_sum, mpi_wtime
     use timers, only: reg_tic, reg_toc, rg_sl_adv
-    use timers, only: rg_sl_fl1, rg_sl_fl2, rg_sl_fl5   ! (SL_PBB, T7)
+    use timers, only: rg_sl_fl1, rg_sl_fl2, rg_sl_fl5
     implicit none
     integer(kind=4), intent(in) :: istr, iend, jstr, jend
-    ! (SL_FILT29 diagnostic) ldt, imxt: this rank's largest |dT|, |dS| and their cells; own, gown: the rank that
+    ! (diagnostic) ldt, imxt: this rank's largest |dT|, |dS| and their cells; own, gown: the rank that
     ! reports each of the three sites (u/v, T, S); gl: the sites' cells and front indicators; lpc, gpc: hot-cell counts
-    ! (lgl, gl 14-15 and lpc, gpc 5-6: the filter gate's entries of tree f2, not carried: 0)
+    ! (lgl, gl 14-15 and lpc, gpc 5-6: unused, 0)
     real(kind=8) :: ldt(2), own(3), gown(3), lgl(15), gl(15), gpc(6), lpc(6), gq
     integer(kind=4) :: imxt(3,2)
     ! conductances of the x- and y-faces and cell volumes of the three grids (rho, u, v); per field the
@@ -6202,11 +6198,12 @@ contains
     real(kind=8), allocatable, dimension(:,:,:,:), save :: fr, f0
     real(kind=8), allocatable, dimension(:,:,:), save :: fsh
     real(kind=8) :: t0, lmx(9), gmx(9), lsm(6), gsm(6), s, d, hzu
-    ! (SL_NU4) kq: the coefficient of the update (1: the law's sqrt(k_f) sits in the conductances); lw4, gw4: largest k_f, faces with k_f > 0, faces at kmax, tracer faces counted (all grids)
+    ! kq: the coefficient of the update (1: the law's sqrt(k_f) sits in the conductances); lw4, gw4: largest k_f,
+    ! faces with k_f > 0, faces at kmax, tracer faces counted (all grids)
     real(kind=8) :: kq, lw4(4), gw4(4)
     integer(kind=4) :: i, j, k, ip, nf, ierr, imx(3)
-    integer(kind=4) :: kb0, kb1                 ! (SL_PORT1, O4) the band of the hot levels (the same on every rank)
-    ! (SL_OPF, sl_filt_fast = 1) ff_set: the levels whose conductances the last call made (the only ones to zero);
+    integer(kind=4) :: kb0, kb1                 ! the band of the hot levels (the same on every rank)
+    ! (sl_filt_fast = 1) ff_set: the levels whose conductances the last call made (the only ones to zero);
     ! kxr .. kyv: each face's sqrt(k_f), which depends on the grid only (uref dt / dx), made once;
     ! ff_none: law 2 and k_f = 0 on every face of every rank (the conductances are 0 whatever the weights: the filter
     ! cannot change anything); frow, nrow: per level and grid (1 rho, 2 u, 3 v) the rows with a cell that has a face
@@ -6218,14 +6215,14 @@ contains
     integer(kind=4), allocatable, dimension(:,:), save :: nrow
     logical :: fnone
 # include "compute_auxiliary_bounds.h"
-    ! (SL_OPF) the filter's own cost: no exchange before the passes, zeroing by level, law 2's sqrt(k_f) made once,
+    ! the filter's own cost: no exchange before the passes, zeroing by level, law 2's sqrt(k_f) made once,
     ! no work when k_f = 0 on every face, the passes by rows, T, S exchanged over the band at the end
     if (.not. ff_init) call ff_setup
     fnone = ff_none
-    if (fnone .and. .not. sl_dl(2)) return   ! (SL_OPF) nothing can change, and no line to print
+    if (fnone .and. .not. sl_dl(2)) return   ! nothing can change, and no line to print
     call reg_tic(rg_sl_adv)
     t0 = mpi_wtime()
-    call reg_tic(rg_sl_fl1)             ! (SL_PBB, T7) the blocks: setup, start, pass 1, pass 2, lines
+    call reg_tic(rg_sl_fl1)             ! the blocks: setup, start, pass 1, pass 2, lines
     nf = 2 + iTandS                     ! u, v, the tracers; with sl_diag a uniform shadow field (last)
     if (sl_diag > 0) nf = nf + 1
     if (.not. allocated(cxr)) then
@@ -6236,17 +6233,17 @@ contains
       vlr = 1._8 ; vlu = 1._8 ; vlv = 1._8 ; fr = 0._8 ; f0 = 0._8
       if (sl_diag > 0) allocate(fsh(GLOBAL_2D_ARRAY,nz))
     end if
-    do k = 1, nz                             ! (SL_OPF) only the levels the last call made (all at the first)
+    do k = 1, nz                             ! only the levels the last call made (all at the first)
       if (.not. ff_set(k)) cycle
       cxr(:,:,k) = 0._8 ; cyr(:,:,k) = 0._8 ; cxu(:,:,k) = 0._8 ; cyu(:,:,k) = 0._8
       cxv(:,:,k) = 0._8 ; cyv(:,:,k) = 0._8
       ff_set(k) = .false.
     end do
-    ! (SL_NU4) the update's coefficient: 1 (law 2's sqrt(k_f) sits in the conductances)
+    ! the update's coefficient: 1 (law 2's sqrt(k_f) sits in the conductances)
     kq = 1._8
     lw4 = 0._8
     if (sl_diag > 0) fsh = 1._8
-    kb0 = nz ; kb1 = 1                          ! (SL_PORT1, O4; sl_filter returns without a hot face)
+    kb0 = nz ; kb1 = 1                          ! (sl_filter returns without a hot face)
     do k = 1, nz
       if (sl_levhot(k)) then
         kb0 = min(kb0, k) ; kb1 = max(kb1, k)
@@ -6261,11 +6258,11 @@ contains
           vlr(i,j,k) = Hz(i,j,k)/(pm(i,j)*pn(i,j))
         end do
       end do
-      ! (SL_PORT1, O4) without a hot face on this rank or its 8 neighbours at level k (sl_lact) every conductance of
+      ! without a hot face on this rank or its 8 neighbours at level k (sl_lact) every conductance of
       ! the level here is 0 (they were zeroed above): the filter cannot act, so neither they nor the passes are made
       ! (vlr is still made: SL_FILT_DIAG's sums read it at every level)
       if (.not. sl_lact(k)) cycle
-      ff_set(k) = .true.                       ! (SL_OPF) this level's conductances are made
+      ff_set(k) = .true.                       ! this level's conductances are made
       do j = jstr-1, jend+1
         do i = istrU-1, iend+1
           vlu(i,j,k) =0.5_8*(Hz(i,j,k)+Hz(i-1,j,k))/(0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j)))
@@ -6309,7 +6306,7 @@ contains
         end do
       end if
       ! physical edges: closed (no filtering across the boundary rows)
-      if (WESTERN_EDGE) then                   ! (SL_PORT1: the edge macros test ew_periodic, ns_periodic on dev)
+      if (WESTERN_EDGE) then                   ! (the edge macros test ew_periodic, ns_periodic)
         cxr(istr,:,k) = 0._8 ; cxu(istrU,:,k) = 0._8 ; cxv(istr,:,k) = 0._8
       end if
       if (EASTERN_EDGE) then
@@ -6321,7 +6318,7 @@ contains
       if (NORTHERN_EDGE) then
         cyr(:,jend+1,k) = 0._8 ; cyu(:,jend+1,k) = 0._8 ; cyv(:,jend+1,k) = 0._8
       end if
-      ! (SL_NU4) every face's conductance times sqrt(k_f) (the same loop bounds as the conductances above); (SL_OPF)
+      ! every face's conductance times sqrt(k_f) (the same loop bounds as the conductances above)
       ! the faces' sqrt(k_f) made once (ff_setup: law 2 depends on the grid only)
       do j = jstr, jend
         do i = istr, iend+1
@@ -6354,7 +6351,7 @@ contains
         end do
       end do
       ! SL_FILT_LAW statistics on this rank's tracer faces with w > 0 (u-faces i <= iend, v-faces j <= jend)
-      ! (SL_PORT1, O1: from diagnostics level 2 on)
+      ! (from diagnostics level 2 on)
       if (sl_dl(2)) then
         do j = jstr, jend
           do i = istr, iend
@@ -6372,22 +6369,22 @@ contains
         end do
       end if
     end do
-    if (.not. fnone) call ff_rows            ! (SL_OPF) the passes' rows
+    if (.not. fnone) call ff_rows            ! the passes' rows
     call reg_toc(rg_sl_fl1)
     call reg_tic(rg_sl_fl2)
-    ! (SL_OPF) no exchange here: u, v (nnew) come exchanged from step3d_uv2 and T, S (nnew) from t3dmix (or
+    ! no exchange here: u, v (nnew) come exchanged from step3d_uv2 and T, S (nnew) from t3dmix (or
     ! step3d_t), and nothing has changed them since
     ! start copies (their halos hold the neighbours' values, for the SL_FILT_AT front indicators; the filter reads
     ! f0 only in the interior)
     f0(:,:,:,1) = u(:,:,:,nnew) ; f0(:,:,:,2) = v(:,:,:,nnew)
-    if (sl_dl(2)) then                       ! (SL_PORT1, O1) the tracers' copies feed only the lines (level 2)
+    if (sl_dl(2)) then                       ! the tracers' copies feed only the lines (level 2)
       do ip = 1, iTandS
         f0(:,:,:,2+ip) = t(:,:,:,nnew,ip)
       end do
     end if
     if (sl_diag > 0) f0(:,:,:,nf) = fsh
     call reg_toc(rg_sl_fl2)
-    do ip = 1, merge(0, 2, fnone)             ! (SL_OPF) no pass when nothing can change
+    do ip = 1, merge(0, 2, fnone)             ! no pass when nothing can change
       call reg_tic(rg_sl_fl2 + ip)            ! rows fl3 (pass 1), fl4 (pass 2)
       ! Lw q
       call lw(u(:,:,:,nnew), fr(:,:,:,1), cxu, cyu, vlu, umask, istrU, iend, jstr, jend, 2)
@@ -6396,9 +6393,9 @@ contains
         call lw(t(:,:,:,nnew,i), fr(:,:,:,2+i), cxr, cyr, vlr, rmask, istr, iend, jstr, jend, 1)
       end do
       if (sl_diag > 0) call lw(fsh, fr(:,:,:,nf), cxr, cyr, vlr, rmask, istr, iend, jstr, jend, 1)
-      ! (SL_PORT1, O4) Lw q is read only at the hot levels: its halos are exchanged over their band kb0..kb1 (all ranks
+      ! Lw q is read only at the hot levels: its halos are exchanged over their band kb0..kb1 (all ranks
       ! hold the same sl_levhot)
-      if (nf >= 4) then                      ! (SL_PBB, B4) the first four fields in one exchange call
+      if (nf >= 4) then                      ! the first four fields in one exchange call
         call exchange_xxx(fr(:,:,kb0:kb1,1), fr(:,:,kb0:kb1,2), fr(:,:,kb0:kb1,3), fr(:,:,kb0:kb1,4))
         do i = 5, nf
           call exchange_xxx(fr(:,:,kb0:kb1,i))
@@ -6417,9 +6414,9 @@ contains
       end do
       if (sl_diag > 0) call upd(fsh, fr(:,:,:,nf), cxr, cyr, vlr, rmask, istr, iend, jstr, jend, 1)
       if (ip == 1) then
-        ! (SL_PORT1, O4) pass 1 changed u, v, T, S only at the hot levels: their halos are exchanged over the band
+        ! pass 1 changed u, v, T, S only at the hot levels: their halos are exchanged over the band
         ! (the other levels' halos are those of the full exchange before the passes, and unchanged)
-        if (iTandS == 2) then                ! (SL_PBB, B4) one exchange call
+        if (iTandS == 2) then                ! one exchange call
           call exchange_xxx(u(:,:,kb0:kb1,nnew), v(:,:,kb0:kb1,nnew), t(:,:,kb0:kb1,nnew,1), t(:,:,kb0:kb1,nnew,2))
         else
           call exchange_xxx(u(:,:,kb0:kb1,nnew), v(:,:,kb0:kb1,nnew))
@@ -6428,10 +6425,10 @@ contains
           end do
         end if
         if (sl_diag > 0) call exchange_xxx(fsh(:,:,kb0:kb1))
-        call reg_toc(rg_sl_fl2 + ip)          ! (SL_PBB) the pass-1 row ends here (the cycle skips the loop's end)
+        call reg_toc(rg_sl_fl2 + ip)          ! the pass-1 row ends here (the cycle skips the loop's end)
         cycle
       end if
-      if (ip == 2 .and. any(sl_lact)) then    ! (SL_PORT1, O4: a rank without an active level changed nothing)
+      if (ip == 2 .and. any(sl_lact)) then    ! (a rank without an active level changed nothing)
         ! u, v keep their depth integrals: minus the change's Hz-weighted column mean (columns without a
         ! change are left exactly as they are)
         do j = jstr, jend
@@ -6455,7 +6452,7 @@ contains
           end do
         end do
       end if
-      if (iTandS == 2) then                  ! (SL_OPF) T, S changed only at the hot levels (u, v: the column means)
+      if (iTandS == 2) then                  ! T, S changed only at the hot levels (u, v: the column means)
         call exchange_xxx(u(:,:,:,nnew), v(:,:,:,nnew), t(:,:,kb0:kb1,nnew,1), t(:,:,kb0:kb1,nnew,2))
       else
         call exchange_xxx(u(:,:,:,nnew), v(:,:,:,nnew))
@@ -6466,7 +6463,7 @@ contains
       if (sl_diag > 0) call exchange_xxx(fsh)
       call reg_toc(rg_sl_fl2 + ip)
     end do
-    if (.not. sl_dl(2)) then                 ! (SL_PORT1, O1) the lines below and their work from level 2 on
+    if (.not. sl_dl(2)) then                 ! the lines below and their work from level 2 on
       call reg_toc(rg_sl_adv)
       return
     end if
@@ -6534,13 +6531,13 @@ contains
     call mpi_allreduce(lsm, gsm, 6, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
     t0 = 1.e3_8*(mpi_wtime() - t0)
     if (mynode == 0) write(*,'(1x,A,I8,6ES11.3,F9.2)') 'SL_FILT', iic, gmx(1:6), t0
-    ! (SL_NU4) SL_FILT_LAW: step, the largest k_f of the hot tracer faces, the percentage of them with k_f > 0 and
+    ! SL_FILT_LAW: step, the largest k_f of the hot tracer faces, the percentage of them with k_f > 0 and
     ! at sl_filt_kmax, their number
     call mpi_allreduce(lw4(1), gw4(1), 1, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
     call mpi_allreduce(lw4(2:4), gw4(2:4), 3, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
     if (mynode == 0) write(*,'(1x,A,I8,ES11.3,2F9.4,I10)') 'SL_FILT_LAW', iic, gw4(1),&
     &  100._8*gw4(2)/max(gw4(4), 1._8), 100._8*gw4(3)/max(gw4(4), 1._8), nint(gw4(4))
-    ! (SL_FILT29) SL_FILT_AT, written by rank 0 (after the filter's timing, so SL_FILT's ms is F's own time):
+    ! SL_FILT_AT, written by rank 0 (after the filter's timing, so SL_FILT's ms is F's own time):
     ! the cell (global i, j, k) of the largest |du| or |dv|; for T and S the size and cell of the largest |dT|, |dS|
     ! and two indicators of the pre-filter field there, at that level:
     !   grad: |grad q| (centred: the mean of the two wet faces' differences times pm, pn, per direction) [per km];
@@ -6596,22 +6593,22 @@ contains
     call reg_toc(rg_sl_adv)
   contains
     real(kind=8) function kf(c)
-      ! (SL_NU4) the law's per-face coefficient at swept Courant number c
+      ! the law's per-face coefficient at swept Courant number c
       real(kind=8), intent(in) :: c
       kf = min(sl_filt_kmax, sl_filt_beta*max(0._8, c - sl_filt_cstar))
     end function kf
     real(kind=8) function ccu(ii, jj, kk)
-      ! (SL_NU4) the law's Courant number of tracer u-face (ii, jj, kk): uref dt pm_u (law 2; kk not used)
+      ! the law's Courant number of tracer u-face (ii, jj, kk): uref dt pm_u (law 2; kk not used)
       integer(kind=4), intent(in) :: ii, jj, kk
       ccu = sl_filt_uref*dt*0.5_8*(pm(ii,jj)+pm(ii-1,jj))
     end function ccu
     real(kind=8) function ccv(ii, jj, kk)
-      ! (SL_NU4) the same for tracer v-face (ii, jj, kk): uref dt pn_v (law 2; kk not used)
+      ! the same for tracer v-face (ii, jj, kk): uref dt pn_v (law 2; kk not used)
       integer(kind=4), intent(in) :: ii, jj, kk
       ccv = sl_filt_uref*dt*0.5_8*(pn(ii,jj)+pn(ii,jj-1))
     end function ccv
     real(kind=8) function gradq(q, ii, jj, kk)
-      ! (SL_FILT29) |grad q| at rho cell (ii, jj, kk): per direction the mean of the wet faces' differences times
+      ! |grad q| at rho cell (ii, jj, kk): per direction the mean of the wet faces' differences times
       ! pm (pn); 0 without a wet face
       real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(in) :: q
       integer(kind=4), intent(in) :: ii, jj, kk
@@ -6624,7 +6621,7 @@ contains
       gradq = sqrt((gx/nx)**2 + (gy/ny)**2)
     end function gradq
     real(kind=8) function roughq(q, ii, jj, kk)
-      ! (SL_FILT29) |q - mean of the wet 4 neighbours| / (max - min over the cell and those neighbours); 0 if flat
+      ! |q - mean of the wet 4 neighbours| / (max - min over the cell and those neighbours); 0 if flat
       real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(in) :: q
       integer(kind=4), intent(in) :: ii, jj, kk
       real(kind=8) :: sm, nw, qmx, qmn
@@ -6640,8 +6637,8 @@ contains
       if (nw > 0._8 .and. qmx > qmn) roughq = abs(q(ii,jj,kk) - sm/nw)/(qmx - qmn)
     end function roughq
     subroutine lw(q, r, cx, cy, vl, mk, i0, i1, j0, j1, g)
-      ! r = Lw q on cells i0..i1 x j0..j1 at the hot levels (0 elsewhere) (SL_PORT1, O4: the levels active here,
-      ! sl_lact; at the others every conductance is 0 and r is not read). (SL_OPF, sl_filt_fast = 1) only the rows
+      ! r = Lw q on cells i0..i1 x j0..j1 at the hot levels (0 elsewhere) (the levels active here,
+      ! sl_lact; at the others every conductance is 0 and r is not read). (sl_filt_fast = 1) only the rows
       ! frow(:,kk,g) of grid g: in the other rows every face of every cell has conductance 0, so r there is read
       ! only times 0 (by upd, as the halo of a neighbour's) and keeps its old value
       real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(in) :: q, cx, cy, vl
@@ -6666,8 +6663,8 @@ contains
     end subroutine lw
     subroutine upd(q, r, cx, cy, vl, mk, i0, i1, j0, j1, g)
       ! q <- q - kq Lw r on cells i0..i1 x j0..j1 at the hot levels (kq = 1: sqrt(k_f) sits in the conductances)
-      ! (SL_PORT1, O4: at the levels active here, sl_lact; elsewhere every conductance is 0 and q stays as it is).
-      ! (SL_OPF, sl_filt_fast = 1) only the rows frow(:,kk,g) of grid g (q stays as it is in the others)
+      ! (at the levels active here, sl_lact; elsewhere every conductance is 0 and q stays as it is).
+      ! (sl_filt_fast = 1) only the rows frow(:,kk,g) of grid g (q stays as it is in the others)
       real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(inout) :: q
       real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(in) :: r, cx, cy, vl
       real(kind=8), dimension(GLOBAL_2D_ARRAY), intent(in) :: mk
@@ -6686,7 +6683,7 @@ contains
       end do
     end subroutine upd
     subroutine ff_setup
-      ! (SL_OPF, sl_filt_fast = 1) once, at the first call: the level flags (all levels zeroed at this call, as the
+      ! (sl_filt_fast = 1) once, at the first call: the level flags (all levels zeroed at this call, as the
       ! code without the key); every face's sqrt(k_f) on the multiply loops' ranges (k_f of the grid alone: ccu,
       ! ccv ignore the level) and whether any face of any rank has k_f > 0 (one MAX reduction; all ranks call
       ! sl_filter_tile together, sl_anyhot being global)
@@ -6735,7 +6732,7 @@ contains
       &  gk(1), '; the filter cannot act (k_f = 0 on every face):', ff_none
     end subroutine ff_setup
     subroutine ff_rows
-      ! (SL_OPF, sl_filt_fast = 1) per active level and grid the rows j0..j1 with a cell that has a face with a
+      ! (sl_filt_fast = 1) per active level and grid the rows j0..j1 with a cell that has a face with a
       ! conductance /= 0 (x-faces i0..i1+1 of the row, y-faces i0..i1 of rows j and j+1), as the passes' loops read
       ! them; the passes then sweep only these rows
       integer(kind=4) :: jj, kk, nr0

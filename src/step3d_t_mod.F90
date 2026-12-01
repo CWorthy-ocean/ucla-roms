@@ -58,9 +58,9 @@ contains
   use bgc_subcycle_mod, only: bgc_physics_subcycle
   use advection, only: t_vadv_pre, t_vadv_cor
   use sl_adv_mod, only: sl_adv, sl_t_prep, sl_hflux, sl_vflux, sl_t_finish
-  use sl_adv_mod, only: sl_fct_on                      ! (SL_K11FIX, SL_F4) the limiter, sl_ctr_fct 2 with sl_adv
-  use sl_adv_mod, only: sl_hflux_f4, sl_vflux_f4, sl_ctr_fct2_apply   ! (SL_F4) sl_ctr_fct = 2
-  use error_handling_mod, only: error_log             ! (SL_K11FIX) F3's diag_trc check
+  use sl_adv_mod, only: sl_fct_on                      ! the limiter, sl_ctr_fct 2 with sl_adv
+  use sl_adv_mod, only: sl_hflux_f4, sl_vflux_f4, sl_ctr_fct2_apply   ! sl_ctr_fct = 2
+  use error_handling_mod, only: error_log             ! the limiter's diag_trc check
 #ifdef MARBL
   use marbl_driver, only: marbldrv_column_physics, iALK, iDIC,&
   &is_marbl_step, marbldrv_impose_constant_fe
@@ -714,8 +714,8 @@ enddo     !<-- itrc (horizontal advection and sources)
 ! across tracers, and the per-row vertical-advection coefficients and
 ! implicit-solve factors are computed once and reused by later tracers.
   if (sl_fct_on) then
-    ! (SL_K11FIX, F3; SL_F4) the explicit vertical stage of every row first (as below; without the tracer diagnostics,
-    ! whose VFlxD is per row), then the limiter of the corrector's antidiffusive fluxes (the stock fluxes' and key 11's)
+    ! The explicit vertical stage of every row first (as below; without the tracer diagnostics,
+    ! whose VFlxD is per row), then the limiter of the corrector's antidiffusive fluxes (the stock fluxes' and sl_ctr 11's)
     ! over the whole tile (it needs the neighbours' low-order state), then the rows' surface fluxes and implicit steps
     ! in the loop below
     if (diag_trc) then
@@ -725,7 +725,7 @@ enddo     !<-- itrc (horizontal advection and sources)
     do j=jstr,jend
     do itrc=1,nt_step
 # include "compute_vert_tracer_fluxes.h"
-      if (sl_adv) call sl_vflux_f4(j, itrc, FC, istr, iend)   ! (SL_F4) value 2's own entry
+      if (sl_adv) call sl_vflux_f4(j, itrc, FC, istr, iend)   ! value 2's own entry
       do k=1,nz
         do i=istr,iend
           t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc) -dt*pm(i,j)*pn(i,j)&
@@ -742,11 +742,11 @@ enddo     !<-- itrc (horizontal advection and sources)
       enddo
     enddo
     enddo
-    call sl_ctr_fct2_apply(istr, iend, jstr, jend)   ! (SL_F4) the limiter
+    call sl_ctr_fct2_apply(istr, iend, jstr, jend)   ! the limiter
   endif
   do j=jstr,jend
   do itrc=1,nt_step
-  if (.not. sl_fct_on) then   ! (SL_K11FIX, SL_F4) with the limiter the explicit vertical stage ran above
+  if (.not. sl_fct_on) then   ! with the limiter the explicit vertical stage ran above
 
 # include "compute_vert_tracer_fluxes.h"
     ! swept-volume advection: hot columns' explicit vertical flux, carry, arrival term
@@ -779,7 +779,7 @@ enddo     !<-- itrc (horizontal advection and sources)
 
       enddo
     enddo
-  endif                       ! (SL_K11FIX) .not. sl_fct_on
+  endif                       ! .not. sl_fct_on
 
     ! Add in the heat of rain water: with bulk forcing at the 2 m air temperature,
     ! otherwise at the local water temperature

@@ -900,7 +900,7 @@ contains
   end subroutine exchange_3333 !]
 !--------------------------------------------------------
   subroutine exchange_3x10(A1,A2,A3,A4,A5,A6,A7,A8,A9,A10) ![
-    ! (SL_OPF) ten 3D variables in one exchange (full buffers, corners), as exchange_3333 does four; the buffers
+    ! ten 3D variables in one exchange (full buffers, corners), as exchange_3333 does four; the buffers
     ! grow as needed (pack_buffers)
     implicit none
     real(kind=8),intent(inout),dimension(:,:,:) :: A1,A2,A3,A4,A5,A6,A7,A8,A9,A10

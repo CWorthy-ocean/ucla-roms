@@ -56,7 +56,7 @@ contains
     use instant_output, only: wrt_instant
     use imex_igw, only: imex_on, imex_solve_stage, imex_stage_corr, imex_mix_split
     use sl_adv_mod, only: sl_adv, sl_uv_hflux, sl_uv_vcol, sl_uv_cor,&
-    &sl_madv, sl_diag, sl_madv_stat, sl_madv_line   ! (SL_MADV) key sl_madv
+    &sl_madv, sl_diag, sl_madv_stat, sl_madv_line   ! key sl_madv
     implicit none
     integer(kind=4) istr,iend,jstr,jend, imin,imax,jmin,jmax, i,j,k
     real(kind=8), dimension(PRIVATE_2D_SCRATCH_ARRAY,nz) :: ru,rv
@@ -64,7 +64,7 @@ contains
     real(kind=8), dimension(PRIVATE_2D_SCRATCH_ARRAY) :: UFx,UFe,VFx,VFe,&
     &wrk1,wrk2
     real(kind=8) cff
-    ! (SL_MADV, tree fd6; SL_UPSTREAM.md sec. 5.2) key sl_madv 1: the momentum's implicit vertical advection in
+    ! key sl_madv 1: the momentum's implicit vertical advection in
     ! advective form (mco); mE = WC(k-1) - WC(k) of the row, u_ref = u(nrhs); the SL_MADV line with sl_diag > 0 (mdg)
     logical :: mco, mdg
     real(kind=8) :: mE, mhf, mwu, mwd, mfu, mfd, mdx(3), mdc(3), mdn
@@ -183,7 +183,7 @@ contains
         &sustr(i,j)&
         &-0.5_8*(r_D(i-1,j)+r_D(i,j))*DC(i,1) )
       enddo
-      else   ! (SL_MADV) advective form: row k's diagonal + mE, right-hand side + mE u(nrhs), mE = WC(k-1) - WC(k)
+      else   ! advective form: row k's diagonal + mE, right-hand side + mE u(nrhs), mE = WC(k-1) - WC(k)
       do i=istrU,iend
         DC(i,0)=dt*0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))
 
@@ -239,7 +239,7 @@ contains
         &sustr(i,j)&
         &-0.5_8*(r_D(i-1,j)+r_D(i,j))*DC(i,1) )
       enddo
-      endif  ! (SL_MADV)
+      endif  ! key sl_madv
       do k=2,nz,+1          !--> backsubstitution
         do i=istrU,iend
           DC(i,k)=DC(i,k) +CF(i,k-1)*DC(i,k-1)
@@ -249,7 +249,7 @@ contains
           rufrc(i,j)=rufrc(i,j) +ru(i,j,k)
         enddo
       enddo
-      if (mdg) then   ! (SL_MADV) the SL_MADV line's statistics of the u rows (reads only; DC = u_new [m/s])
+      if (mdg) then   ! the SL_MADV line's statistics of the u rows (reads only; DC = u_new [m/s])
         do k=1,nz
           do i=istrU,iend
             if (umask(i,j) < 0.5_8) cycle
@@ -331,7 +331,7 @@ contains
           &svstr(i,j)&
           &-0.5_8*(r_D(i,j-1)+r_D(i,j))*DC(i,1) )
         enddo
-        else   ! (SL_MADV) advective form, as for u
+        else   ! advective form, as for u
         do i=istr,iend
           DC(i,0)=dt*0.25_8*(pm(i,j)+pm(i,j-1))*(pn(i,j)+pn(i,j-1))
 
@@ -385,7 +385,7 @@ contains
           &svstr(i,j)&
           &-0.5_8*(r_D(i,j-1)+r_D(i,j))*DC(i,1) )
         enddo
-        endif  ! (SL_MADV)
+        endif  ! key sl_madv
         do k=2,nz,+1          !--> backsubstitution
           do i=istr,iend
             DC(i,k)=DC(i,k) +CF(i,k-1)*DC(i,k-1)
@@ -394,7 +394,7 @@ contains
             rvfrc(i,j)=rvfrc(i,j) + rv(i,j,k)
           enddo
         enddo
-        if (mdg) then   ! (SL_MADV) the SL_MADV line's statistics of the v rows (reads only; DC = v_new [m/s])
+        if (mdg) then   ! the SL_MADV line's statistics of the v rows (reads only; DC = v_new [m/s])
           do k=1,nz
             do i=istr,iend
               if (vmask(i,j) < 0.5_8) cycle
@@ -428,7 +428,7 @@ contains
       endif   !<-- j >= jstrV
 
     enddo  !<-- j
-    if (mdg) call sl_madv_line(2, mdx, mdc, mdn)   ! (SL_MADV) the corrector's SL_MADV line
+    if (mdg) call sl_madv_line(2, mdx, mdc, mdn)   ! the corrector's SL_MADV line
     !! velocities are in the form:  u*dz, v*dz, w*dz
     ! swept-volume advection: the arrival half of the trajectory Coriolis
     if (sl_adv) call sl_uv_cor(istr, iend, jstr, jend)

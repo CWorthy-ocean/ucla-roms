@@ -5,7 +5,7 @@ module t3dmix_mod
   private
 
   public :: t3dmix_s, t3dmix_gp
-  ! (SL_OBC, sl_adv_mod's sl_tmix_dcap > 0) the largest diffusion number (set once), and with sl_diag the T content
+  ! (sl_adv_mod's sl_tmix_dcap > 0) the largest diffusion number (set once), and with sl_diag the T content
   ! before t3dmix and the open-edge diffusive flux sum over the passes
   real(kind=8) :: tm_dn = -1._8, tm_c0 = 0._8, tm_bf = 0._8
 contains
@@ -21,7 +21,7 @@ contains
     integer(kind=4) itrc, ip, np
 
 # include "compute_tile_bounds.h"
-    ! (SL_OBC, sl_tmix_dcap > 0 with sl_adv: sl_tmix_on) the largest diffusion number once; np passes of dt/np, each
+    ! (sl_tmix_dcap > 0 with sl_adv: sl_tmix_on) the largest diffusion number once; np passes of dt/np, each
     ! from the previous pass's tracers (t3dmix mixes t(nrhs) into t(nnew): in place only when nrhs = nnew)
     np = 1
     if (sl_tmix_on) then
@@ -40,7 +40,7 @@ contains
   end subroutine t3dmix_s
 
   subroutine tmix_dnmax(istr, iend, jstr, jend)
-    ! (SL_OBC) tm_dn = the global largest diff2 dt max(pm, pn)^2 over the wet cells and the tracers
+    ! tm_dn =the global largest diff2 dt max(pm, pn)^2 over the wet cells and the tracers
     use grid, only: pm, pn, rmask
     use mixing, only: diff2
     use scalars, only: dt
@@ -65,7 +65,7 @@ contains
   end subroutine tmix_dnmax
 
   subroutine tmix_diag(istr, iend, jstr, jend, stage, np)
-    ! (SL_OBC, sl_diag > 0) stage 0: the T content sum V t(nnew) before t3dmix, the open-edge flux sum reset;
+    ! (sl_diag > 0) stage 0: the T content sum V t(nnew) before t3dmix, the open-edge flux sum reset;
     ! stage 1: SL_TMIX line = step, passes, the largest diffusion number, the content change, the open-edge
     ! diffusive flux sum over the passes (both [K m3]), and (change - flux) / sum V |T| (flux form: rounding)
     use grid, only: pm, pn, rmask
@@ -121,7 +121,7 @@ contains
     implicit none
     integer(kind=4) istr,iend,jstr,jend, itrc, i,j,k
     real(kind=8), dimension(PRIVATE_2D_SCRATCH_ARRAY) :: FX,FE, LapT
-    real(kind=8), intent(in) :: fac   ! (SL_OBC) the pass's share of dt (sl_tmix_dcap > 0), else 1
+    real(kind=8), intent(in) :: fac   ! the pass's share of dt (sl_tmix_dcap > 0), else 1
 
 # include "compute_auxiliary_bounds.h"
 
@@ -150,7 +150,7 @@ contains
           &*vmask(i,j)
         enddo
       enddo
-      if (sl_tmix_on) then                 ! (SL_OBC) the diffusion-number limit: a sub-step of dt fac (flux form)
+      if (sl_tmix_on) then                 ! the diffusion-number limit: a sub-step of dt fac (flux form)
         do j=jstr,jend
           do i=istr,iend+1
             FX(i,j)=fac*FX(i,j)
@@ -162,7 +162,7 @@ contains
           enddo
         enddo
         if (sl_diag > 0 .and. itrc == itemp) then   ! the open-edge diffusive flux of T into the domain [K m3]
-          ! (SL_PORT1: the edge macros test ew_periodic, ns_periodic on dev; were under EW_PERIODIC, NS_PERIODIC)
+          ! (the edge macros test ew_periodic, ns_periodic)
           if (WESTERN_EDGE) tm_bf = tm_bf - dt*sum(FX(istr,jstr:jend))
           if (EASTERN_EDGE) tm_bf = tm_bf + dt*sum(FX(iend+1,jstr:jend))
           if (SOUTHERN_EDGE) tm_bf = tm_bf - dt*sum(FE(istr:iend,jstr))
