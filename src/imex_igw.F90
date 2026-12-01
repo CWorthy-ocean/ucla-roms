@@ -146,6 +146,19 @@ module imex_igw
   integer(kind=4) :: imex_verbose = 0            ! 0 quiet, 1 solver statistics, 2 + true residual
                                                  ! (IMEX_PCHK), residual history (IMEX_RH) and max |dp|;
                                                  ! 0, 1 and 2 give the same results
+  ! (SL_PORT1, O1) imex_diag_level: one diagnostics level for IMEX, SL and the implicit free surface; when set
+  ! (0-3) it takes over imex_verbose, sl_diag and fs_verbose (SL_PRUNE.md sec. 5):
+  !   0  no per-step line from the three modules and no work that only feeds one (SL's shadow tracer, the filter's
+  !      statistics, the line-only reductions); kept: the guards and their lines (sl_cmax, SL_MSUB_*, the unconverged
+  !      count), the end-of-run totals and the timer tables;
+  !   1  at the step line's cadence SL (hot faces, sub-passes), SL_TRC, 'IMEX it' (iterations, unconverged),
+  !      IMEX_BREF_E and FS_SOLVE;
+  !   2  every line of imex_verbose = 1, sl_diag = 1, fs_verbose = 1 (the 3600 s goal runs' output);
+  !   3  2 with imex_verbose = 2 and fs_verbose = 2.
+  ! Every level gives the same results. -1 (default): not set; imex_verbose, sl_diag and fs_verbose act as before.
+  ! imex_dlev is the level in effect (2 when the key is not set: the lines without a switch print as before)
+  integer(kind=4), public, protected :: imex_diag_level = -1
+  integer(kind=4) :: imex_dlev = 2
   integer(kind=4) :: imex_selftest = 0           ! startup test: 0 none, 1 elliptic solver
   logical, public, protected :: imex_solver_enabled = .true.  ! .false.: skip the elliptic solves (tests)
   logical         :: imex_allow_explicit = .false.  ! tests only: allow theta_p, theta_c < 0.5
@@ -466,6 +479,8 @@ module imex_igw
   integer(kind=4) :: st_n(2) = 0, st_it(2) = 0, st_itmax(2) = 0, st_bad = 0
   real(kind=8) :: st_dp(2) = 0._8, st_du(2) = 0._8
   integer(kind=4) :: st_duloc(3,2) = 0            ! local (i,j,k) of st_du (imex_verbose >= 1)
+  ! (SL_PORT1, O1) the run's totals of st_n, st_it, st_bad (IMEX_STAT line at the end with imex_diag_level set)
+  integer(kind=4) :: tot_n(2) = 0, tot_it(2) = 0, tot_bad = 0
   ! Setup levels: per run (geometry, above), per step (the operator and the Hz sums,
   ! computed at the first solve of a step and reused by the second: N2 is
   ! frozen at the predictor's state, Hz does not change before step2d).
@@ -700,7 +715,7 @@ contains
     &  imex_redu, imex_rst_state, imex_mix_split, imex_corr_adv, imex_corr_adv_clip, imex_corr_adv_vimp,&
     &  imex_obc_mode, imex_obc_nmodes, imex_obc_q0, imex_obc_tref,&
     &  imex_obc_mprint, imex_obc_cmin, imex_pc, imex_pc_modes, imex_pc_dump, imex_pc_cou_on, imex_pc_cou_k,&
-    &  imex_pc_smoother, imex_pc_levels, imex_pc_ncoarse
+    &  imex_pc_smoother, imex_pc_levels, imex_pc_ncoarse, imex_diag_level
 
     call open_namelist_file(namelist_unit)
     rewind(namelist_unit)
@@ -944,6 +959,15 @@ contains
       write(info,'(A,I0,A)') 'imex_verbose = ', imex_verbose, ' must be 0, 1 or 2'
       call error_log%raise_global(context=context, info=trim(info))
     end if
+    if (imex_diag_level < -1 .or. imex_diag_level > 3) then      ! (SL_PORT1, O1)
+      write(info,'(A,I0,A)') 'imex_diag_level = ', imex_diag_level, ' must be -1 (not set), 0, 1, 2 or 3'
+      call error_log%raise_global(context=context, info=trim(info))
+    else if (imex_diag_level >= 0) then
+      imex_dlev = imex_diag_level
+      imex_verbose = 1                                            ! levels 1, 2
+      if (imex_diag_level == 0) imex_verbose = 0
+      if (imex_diag_level == 3) imex_verbose = 2
+    end if
     if (imex_mix_split < 0 .or. imex_mix_split > 2) then
       write(info,'(A,I0,A)') 'imex_mix_split = ', imex_mix_split, ' must be 0, 1 or 2'
       call error_log%raise_global(context=context, info=trim(info))
@@ -1124,6 +1148,8 @@ contains
     &'  imex_allow_explicit =', imex_allow_explicit, '  imex_selftest =', imex_selftest
     write(*,'(3x,A,I2,A,I2,A,I2)') 'imex_verbose =', imex_verbose, '  imex_warm =', imex_warm,&
     &'  imex_mix_split =', imex_mix_split
+    if (imex_diag_level >= 0) write(*,'(3x,A,I2,A)') 'imex_diag_level =', imex_diag_level, ' (SL_PORT1: the'&
+    &//' diagnostics level of IMEX, SL and the free surface; imex_verbose, sl_diag, fs_verbose follow it)'
     write(*,'(3x,A,ES10.2)') "unknown eta = db/N2, operator N2 + c D_b D_b^T;  imex_n2_taper =", imex_n2_taper
     if (imex_corr_adv == 1) write(*,'(3x,A)') 'imex_corr_adv = 1: corrector rhs with the step''s advective'&
     &//' buoyancy change'
@@ -1177,8 +1203,11 @@ contains
     ! step initializes them from level n). Called per tile from
     ! init_arrays_tile, hence the allocated() guards.
     use param, only: lm, mm, nz
+    use implicit_fs_mod, only: fs_diag_set
     implicit none
 
+    ! (SL_FIX9) here and not in check_settings: the IMPLICIT_FS group is read after IMEX_IGW_SETTINGS
+    if (imex_diag_level >= 0) call fs_diag_set(imex_diag_level)                           ! (SL_PORT1, O1)
     if (.not. allocated(pg_nm1_u)) then
       allocate( pg_nm1_u(GLOBAL_2D_ARRAY,nz) ); pg_nm1_u = 0._8
     end if
@@ -1478,7 +1507,7 @@ contains
       tsv = mpi_wtime() ; sv_t = [op_tapply, op_napply, pc_tapply, pc_napply, cb_tbuild]
       call imex_stage_sf(is, dts, cb, c2, theta*dts, tol, iters, resid)
       if (imex_obc_modal) call obm_correct(ps_h(:,:,:,ps_cur(is),is))   ! 'modal': face increments
-      if (imex_verbose >= 1) call imex_solve_line(is, iters, resid, mpi_wtime() - tsv)
+      if (imex_verbose >= 1 .and. imex_dlev >= 2) call imex_solve_line(is, iters, resid, mpi_wtime() - tsv)
       call imex_tlap(5)
       st_n(is) = st_n(is) + 1
       st_it(is) = st_it(is) + iters
@@ -1576,7 +1605,7 @@ contains
         else
           call imex_pcg(wk_b, wk_dp, c2, tol, imex_maxit, iters, resid)
         end if
-        if (imex_verbose >= 1) call imex_solve_line(is, iters, resid, mpi_wtime() - tsv)
+        if (imex_verbose >= 1 .and. imex_dlev >= 2) call imex_solve_line(is, iters, resid, mpi_wtime() - tsv)
         call imex_tlap(4)
         call imex_tlap(6)
         call tq_mark(16)
@@ -2295,7 +2324,11 @@ contains
       i = 2*i
     enddo
     if (mod(iic, min(i, ninfo)) /= 0) return
+    tot_n = tot_n + st_n ; tot_it = tot_it + st_it ; tot_bad = tot_bad + st_bad   ! (SL_PORT1, O1) the run's totals
     if (imex_verbose == 0) then                ! no reductions, statistics reset
+      ! (SL_PORT1, O1) the guard at level 0: unconverged solves (the same count on every rank) still get a line
+      if (imex_diag_level == 0 .and. st_bad > 0 .and. mynode == 0) write(*,'(1x,A,I8,A,I4)') 'IMEX unconverged',&
+      &  iic, ' solves since the last step line:', st_bad
       st_n = 0 ; st_it = 0 ; st_itmax = 0 ; st_bad = 0 ; st_dp = 0._8 ; st_du = 0._8 ; st_duloc = 0
       return
     end if
@@ -2310,7 +2343,7 @@ contains
       &dble(st_it(1))/max(st_n(1),1), '/', st_itmax(1), ' corr', dble(st_it(2))/max(st_n(2),1),&
       &'/', st_itmax(2), '  max|du| pred, corr', glob(2), glob(4), '  unconverged', st_bad
     end if
-    if (imex_verbose >= 1) then           ! global (i,j,k) of max |du| per stage
+    if (imex_verbose >= 1 .and. imex_dlev >= 2) then   ! global (i,j,k) of max |du| per stage (SL_PORT1: level 2)
       do is=1,2
         cand = huge(1)
         if (st_du(is) == glob(2*is)) cand = mynode
@@ -2502,7 +2535,11 @@ contains
     call tq_mark(26)
     if (iic == ntstart+ntimes-1) call imex_tm_print
     if (iic == ntstart+ntimes-1) call bre_line(3, 'run')   ! (IMEX_BREF_E: the run's largest exposure)
-    if (iic == ntstart+ntimes-1 .and. allocated(ad_xc) .and. imex_verbose >= 1) call imex_clip_line
+    if (iic == ntstart+ntimes-1 .and. imex_diag_level >= 0 .and. mynode == 0)&   ! (SL_PORT1, O1) the run's totals
+    &  write(*,'(1x,A,2(A,I7,A,F7.2),A,I6)') 'IMEX_STAT run:', ' predictor solves', tot_n(1),&
+    &  ' mean its', dble(tot_it(1))/max(tot_n(1),1), ', corrector solves', tot_n(2), ' mean its',&
+    &  dble(tot_it(2))/max(tot_n(2),1), ', unconverged', tot_bad
+    if (iic == ntstart+ntimes-1 .and. allocated(ad_xc) .and. imex_verbose >= 1 .and. imex_dlev >= 2) call imex_clip_line
 
     if (imex_selftest == 1 .and. iic < ntstart+3 .and. mynode == 0) then
       tstep = mpi_wtime() - t_step_start
@@ -3972,14 +4009,14 @@ contains
     end if
     ! (3) no N2 floor here (b_ref stays the smoothed reference; the floor acts on
     ! the operator's vertical coefficients, imex_cz_split and imex_eta_setup)
-    if (imex_verbose >= 1) then
+    if (imex_verbose >= 1 .and. imex_dlev >= 2) then    ! (SL_PORT1, O1: IMEX_BGRAD's copy from level 2 on)
       if (.not. allocated(bsm)) allocate( bsm(GLOBAL_2D_ARRAY,nz) )
       bsm = ad_bb
     end if
     call exchange_xxx(ad_bb)
     call tq_mark(6)
     tmr(3) = tmr(3) + (mpi_wtime() - t0)
-    if (imex_verbose == 0 .and. .not. first) return     ! no diagnostics (reductions)
+    if ((imex_verbose == 0 .or. imex_dlev < 2) .and. .not. first) return     ! no diagnostics (reductions)
     ! diagnostics
     loc = 0._8 ; ix = 0
     do k=1,nz
@@ -4009,7 +4046,8 @@ contains
     inf = 0._8
     if (c(1) == cg(1) .and. ix(1) > 0) inf = [dble(isw_corn+ix(1)), dble(jsw_corn+ix(2)), dble(ix(3))]
     call mpi_allreduce(inf, infg, 3, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
-    if (imex_verbose >= 1 .and. mynode == 0) write(*,'(1x,A,I7,A,ES10.3,A,3I5,A,2ES10.3,A,F8.2)') 'IMEX_BREF', iic,&
+    if (imex_verbose >= 1 .and. imex_dlev >= 2 .and. mynode == 0) write(*,'(1x,A,I7,A,ES10.3,A,3I5,A,2ES10.3,A,F8.2)')&
+    &'IMEX_BREF', iic,&
     &' max|b-b_ref|/max|b|', glob(1)/max(glob(2),1.e-300_8), ' at', nint(infg), ' max|grad_s b|, b_ref',&
     &glob(3), glob(4), ' t[ms]', 1.e3_8*glob(5)
     if (first) then
@@ -4032,7 +4070,7 @@ contains
     ! after the floor, and the part the floor adds, |d_s(b_ref - b_raw)|: 'lift'
     ! and 'incr' add buoyancy by column-dependent amounts, 'coef' none
     nbgrad = nbgrad + 1
-    if (imex_verbose >= 1 .and. allocated(ad_n2raw) .and. allocated(bsm) .and.&
+    if (imex_verbose >= 1 .and. imex_dlev >= 2 .and. allocated(ad_n2raw) .and. allocated(bsm) .and.&
     &   (nbgrad == 1 .or. mod(nbgrad, 10) == 0)) then
       gq = 0._8
       do k=1,nz
@@ -4185,7 +4223,7 @@ contains
         enddo
       enddo
     enddo
-    if (imex_verbose >= 1 .and. (iic == ntstart .or. mod(iic, 30) == 0)) then
+    if (imex_verbose >= 1 .and. imex_dlev >= 2 .and. (iic == ntstart .or. mod(iic, 30) == 0)) then
       call mpi_allreduce(cnt, gcnt, 5, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
       if (mynode == 0) write(*,'(1x,A,I7,A,I10,A,5F8.4)') 'IMEX_TAPER', iic, ' active cells', nint(gcnt(1)),&
       &' fraction floored, s<1/2, s<1/10, N2raw<=0:', gcnt(2:5)/max(gcnt(1),1._8)
@@ -4544,7 +4582,7 @@ contains
       enddo
     enddo
     ob_nbuild = ob_nbuild + 1
-    if (ob_nbuild == 1 .or. imex_verbose >= 1) then  ! (collective: imex_adj_setup is)
+    if (ob_nbuild == 1 .or. (imex_verbose >= 1 .and. imex_dlev >= 2)) then  ! (collective: imex_adj_setup is)
       m = ob_m
       call mpi_allreduce(cmin(1:m), gmin(1:m), m, mpi_double_precision, mpi_min, ocean_grid_comm, ierr)
       call mpi_allreduce(cmax(1:m), gmax(1:m), m, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
@@ -5919,7 +5957,7 @@ contains
     if (eg(1) > imex_bref_trigger .and. dble(age)*dt >= 3600._8*imex_bref_minhours .and. age + 1 < nb) then
       bref_last = iic + 1 - nb                       ! due at the next step
       bre_ndem = bre_ndem + 1 ; bre_dem = .true. ; bre_dage = age + 1
-      if (mynode == 0) write(*,'(1x,A,I8,A,F8.4,A,F8.4,A,F7.2,A,I6)') 'IMEX_BREF_DEMAND', iic, ' E', eg(1),&
+      if (mynode == 0 .and. imex_dlev >= 2) write(*,'(1x,A,I8,A,F8.4,A,F8.4,A,F7.2,A,I6)') 'IMEX_BREF_DEMAND', iic, ' E', eg(1),&
       &' > imex_bref_trigger', imex_bref_trigger, ' at b_ref age', dble(age)*dt/3600._8,&
       &' h: b_ref rebuilt at the next step; demands', bre_ndem
     end if
@@ -5941,7 +5979,7 @@ contains
       if (bre_dem) age = bre_dage
       write(what,'(A,A,A,F7.2,A)') 'rebuild (', trim(merge('demand ', 'cadence', bre_dem)), ') at b_ref age',&
       &dble(age)*dt/3600._8, ' h; since the last rebuild'
-      call bre_line(2, trim(what))
+      if (imex_dlev >= 2) call bre_line(2, trim(what))   ! (SL_PORT1, O1) the rebuild line from level 2 on
     end if
     bre_dem = .false. ; bre_tv(2) = -huge(1._8) ; bre_tl(:,2) = -huge(1._8)
   end subroutine bre_rebuild_line
@@ -6104,7 +6142,7 @@ contains
     clip = (imex_corr_adv == 1 .and. imex_corr_adv_clip > 0._8)
     if (clip .and. .not. allocated(ad_xc)) allocate( ad_xc(GLOBAL_2D_ARRAY,nz) )
     call adj_diag                            ! (and the cap ad_xc of imex_corr_adv_clip)
-    if (clip .and. imex_verbose >= 1) call imex_clip_line
+    if (clip .and. imex_verbose >= 1 .and. imex_dlev >= 2) call imex_clip_line
     call tq_mark(10)
     call imex_eta_setup(2)                   ! rhs and diagonal weights
     if (imex_obc_modal) call obm_build       ! 'modal': modes, admittances and the Jacobi term
@@ -7935,6 +7973,7 @@ contains
     pcm_nbuild = pcm_nbuild + 1
     pcm_tbuild = mpi_wtime() - t0
     ! (collective) the build line: K, the median and maximum mode Courant numbers (theta_c dt c_m max(pm, pn))^2
+    if (imex_dlev < 2) return                 ! (SL_PORT1, O1) the lines and their reductions from level 2 on
     call mpi_allreduce(pcm_cmax, cmg(1:kb), kb, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
     cnt = [nbad, ndrop]
     call mpi_allreduce(cnt, gcnt, 2, mpi_integer, mpi_sum, ocean_grid_comm, ierr)
