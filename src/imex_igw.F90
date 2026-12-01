@@ -424,6 +424,14 @@ module imex_igw
   ! in one exchange, and sl_uv_prep_tile's first three exchanges as one)
   logical :: hk_p0 = .false.        ! (SL_OPF) this step's pass 0 skips the velocity correction (set in imex_fd_keep)
   integer(kind=4) :: fd_cv4 = -1    ! (SL_OPF) the coefficient version imex_bt_feed's real(8) copies hold
+  integer(kind=4) :: imex_pc_direct = 0          ! (SL_BR1, R1; SL_PERF.md sec. 4) 'modes': how pcm_build forms the K
+                                                 ! 2-D mode operators (pcm_ci: centre, east and north couplings of
+                                                 ! Phi_m^T A Phi_m per unit c2; pcm_cb: the 'modal' open-face part per
+                                                 ! unit sqrt(c2)). 0: probed with the 5-colouring through imex_pf_op8
+                                                 ! (K x 5 x 2 applications; as before, bit for bit). 1: assembled
+                                                 ! directly per column and face from imex_pf_op8's own coefficients
+                                                 ! (pcm_direct_all; no application). Results differ from 0 at the
+                                                 ! round-off of the operators (SL_BR1, SL_CR1)
   real(kind=8)    :: imex_obc_cmin = 0.3_8       ! 'modal': floor [m/s] on the mode speeds in the admittances
                                                  ! (default 0.3; 0 off): y_m = min(1/(q0 c_m), 1/cmin). In shallow or
                                                  ! unstratified edge columns the modes are at the N2 floor (c_1 =
@@ -787,7 +795,7 @@ contains
     &  imex_obc_mode, imex_obc_nmodes, imex_obc_q0, imex_obc_tref,&
     &  imex_obc_mprint, imex_obc_cmin, imex_pc, imex_pc_modes, imex_pc_dump, imex_pc_cou_on, imex_pc_cou_k,&
     &  imex_pc_smoother, imex_pc_levels, imex_pc_ncoarse, imex_corr_bt, imex_eos,&
-    &  imex_diag_level
+    &  imex_diag_level, imex_pc_direct
 
     call open_namelist_file(namelist_unit)
     rewind(namelist_unit)
@@ -1032,6 +1040,10 @@ contains
       write(info,'(A,I0,A)') 'imex_verbose = ', imex_verbose, ' must be 0, 1 or 2'
       call error_log%raise_global(context=context, info=trim(info))
     end if
+    if (imex_pc_direct < 0 .or. imex_pc_direct > 1) then        ! (SL_BR1, R1)
+      write(info,'(A,I0,A)') 'imex_pc_direct = ', imex_pc_direct, ' must be 0 or 1'
+      call error_log%raise_global(context=context, info=trim(info))
+    end if
     if (imex_diag_level < -1 .or. imex_diag_level > 3) then
       write(info,'(A,I0,A)') 'imex_diag_level = ', imex_diag_level, ' must be -1 (not set), 0, 1, 2 or 3'
       call error_log%raise_global(context=context, info=trim(info))
@@ -1244,6 +1256,8 @@ contains
     &'  imex_mix_split =', imex_mix_split
     if (imex_diag_level >= 0) write(*,'(3x,A,I2,A)') 'imex_diag_level =', imex_diag_level, ' (the'&
     &//' diagnostics level of IMEX, SL and the free surface; imex_verbose, sl_diag, fs_verbose follow it)'
+    if (imex_pc_direct /= 0) write(*,'(3x,A,I2,A)') 'imex_pc_direct =', imex_pc_direct, ' (SL_BR1, R1: the 2-D mode'&
+    &//' operators assembled directly, not probed)'
     write(*,'(3x,A,ES10.2)') "unknown eta = db/N2, operator N2 + c D_b D_b^T;  imex_n2_taper =", imex_n2_taper
     if (imex_corr_adv == 1) write(*,'(3x,A)') 'imex_corr_adv = 1: corrector rhs with the step''s advective'&
     &//' buoyancy change'
@@ -9451,8 +9465,9 @@ contains
     call tq_mark(38)                               !K, the modes' exchange, activity and mass part
     ! probing (imex_pf_op8 mode 0 with its FP64 coefficient set: rczk = -act/n2k with halos, wr = W/n2c): colour
     ! c's columns of mode m; at a column of colour col the stencil member of colour c is offset o = (c - col) mod 5:
-    ! 0 centre, 1 east (i+1), 2 north (j+1), 3 south, 4 west
-    if (pcm_k > 0) then
+    ! 0 centre, 1 east (i+1), 2 north (j+1), 3 south, 4 west. (SL_BR1, R1) imex_pc_direct 1: no probe, the parts
+    ! assembled directly (pcm_direct_all, below)
+    if (pcm_k > 0 .and. imex_pc_direct == 0) then
       allocate( rcz(GLOBAL_2D_ARRAY,nz), wrz(GLOBAL_2D_ARRAY,nz) ) ; rcz = 0._8 ; wrz = 0._8
       do k=1,nz
         do j=jb0-1,jb1+1
@@ -9503,7 +9518,8 @@ contains
       deallocate(rcz, wrz)
       pcm_napp = pcm_napp + real(pcm_k*5*merge(2, 1, smod), 8)   !the probe's applications
     end if
-    call tq_mark(39)                               !the probe
+    if (pcm_k > 0 .and. imex_pc_direct == 1) call pcm_direct_all(c2p, hv, ru, rv)   ! (SL_BR1, R1)
+    call tq_mark(39)                               ! the probe (SL_BR1: or the direct assembly)
     pcm_nbuild = pcm_nbuild + 1
     pcm_tbuild = mpi_wtime() - t0
     ! (collective) the build line: K, the median and maximum mode Courant numbers (theta_c dt c_m max(pm, pn))^2
@@ -9524,6 +9540,202 @@ contains
     &  merge(' -> Jacobi (no mode fast enough)', '                                ', pcm_k == 0)
     call tq_mark(40)                               !the lines
   end subroutine pcm_build
+
+  !----------------------------------------------------------------------
+  subroutine pcm_direct_all(c2p, hv, ru, rv)
+    ! (SL_BR1, R1: imex_pc_direct >= 1) the K 2-D mode operators assembled directly, per mode m: what pcm_build's
+    ! probe extracts from imex_pf_op8 (mode 0; rczk = rcz = -ad_act/ad_n2k, ad_czt, ad_czb, ad_cu, ad_cv, hz = hv,
+    ! ru, rv, cxo, cyo and, with imex_obc_modal, the open faces of obm_ufx / obm_vfx), formed from each column's own
+    ! operand phi_m alone. imex_pf_op8 couples a column with its four face neighbours only: a face's g (D^T) from its
+    ! two columns (cu (zc_L - zc_R) + dbar_L - dbar_R, zc = rczk x, dbar the column's sum of czt zc - czb zc), the
+    ! face's depth-mean removal (sg, ru / rv) and the open face's Y (obm_y) on that face's g alone, a cell's D from
+    ! its four faces and its own column (dv, w, czt, czb). That is why the probe's 5-colouring separates the parts,
+    ! and why each part is a sum over faces of one side's contribution:
+    ! - per column (halo ring included) zc = rcz phi_m and dbar (imex_pf_op8's col_row);
+    ! - per u-face (i, j) the flux from the west column alone (fua: g = cu zc_W + dbar_W) and from the east column
+    !   alone (fub: g = cu (-zc_E) - dbar_E), each fu = hf cxo (g - ru sum hf g), hf = (hz_W + hz_E)/2 (the
+    !   u-face block of imex_pf_op8); per v-face the same with the south (fva) and north (fvb) column, cv, rv, cyo
+    !   (vfaces);
+    ! - per cell, D of a set of face fluxes (fe, fw, fn, fs): dv = fe - fw + fn - fs, w(k) = w(k-1) - dv(k) (w(nz) = 0),
+    !   s = cu_e fe - cu_w fw + cv_n fn - cv_s fs + czt w(k) - czb w(k-1), and the part phi_m^T rcz s:
+    !   centre: the cell's own fluxes (fe = fua(i+1), fw = fub(i), fn = fva(j+1), fs = fvb(j)); east: the east
+    !   column's flux through the shared face (fe = fub(i+1), the others 0); north (fn = fvb(j+1));
+    !   'modal' (imex_obc_modal; open faces, ob_act > 0): the cell's own open-face flux rtc ob_hn Y(g) less its
+    !   interior flux (fua / fub / fva / fvb of that side; 0 there, as cxo, cyo are 0 on the edge faces), times
+    !   sqrt(c2p) (rtc = 1/sqrt(c2p)).
+    ! These are the probe's (y1 - W v)/c2 and (y2 - y1)/sqrt(c2) in exact arithmetic; only the order of the operations
+    ! differs (round-off). Interior columns, then the east and north couplings' halos exchanged as after the probe.
+    !DIR$ ATTRIBUTES NOINLINE :: pcm_direct_all
+    use param, only: lm, mm, nz
+    use roms_mpi, only: exchange_xxx
+    implicit none
+    real(kind=8), intent(in) :: c2p
+    real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(in) :: hv
+    real(kind=8), dimension(GLOBAL_2D_ARRAY), intent(in) :: ru, rv
+    real(kind=8), allocatable :: zc(:,:,:), db(:,:,:), fua(:,:,:), fub(:,:,:), fva(:,:,:), fvb(:,:,:), dc(:,:,:)
+    real(kind=8) :: g(nz), z0(nz), fe(nz), fw(nz), fn(nz), fs(nz), tc(nz), sg, sc, rtc
+    integer(kind=4) :: i, j, k, m
+    logical :: smod
+    smod = imex_obc_modal
+    sc = sqrt(c2p) ; rtc = 1._8/sqrt(c2p)
+    z0 = 0._8
+    allocate( zc(nz,ib0-1:ib1+1,jb0-1:jb1+1), db(nz,ib0-1:ib1+1,jb0-1:jb1+1), fua(nz,ib0:ib1+1,jb0:jb1),&
+    &         fub(nz,ib0:ib1+1,jb0:jb1), fva(nz,ib0:ib1,jb0:jb1+1), fvb(nz,ib0:ib1,jb0:jb1+1),&
+    &         dc(ib0:ib1,jb0:jb1,4) )
+    do m=1,pcm_k
+      do j=jb0-1,jb1+1                             ! the operand's zc and dbar per column (col_row)
+        do i=ib0-1,ib1+1
+          do k=1,nz
+            zc(k,i,j) = (-ad_act(i,j)/ad_n2k(i,j,k))*pcm_phi(i,j,k,m)
+          enddo
+          db(nz,i,j) = 0._8 ; sg = 0._8
+          do k=nz-1,1,-1
+            sg = sg + ad_czt(i,j,k)*zc(k,i,j) - ad_czb(i,j,k+1)*zc(k+1,i,j)
+            db(k,i,j) = -sg
+          enddo
+        enddo
+      enddo
+      do j=jb0,jb1                                 ! u-faces: the flux from each side alone
+        do i=ib0,ib1+1
+          do k=1,nz
+            g(k) = ad_cu(i,j,k)*zc(k,i-1,j) + db(k,i-1,j)
+          enddo
+          call uface(i, j, g, fua(:,i,j))
+          do k=1,nz
+            g(k) = ad_cu(i,j,k)*(-zc(k,i,j)) - db(k,i,j)
+          enddo
+          call uface(i, j, g, fub(:,i,j))
+        enddo
+      enddo
+      do j=jb0,jb1+1                               ! v-faces
+        do i=ib0,ib1
+          do k=1,nz
+            g(k) = ad_cv(i,j,k)*zc(k,i,j-1) + db(k,i,j-1)
+          enddo
+          call vface(i, j, g, fva(:,i,j))
+          do k=1,nz
+            g(k) = ad_cv(i,j,k)*(-zc(k,i,j)) - db(k,i,j)
+          enddo
+          call vface(i, j, g, fvb(:,i,j))
+        enddo
+      enddo
+      do j=jb0,jb1                                 ! the cells
+        do i=ib0,ib1
+          dc(i,j,1) = cell(i, j, fua(:,i+1,j), fub(:,i,j), fva(:,i,j+1), fvb(:,i,j))   ! centre
+          dc(i,j,2) = cell(i, j, fub(:,i+1,j), z0, z0, z0)                              ! east
+          dc(i,j,3) = cell(i, j, z0, z0, fvb(:,i,j+1), z0)                              ! north
+          dc(i,j,4) = 0._8
+          if (smod) then                           ! 'modal': the cell's own open faces, modal less interior flux
+            fe = 0._8 ; fw = 0._8 ; fn = 0._8 ; fs = 0._8
+            if (i == ib0 .and. ob_edge(1)) then
+              if (ob_act(j,1) > 0._8) then
+                do k=1,nz
+                  g(k) = ad_cu(i,j,k)*(-zc(k,i,j)) - db(k,i,j)
+                enddo
+                call obm_y(1, j, g, tc)
+                do k=1,nz
+                  fw(k) = rtc*ob_hn(k,j,1)*tc(k) - fub(k,i,j)
+                enddo
+              end if
+            end if
+            if (i == ib1 .and. ob_edge(2)) then
+              if (ob_act(j,2) > 0._8) then
+                do k=1,nz
+                  g(k) = ad_cu(i+1,j,k)*zc(k,i,j) + db(k,i,j)
+                enddo
+                call obm_y(2, j, g, tc)
+                do k=1,nz
+                  fe(k) = rtc*ob_hn(k,j,2)*tc(k) - fua(k,i+1,j)
+                enddo
+              end if
+            end if
+            if (j == jb0 .and. ob_edge(3)) then
+              if (ob_act(i,3) > 0._8) then
+                do k=1,nz
+                  g(k) = ad_cv(i,j,k)*(-zc(k,i,j)) - db(k,i,j)
+                enddo
+                call obm_y(3, i, g, tc)
+                do k=1,nz
+                  fs(k) = rtc*ob_hn(k,i,3)*tc(k) - fvb(k,i,j)
+                enddo
+              end if
+            end if
+            if (j == jb1 .and. ob_edge(4)) then
+              if (ob_act(i,4) > 0._8) then
+                do k=1,nz
+                  g(k) = ad_cv(i,j+1,k)*zc(k,i,j) + db(k,i,j)
+                enddo
+                call obm_y(4, i, g, tc)
+                do k=1,nz
+                  fn(k) = rtc*ob_hn(k,i,4)*tc(k) - fva(k,i,j+1)
+                enddo
+              end if
+            end if
+            dc(i,j,4) = sc*cell(i, j, fe, fw, fn, fs)
+          end if
+        enddo
+      enddo
+      do j=jb0,jb1                                 ! the direct parts are used
+        do i=ib0,ib1
+          pcm_ci(i,j,1,m) = dc(i,j,1) ; pcm_ci(i,j,2,m) = dc(i,j,2) ; pcm_ci(i,j,3,m) = dc(i,j,3)
+          if (smod) pcm_cb(i,j,m) = dc(i,j,4)
+        enddo
+      enddo
+      call exchange_xxx(pcm_ci(:,:,2,m), pcm_ci(:,:,3,m))   ! east, north couplings of the halo columns
+    enddo
+    deallocate(zc, db, fua, fub, fva, fvb, dc)
+  contains
+    subroutine uface(ii, jj, gg, ff)
+      ! the u-face block of imex_pf_op8: ff = hf cxo (gg - ru sum hf gg)
+      integer(kind=4), intent(in) :: ii, jj
+      real(kind=8), intent(in) :: gg(nz)
+      real(kind=8), intent(out) :: ff(nz)
+      real(kind=8) :: s0
+      integer(kind=4) :: kk
+      s0 = 0._8
+      do kk=1,nz
+        s0 = s0 + 0.5_8*(hv(ii,jj,kk)+hv(ii-1,jj,kk))*gg(kk)
+      enddo
+      s0 = s0*ru(ii,jj)
+      do kk=1,nz
+        ff(kk) = 0.5_8*(hv(ii,jj,kk)+hv(ii-1,jj,kk))*cxo(ii,jj)*(gg(kk) - s0)
+      enddo
+    end subroutine uface
+    subroutine vface(ii, jf, gg, ff)
+      ! imex_pf_op8's vfaces at the v-face (ii, jf)
+      integer(kind=4), intent(in) :: ii, jf
+      real(kind=8), intent(in) :: gg(nz)
+      real(kind=8), intent(out) :: ff(nz)
+      real(kind=8) :: s0
+      integer(kind=4) :: kk
+      s0 = 0._8
+      do kk=1,nz
+        s0 = s0 + 0.5_8*(hv(ii,jf,kk)+hv(ii,jf-1,kk))*gg(kk)
+      enddo
+      s0 = s0*rv(ii,jf)
+      do kk=1,nz
+        ff(kk) = 0.5_8*(hv(ii,jf,kk)+hv(ii,jf-1,kk))*cyo(ii,jf)*(gg(kk) - s0)
+      enddo
+    end subroutine vface
+    real(kind=8) function cell(ii, jj, ffe, ffw, ffn, ffs)
+      ! imex_pf_op8's D at cell (ii, jj) of the face fluxes (east, west, north, south), then phi_m^T rcz s
+      integer(kind=4), intent(in) :: ii, jj
+      real(kind=8), intent(in) :: ffe(nz), ffw(nz), ffn(nz), ffs(nz)
+      real(kind=8) :: ww, wwm, ss, dd
+      integer(kind=4) :: kk
+      cell = 0._8 ; wwm = 0._8
+      do kk=1,nz
+        dd = ffe(kk) - ffw(kk) + ffn(kk) - ffs(kk)
+        ww = 0._8
+        if (kk < nz) ww = wwm - dd
+        ss = ad_cu(ii+1,jj,kk)*ffe(kk) - ad_cu(ii,jj,kk)*ffw(kk) + ad_cv(ii,jj+1,kk)*ffn(kk) - ad_cv(ii,jj,kk)*ffs(kk)&
+        &  + ad_czt(ii,jj,kk)*ww - ad_czb(ii,jj,kk)*wwm
+        wwm = ww
+        cell = cell + pcm_phi(ii,jj,kk,m)*(-ad_act(ii,jj)/ad_n2k(ii,jj,kk))*ss
+      enddo
+    end function cell
+  end subroutine pcm_direct_all
+
 
   !----------------------------------------------------------------------
   subroutine pcm_stage(stage, c2, hv)
