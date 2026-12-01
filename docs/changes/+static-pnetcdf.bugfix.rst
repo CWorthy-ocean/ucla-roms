@@ -1,1 +1,1 @@
-``make PIO=yes`` now links against a static PnetCDF (only ``libpnetcdf.a``, which PnetCDF 1.13 and older build by default). Before, the link failed with undefined references to ``ncmpi_*`` functions unless PnetCDF was built with ``--enable-shared``.
+``make PIO=yes`` now links against a static PnetCDF (only ``libpnetcdf.a``, which PnetCDF 1.13 and older build by default). Before, the link could fail with undefined references to ``ncmpi_*`` or ``nc_*`` functions.
