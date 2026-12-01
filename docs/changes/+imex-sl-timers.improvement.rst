@@ -1,0 +1,1 @@
+The end-of-run timer table splits the IMEX and swept-volume advection work into more rows, counts each region's calls, and times the halo exchange's wait and packing apart; with ``imex_verbose >= 1`` and the default ``imex_solver_prec = 4``, an ``IMEX_COND`` line estimates the condition number of each preconditioned solve.

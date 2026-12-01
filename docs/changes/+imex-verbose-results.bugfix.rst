@@ -1,0 +1,1 @@
+``imex_verbose = 2`` no longer changes the model's results: its ``IMEX_ADVB`` statistics are now computed after the loops they describe, so runs with ``imex_verbose`` 0, 1 and 2 are bit for bit the same.
