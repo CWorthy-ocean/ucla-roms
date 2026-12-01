@@ -128,6 +128,7 @@ contains
     use imex_igw, only: imex_on
 #ifdef MARBL
     use bgc_forces, only: use_xco2air_forcing, use_nox_forcing, use_nhy_forcing
+    use bgc_shared_vars, only: wrt_bgc_dia_his, wrt_bgc_dia_avg
 #endif
     implicit none
     logical :: marbl_build, pio_build
@@ -205,9 +206,13 @@ contains
     call add_setting('nhmg', nhmg_on)                               ! NHMG_SETTINGS
     call add_setting('imex_igw', imex_on)                           ! IMEX_IGW_SETTINGS
 #ifdef MARBL
-    call add_setting('use_xco2air_forcing', use_xco2air_forcing)    ! BGC_SETTINGS
-    call add_setting('use_nox_forcing', use_nox_forcing)
-    call add_setting('use_nhy_forcing', use_nhy_forcing)
+    if (use_marbl) then   ! BGC_SETTINGS is read only with use_marbl
+      call add_setting('use_xco2air_forcing', use_xco2air_forcing)  ! BGC_SETTINGS
+      call add_setting('use_nox_forcing', use_nox_forcing)
+      call add_setting('use_nhy_forcing', use_nhy_forcing)
+      call add_setting('wrt_bgc_dia_his', wrt_bgc_dia_his)          ! the former MARBL_DIAGS
+      call add_setting('wrt_bgc_dia_avg', wrt_bgc_dia_avg)
+    endif
 #endif
   end subroutine record_settings
 

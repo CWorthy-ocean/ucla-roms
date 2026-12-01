@@ -147,8 +147,13 @@ contains
 
     curv_uv_metric = curvgrid .and. uv_adv
 
+    ! angler is read only with curvgrid; without it the grid is not rotated (0), which
+    ! extract_data's parent angle interpolation also uses
+    allocate( angler(GLOBAL_2D_ARRAY) )
     if (curvgrid) then
-      allocate( angler(GLOBAL_2D_ARRAY) ) ; angler=init
+      angler=init
+    else
+      angler=0._8
     endif
 
     ! An analytical grid gets both sets until get_grid has checked that ana_grid.h set
@@ -618,12 +623,12 @@ contains
 
     if (spherical) then
       missing = any(lonr(1:nx,1:ny) == ana_unset) .or. any(latr(1:nx,1:ny) == ana_unset)
-      if (missing) call error_log%raise_global(context=sr_name,&
+      if (missing) call error_log%raise_from_rank(context=sr_name,&
       &info="ana_grid.h did not set lon_rho/lat_rho (lonr, latr); set spherical = .false. in"&
       &//" GRID_SETTINGS for a Cartesian analytical grid (xr, yr and f)")
     else
       missing = any(xr(1:nx,1:ny) == ana_unset) .or. any(yr(1:nx,1:ny) == ana_unset)
-      if (missing) call error_log%raise_global(context=sr_name,&
+      if (missing) call error_log%raise_from_rank(context=sr_name,&
       &info="ana_grid.h did not set x_rho/y_rho (xr, yr); set spherical = .true. in"&
       &//" GRID_SETTINGS for a spherical analytical grid (lonr, latr)")
     endif

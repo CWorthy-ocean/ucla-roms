@@ -1,0 +1,1 @@
+``mpi_masking = .true.`` finds a tiling on grids that are nearly all ocean. The ocean fraction that sizes the search counted the boundary ring's ocean points over the interior's size, so on such grids it exceeded 1 and the run stopped with no candidate tiling.

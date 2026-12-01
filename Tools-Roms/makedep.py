@@ -52,68 +52,38 @@ for src_file in files_in_src_dir:
 
     # (1) dependency list from current file should be empty
     depends = ['']
-    for line in fin:
-      # (2) look for statement that starts with "use"
-      #     (case insensitive)
-      if re.match('^ *[Uu][Ss][Ee]',line):
-        line_array = line.split()
-        # (3) statements are usually "use module, only : subroutine"
-        #     so we need to strip away the , to get the module name
-        try:
-          file_used = line_array[1].split(',')[0]
-          if (file_used+'.F' in files_in_src_dir) or (file_used+'.F90' in files_in_src_dir):
-            # (4) if file hasn't previously been used, add it to list
-            if file_used not in depends:
-              depends.append(file_used)
-              #logging.info(file_name+'.o depends on '+file_used+'.o')
-              #fout.write(file_name+'.o: '+file_used+'.o\n')
-
-          else:
-            if inc_dir != 'NONE':
-              if file_used+'.mod' in files_in_inc_dir:
-                'nothing happens here'
-                #logging.info(file_name+'.o depends on '+file_used+'.mod')
-                #fout.write(file_name+'.o: '+file_used+'.mod\n')
-              else:
-                # Check for upper case
-                file_used = file_used.upper()
-                if file_used+'.mod' in files_in_inc_dir:
-                  'nothing happens here'
-                  #logging.info(file_name+'.o depends on '+file_used+'.mod')
-                  #fout.write(file_name+'.o: '+file_used+'.mod\n')
-        except:
-          print('something went screwy with '+file_name+' on line '+line)
-################################################################################
-      # (2) look for statement that starts with "#include"
-      #     (case insensitive)
-      elif re.match('^ *[#][iI][nN][cC][lL][uU][dD][eE]',line):
-        line_array = line.split()
-        # (3) statements are usually `include "X.opt"`
-        #     so we need to strip away the " to get the file name
-        try:
-          file_used = line_array[1].split('"')[1]
-          if file_used in files_in_src_dir:
-            # (4) if file hasn't previously been used, add it to list
-            if file_used not in depends:
-              depends.append(file_used)
-              #logging.info(file_name+'.o depends on '+file_used)
-              #fout.write(file_name+'.o: '+file_used+'.o\n')
-
-          else:
-            if inc_dir != 'NONE':
-              if file_used+'.mod' in files_in_inc_dir:
-                'nothing happens here'
-                #logging.info(file_name+'.o depends on '+file_used+'.mod')
-                #fout.write(file_name+'.o: '+file_used+'.mod\n')
-              else:
-                # Check for upper case
-                file_used = file_used.upper()
-                if file_used+'.mod' in files_in_inc_dir:
-                  'nothing happens here'
-                  #logging.info(file_name+'.o depends on '+file_used+'.mod')
-                  #fout.write(file_name+'.o: '+file_used+'.mod\n')
-        except:
-          print('something went screwy with '+file_name+' on line '+line)
+    # the file, then the headers it includes (and the headers they include), in order
+    to_scan = [fin]
+    scanned_h = set()
+    while to_scan:
+      f = to_scan.pop(0)
+      for line in f:
+        # (2) a "use" statement (case insensitive): "use module, only : subroutine"
+        if re.match('^ *[Uu][Ss][Ee]',line):
+          line_array = line.split()
+          try:
+            file_used = line_array[1].split(',')[0]
+            if (file_used+'.F' in files_in_src_dir) or (file_used+'.F90' in files_in_src_dir):
+              if file_used not in depends:
+                depends.append(file_used)
+          except:
+            print('something went screwy with '+file_name+' on line '+line)
+        # (3) an include: #include "X.h", also with blanks after the # (# include "X.h")
+        else:
+          m = re.match(r'^ *# *[iI][nN][cC][lL][uU][dD][eE] *"([^"]+)"',line)
+          if m:
+            file_used = m.group(1)
+            if file_used in files_in_src_dir:
+              if file_used not in depends:
+                depends.append(file_used)
+              # (4) the header's own includes and uses are dependencies too
+              if file_used.endswith('.h') and file_used not in scanned_h:
+                scanned_h.add(file_used)
+                for d in (src_dir, src_dir2):
+                  if os.path.isfile(os.path.join(d, file_used)):
+                    with open(os.path.join(d, file_used), 'r') as fh:
+                      to_scan.append(fh.readlines())
+                    break
 ################################################################################
     DEPSTR=file_name+'.o : '+src_file+' '+\
                ''.join([(depends[i]+'.o ') for i in range(1,len(depends))])

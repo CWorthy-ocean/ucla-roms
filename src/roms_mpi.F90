@@ -164,6 +164,13 @@ contains
     endif
 
 
+    if (mpi_masking .and. (ew_periodic .or. ns_periodic)) then
+      ! mpi_masking_mod's neighbor ranks do not wrap, so the seam would never be exchanged
+      call error_log%raise_global(&
+      &info='PARAM_SETTINGS mpi_masking = .true. cannot be used with ew_periodic or ns_periodic'&
+      &//' (PERIODIC_SETTINGS): its tiling does not exchange across the periodic seam',&
+      &context=sr_name)
+    endif
 #ifndef PARALLEL_IO
     if (new_part) then
       call error_log%raise_global(&
