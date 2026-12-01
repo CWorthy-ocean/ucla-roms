@@ -131,11 +131,11 @@ endif
 #	a pre-defined, so there is no need to include it into CPPFLAGS, but
 #	the standard CPP is not aware of this.
 
-#   The CPP line below needs to have 'spaces' not 'tabs' unlike the rest.
 #   Other compilers use /usr/bin/cpp, or cpp from PATH where it is missing
 #   (e.g. compute nodes where only a GCC module provides cpp). /usr/bin/cpp
 #   comes first because the cpp on PATH can be clang (e.g. in a conda env on
 #   macOS), which rejects .F and .F90 files without -x c.
+#   The CPP line below needs to have 'spaces' not 'tabs' unlike the rest.
 ifeq ($(COMPILER),intel)
 	CPP = fpp
 	CPPFLAGS = -D__IFC -free -I${MPIHOME}/include -I${NETCDFHOME}/include -I${NETCDFFHOME}/include
