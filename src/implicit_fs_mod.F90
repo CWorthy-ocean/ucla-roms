@@ -42,6 +42,7 @@ module implicit_fs_mod
   public :: fs_step
   public :: fs_rst_def, fs_rst_wrt, fs_rst_get, fs_rst_wrt_scal
   public :: fs_src_diag
+  public :: fs_feed_set                ! (SL_FD12, tree fd12) imex_igw's imex_corr_bt = 3
   public :: fs_diag_set                ! imex_igw's imex_diag_level
   ! level kernels of the multigrid (section 3), also used by the IMEX mode-split preconditioner (imex_igw, pcm_*)
   ! on its own level arrays
@@ -206,6 +207,10 @@ module implicit_fs_mod
   ! the part of the explicit momentum increment kept out of the memory [m3/s] (the Coriolis estimate), and the
   ! cell transports U^n, V^n used by the estimate
   real(kind=8), allocatable, dimension(:,:) :: xru, xrv, cou, cov
+  ! (SL_FD12, tree fd12) imex_igw's imex_corr_bt = 3: the feed [m4 s-2, rufrc's units] on the faces (fs_feed_set, from
+  ! imex_bt_feed), and fd_on: it is set for this step's barotropic step (fs_feed_add clears it in the last sub-step)
+  real(kind=8), allocatable, dimension(:,:) :: fdu, fdv
+  logical :: fd_on = .false.
   logical :: ga_first = .true.
   real(kind=8) :: beta1 = 1._8, thp = 0.5_8, thd = 0.5_8, gam_a = 0.5_8, ths = 0.5_8
   ! fs_mg_lag > 1 (exact restart): the fine operator of the last coarse-operator build
@@ -857,6 +862,7 @@ contains
         enddo
       enddo
     end if
+    if (fd_on) call fs_feed_add(k, dts)     ! (SL_FD12) imex_corr_bt = 3: the feed, every sub-step
     ! river faces: Dirichlet transport (owned faces, as step2d)
     if (river_source) then
       do iface=1,nriv_u
@@ -1370,6 +1376,20 @@ contains
   end subroutine fs_step_tile
 
   !----------------------------------------------------------------------
+  subroutine fs_feed_set(fu, fv)
+    ! (SL_FD12, tree fd12) imex_igw's imex_corr_bt = 3 (imex_bt_feed, before this step's fs_step): the feed f_u, f_v
+    ! [m4 s-2, rufrc's units] on the faces, kept for the next barotropic step, and fd_on set
+    use param, only: lm, mm
+    implicit none
+    real(kind=8), dimension(GLOBAL_2D_ARRAY), intent(in) :: fu, fv
+    if (.not. allocated(fdu)) then
+      allocate( fdu(GLOBAL_2D_ARRAY), fdv(GLOBAL_2D_ARRAY) ) ; fdu = 0._8 ; fdv = 0._8
+    end if
+    fdu = fu ; fdv = fv
+    fd_on = .true.
+  end subroutine fs_feed_set
+
+  !----------------------------------------------------------------------
   subroutine fs_diag_set(level)
     ! imex_igw's imex_diag_level (0-3; from init_arrays_imex_igw, after both groups are read): fs_verbose
     ! 0 at level 0, 1 at levels 1 and 2, 2 at level 3; the end-of-run tables (FS_COST, FS_MGLEV) at every level
@@ -1382,6 +1402,57 @@ contains
     if (level == 3) fs_verbose = 2
     fs_srcdiag = (fs_verbose >= 2)
   end subroutine fs_diag_set
+
+  !----------------------------------------------------------------------
+  subroutine fs_feed_add(k, dts)
+    ! (SL_FD12, tree fd12; SL_BLOOP.md sec. 4.0 piece 3, sec. 5.1 step 5) fd_on, from fs_step_tile after (B) and the
+    ! k > 1 block of every sub-step k, before the river and open-edge faces: the feed at the new level and outside
+    ! the rates, at weight 1 (not beta1), on the faces and with df, ainv, gam, m of (B)'s u and v loops:
+    !   c = m dts dn_u ainv f_u/(1 + gam),  usu += c,  ftu += th_d c,  xru += c   (v likewise, dm_v),
+    ! so that the rate udu (u1u - unu - xru) does not hold it; the flux rate gru holds the transport. Rivers set usu,
+    ! ftu, xru on their faces afterwards; the open-edge faces are not in these loops. fd_on is cleared in the last
+    ! sub-step, so that a step without fs_feed_set is the step without the key
+    use grid, only: pm, pn, dn_u, dm_v
+    use grid, only: umask, vmask
+    use coupling, only: r_d
+    implicit none
+    integer(kind=4), intent(in) :: k
+    real(kind=8), intent(in) :: dts
+    real(kind=8) :: df, ainv, gam, m, c
+    integer(kind=4) :: i, j, iu, jv
+    iu = ib0 ; jv = jb0
+    if (w_edge) iu = ib0+1
+    if (s_edge) jv = jb0+1
+    do j=jb0,jb1
+      do i=iu,ib1
+        df = 0.5_8*(wd(i-1,j)+wd(i,j))
+        ainv = 0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))
+        gam = 0._8
+        if (fs_drag_implicit) gam = dts*0.5_8*(r_D(i-1,j)+r_D(i,j))/df
+        m = 1._8
+        m = umask(i,j)
+        c = m*dts*dn_u(i,j)*ainv*fdu(i,j)/(1._8+gam)
+        usu(i,j) = usu(i,j) + c
+        ftu(i,j) = ftu(i,j) + thd*c
+        xru(i,j) = xru(i,j) + c
+      enddo
+    enddo
+    do j=jv,jb1
+      do i=ib0,ib1
+        df = 0.5_8*(wd(i,j-1)+wd(i,j))
+        ainv = 0.25_8*(pm(i,j)+pm(i,j-1))*(pn(i,j)+pn(i,j-1))
+        gam = 0._8
+        if (fs_drag_implicit) gam = dts*0.5_8*(r_D(i,j-1)+r_D(i,j))/df
+        m = 1._8
+        m = vmask(i,j)
+        c = m*dts*dm_v(i,j)*ainv*fdv(i,j)/(1._8+gam)
+        usv(i,j) = usv(i,j) + c
+        ftv(i,j) = ftv(i,j) + thd*c
+        xrv(i,j) = xrv(i,j) + c
+      enddo
+    enddo
+    if (k == fs_nsub) fd_on = .false.
+  end subroutine fs_feed_add
 
   !----------------------------------------------------------------------
   subroutine fs_unconv_stop(k, its, resid)

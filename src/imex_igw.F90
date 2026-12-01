@@ -113,6 +113,7 @@ module imex_igw
   public :: imex_rst_def, imex_rst_wrt, imex_rst_wrt_scal, imex_rst_get
   public :: imex_obc_faces
   public :: imex_nbref
+  public :: imex_fd_keep, imex_bt_feed, imex_fd_back   ! (SL_FD12, tree fd12) imex_corr_bt = 3 (main)
   public :: imex_pg_nm1_add
 
   ! SL_ADV (sl_adv_mod, sl_x_prep): with advb_sl, imex_advb_rhs adds advb_slrt to the advective
@@ -277,7 +278,34 @@ module imex_igw
                                                  ! advection needs 1
   public :: imex_corr_adv_vimp                   ! SL_ADV (read_nml_sl_adv) stops with imex_corr_adv = 1 unless it is 1
   protected :: imex_corr_adv_vimp
-  integer(kind=4) :: imex_warm = 1               ! stage-solve start: 0 zero; 1 the stage's previous solution
+  ! (test key, SL_FD12, tree fd12; SL_BLOOP.md sec. 5, "S3b" with one pass) imex_corr_bt = 3: the two-way pass. Pass 0,
+  ! the corrector's solve as without the key, only for the depth integral of its implicit force (the feed,
+  ! imex_bt_feed); its correction is discarded (imex_fd_keep, imex_fd_back); the barotropic step then runs before the
+  ! corrector's solve (main; SL_FIX9, SL_N3AMP.md sec. 6) and takes the feed at the new level and outside its rates
+  ! (implicit_fs_mod's fs_feed_add); pass 1 is the corrector's solve with the faces made again (imex_bt_faces) and X
+  ! with the buoyancy change that the depth-mean transport difference (the barotropic step's DU_avg2, DV_avg2 less the
+  ! depth sum of set_HUV1's FlxU, FlxV) makes on b* (imex_advb_rhs_eos_bt, imex_advb_bt_eos). Needs imex_corr_adv = 1,
+  ! imex_mix_split = 2, the implicit free surface (fs_mode = 'implicit') and imex_eos = 2. Pass 0's solve is
+  ! IMEX_SOLVE stage 3 and is counted on its own (IMEX_FEED line). 0: off (the stock order). Values 1 and 2 of the
+  ! test trees fd8, fd9 are not carried
+  integer(kind=4), public, protected :: imex_corr_bt = 0
+  ! (SL_FD12) imex_corr_bt = 3: the pass flag (-1 before the first pass, 0 pass 0, 1 pass 1 until the next step's pass
+  ! 0), fd_p0 = pass 0 in progress, IMEX_SOLVE's stage tag of pass 0
+  integer(kind=4) :: fd_pass = -1
+  logical :: fd_p0 = .false.
+  integer(kind=4), parameter :: imex_stage_fd0 = 3
+  ! (test key, SL_KAPPA, tree fd11; SL_EOSPC.md sec. 12 item 2, 'kapx'; on SL_EOSB's tree fd10) imex_eos = 2: the
+  ! equation-of-state factor kappa = N_c/N_1s, N_c the centred adiabatic N2 of the state's column in adiabatically
+  ! stable order (imex_eos_build, at each b_ref rebuild) over its own rho1 N2 N_1s, both floored at imex_n2_ref: the
+  ! operator's N2 is kappa N1ref (N1ref the floored N2 of b_ref, as without the key) and every coupling of a cell is
+  ! scaled by kappa (imex_eos_setup2); X takes rho1's changes as displacements, the state's terms over N1ref (an
+  ! in-situ change kappa db1 is displaced by kappa db1/(kappa N1ref) = db1/N1ref) and the reference's wave term over
+  ! N1ref (imex_advb_rhs_eos); E's residual is weighted by kappa (bre_weights_eos, modes of kappa N1ref). b_ref, the
+  ! kernels, the floor and the taper are as without the key; b_ref's smoothing offset is not corrected. Needs
+  ! eos = 'nonlinear' (was SPLIT_EOS) and imex_n2_ref > 0; not with imex_selftest /= 0. 0: off. Value 1 (SL_EOSB's R = N_c/N1ref,
+  ! imex_eos_setup) is not carried
+  integer(kind=4), public, protected :: imex_eos = 0
+  integer(kind=4) :: imex_warm = 1              ! stage-solve start: 0 zero; 1 the stage's previous solution
   integer(kind=4) :: imex_pcg_start = 3          ! stage solve: 0 imex_pcg_warm/
                                                  ! imex_pcg; 1 imex_pcg_s: rhs scaling, residual of the guess,
                                                  ! norm of b, Jacobi and p in one pass, the guess kept in place
@@ -388,6 +416,14 @@ module imex_igw
   integer(kind=4) :: imex_pc_dump = 0            ! 'modes' (measurement): the imex_pc_dump-th corrector solve of the run
                                                  ! (its step of the run, counted from 1 also after a restart) writes
                                                  ! pcm_dump.<rank> (modes, 2-D operators, b, x, r0 and z0 = P r0); 0 off
+  ! (SL_OPF, performance; SL_PERF.md sec. 2, B4's remainder; the same results bit for bit; it was the key sl_hk2 in the
+  ! performance rounds) with the fused stage and the real(4) set, pass 0 of imex_corr_bt = 3 makes no velocity
+  ! correction (discarded by imex_fd_back anyway), and only the halo ring of u, v (nnew), which pass 0's exchange
+  ! rewrites, is kept and put back instead of the whole arrays; the feed (imex_bt_feed) remakes its real(8) copies of
+  ! the solver's real(4) coefficients only at a new coefficient version (also in sl_adv_mod: F4's R+- of both tracers
+  ! in one exchange, and sl_uv_prep_tile's first three exchanges as one)
+  logical :: hk_p0 = .false.        ! (SL_OPF) this step's pass 0 skips the velocity correction (set in imex_fd_keep)
+  integer(kind=4) :: fd_cv4 = -1    ! (SL_OPF) the coefficient version imex_bt_feed's real(8) copies hold
   real(kind=8)    :: imex_obc_cmin = 0.3_8       ! 'modal': floor [m/s] on the mode speeds in the admittances
                                                  ! (default 0.3; 0 off): y_m = min(1/(q0 c_m), 1/cmin). In shallow or
                                                  ! unstratified edge columns the modes are at the N2 floor (c_1 =
@@ -405,7 +441,7 @@ module imex_igw
   real(kind=8), parameter :: imex_n2_min = 1.e-8_8   ! the self-test's 'state' N2 floor [s-2]
   real(kind=8), parameter :: imex_n2_reg = 1.e-12_8  ! N2 floor (regularization of the diagonal) [s-2]
   integer(kind=4), parameter :: imex_bref_smooth = 4 ! b_ref smoothing passes along geopotentials
-  real(kind=8), parameter :: imex_bref_minhours = 1._8 ! smallest age [h] of b_ref at an on-demand rebuild
+  real(kind=8), parameter :: imex_bref_minhours = 1._8   ! smallest age [h] of b_ref at an on-demand rebuild
                                                  ! (imex_bref_trigger): staleness builds over hours (e reached
                                                  ! 0.2 at ages of 2.8 h and more), while the b_ref smoothing alone
                                                  ! gives E > 0 on a fresh b_ref; the floor bounds the cost (at most
@@ -479,6 +515,11 @@ module imex_igw
   ! at round-off. The test is kept, not deleted, so that the loops compile as before (imex_verbose 0 and 1 bit
   ! for bit); imex_advb_stats forms the line's numbers after the loops instead
   integer(kind=4) :: advb_lstat = 0
+  ! (SL_FIX9) imex_corr_bt = 3 (imex_advb_bt_eos; allocated at first use): the term of X made by the depth-mean transport
+  ! difference [eta units], the face and interface values of b* (imex_bcoef), per face the difference over the
+  ! face's thickness (bt_ru, bt_rv) and copies of DU_avg2, DV_avg2 with halos
+  real(kind=8), allocatable, dimension(:,:,:) :: advb_btx, bt_cu, bt_cv, bt_cz
+  real(kind=8), allocatable, dimension(:,:)   :: bt_ru, bt_rv, bt_du, bt_dv
   real(kind=8), allocatable, dimension(:,:,:) :: wk_fu, wk_fv, wk_r0, wk_b, wk_dp
   ! Statistics since the last diagnostics line: solves, iterations (sum,
   ! max) per stage, unconverged solves, max |dp| (imex_verbose >= 2) and max |du| (this rank)
@@ -510,12 +551,26 @@ module imex_igw
   ! the taper), ad_n2t the cell N2 (floored); ad_n2c is the weight of the rhs and of the
   ! diagonal term of M (1/N2, see imex_eta_setup)
   real(kind=8), allocatable, dimension(:,:,:) :: ad_n2k, ad_n2t, ad_n2o
+  ! (SL_EOSB) imex_eos = 2, allocated at first use: eos_ns, eos_n1 the column's adiabatic and rho1 N2 before the floor
+  ! (imex_eos_build; with halos; kept between rebuilds as bref_sav is, and in the restart file); eos_sq = act sqrt(s),
+  ! eos_c1s = eos_c1r = 1/N1ref (imex_eos_setup2, at every operator setup)
+  real(kind=8), allocatable, dimension(:,:,:) :: eos_ns, eos_n1, eos_sq, eos_c1s, eos_c1r
   logical :: eta_old = .false.
   ! imex_corr_adv_clip > 0 (imex_corr_adv = 1): the largest |X| of each cell (adj_diag; allocated only then),
   ! and this rank's clipped and active cell-steps since the last IMEX_CLIP line (imex_verbose >= 1)
   real(kind=8), allocatable, dimension(:,:,:) :: ad_xc
   real(kind=8) :: xc_cnt(2) = 0._8
-  real(kind=8), allocatable, dimension(:,:,:) :: bref_sav   ! last b_ref (reused until the next rebuild; exact restart)
+  ! (SL_FD12) imex_corr_bt = 3 (allocated at first use): u, v (nnew) kept before pass 0 (imex_fd_keep), pass 0's
+  ! solution (dump field 423), the feed on the faces [m4 s-2]; the statistics kept before pass 0, and pass 0's own
+  ! counts since the run started (solves, iterations, largest, unconverged)
+  real(kind=8), allocatable, dimension(:,:,:) :: fd_ku, fd_kv, fd_eta0
+  real(kind=8), allocatable, dimension(:,:)   :: fd_fu, fd_fv
+  ! (SL_FD12B) the surface term taken out of the feed, s_u, s_v [m4 s-2] (dump 424, 425 and the IMEX_FEED line only)
+  real(kind=8), allocatable, dimension(:,:)   :: fd_su, fd_sv
+  integer(kind=4) :: fd_sv_n = 0, fd_sv_it = 0, fd_sv_itmax = 0, fd_sv_bad = 0, fd_sv_duloc(3) = 0
+  real(kind=8) :: fd_sv_dp = 0._8, fd_sv_du = 0._8, fd_sv_xc(2) = 0._8
+  integer(kind=4) :: fd_n = 0, fd_it = 0, fd_itmax = 0, fd_bad = 0
+  real(kind=8), allocatable, dimension(:,:,:) :: bref_sav  ! last b_ref (reused until the next rebuild; exact restart)
   integer(kind=4) :: bref_last = -100000000        ! step of the last b_ref build
   ! Exposure of the stale b_ref (imex_bref_trigger; bre_weights, imex_bref_exposure). bre_c(i,j,k,m): the weight of
   ! the centred rho_b difference of cell k in E of mode m (0 in inactive and open-edge columns), bre_er(i,j,m) the
@@ -731,7 +786,8 @@ contains
     &  imex_redu, imex_rst_state, imex_mix_split, imex_corr_adv, imex_corr_adv_clip, imex_corr_adv_vimp,&
     &  imex_obc_mode, imex_obc_nmodes, imex_obc_q0, imex_obc_tref,&
     &  imex_obc_mprint, imex_obc_cmin, imex_pc, imex_pc_modes, imex_pc_dump, imex_pc_cou_on, imex_pc_cou_k,&
-    &  imex_pc_smoother, imex_pc_levels, imex_pc_ncoarse, imex_diag_level
+    &  imex_pc_smoother, imex_pc_levels, imex_pc_ncoarse, imex_corr_bt, imex_eos,&
+    &  imex_diag_level
 
     call open_namelist_file(namelist_unit)
     rewind(namelist_unit)
@@ -945,6 +1001,7 @@ contains
     ! Constraints on the weights and the allowed values of the keys. A violation is raised globally;
     ! roms_init's abort_check stops the run before the first step.
     use error_handling_mod, only: error_log
+    use numerics_settings_mod, only: nonlin_eos
     implicit none
     character(len=*), intent(in) :: context
     real(kind=8), parameter :: tol = 1.e-12_8
@@ -1000,6 +1057,27 @@ contains
       write(info,'(A,I0,A)') 'imex_corr_adv_vimp = ', imex_corr_adv_vimp, ' must be 0 or 1'
       call error_log%raise_global(context=context, info=trim(info))
     end if
+    if (imex_corr_bt /= 0 .and. imex_corr_bt /= 3) then      ! (SL_FD12; the free surface: init_arrays_imex_igw)
+      write(info,'(A,I0,A)') 'imex_corr_bt = ', imex_corr_bt, ' must be 0 or 3 (1 and 2 were test values, not carried)'
+      call error_log%raise_global(context=context, info=trim(info))
+    end if
+    if (imex_corr_bt == 3 .and. (imex_corr_adv /= 1 .or. imex_mix_split /= 2)) then      ! (SL_FD12)
+      write(info,'(A)') 'imex_corr_bt = 3 needs imex_corr_adv = 1 and imex_mix_split = 2'
+      call error_log%raise_global(context=context, info=trim(info))
+    end if
+    if (imex_corr_bt == 3 .and. imex_eos /= 2) call error_log%raise_global(context=context,&
+    &info='imex_corr_bt = 3 needs imex_eos = 2 (its pass-1 X is imex_advb_rhs_eos_bt)')
+    if (imex_eos /= 0 .and. imex_eos /= 2) then      ! (SL_KAPPA)
+      write(info,'(A,I0,A)') 'imex_eos = ', imex_eos, ' must be 0 or 2 (1 was a test value, not carried)'
+      call error_log%raise_global(context=context, info=trim(info))
+    end if
+    ! (SL_PORT1, dev #514: SPLIT_EOS retired; eos = 'nonlinear' always has the split form rho1 + qp1 |z| ...)
+    if (imex_eos >= 1 .and. .not. nonlin_eos) call error_log%raise_global(context=context,&
+    &info="imex_eos = 2 needs eos = 'nonlinear' (NUMERICS_SETTINGS), the split form rho1")
+    if (imex_eos >= 1 .and. imex_selftest /= 0) call error_log%raise_global(context=context,&
+    &info='imex_eos = 2 is not supported with imex_selftest /= 0')
+    if (imex_eos >= 1 .and. imex_n2_ref <= 0._8) call error_log%raise_global(context=context,&
+    &info='imex_eos = 2 needs imex_n2_ref > 0 (the floor of N_c and N_1s)')
     if (imex_bref_trigger < 0._8) then
       write(info,'(A,ES12.4,A)') 'imex_bref_trigger = ', imex_bref_trigger, ' must be >= 0 (0: no on-demand rebuild)'
       call error_log%raise_global(context=context, info=trim(info))
@@ -1175,6 +1253,10 @@ contains
     &' (X above vertical Courant number 1: 0 zero; 1 the tracer step''s implicit estimate)'
     if (imex_corr_adv /= 1 .and. imex_corr_adv_vimp == 1) write(*,'(3x,A)') 'imex_corr_adv_vimp = 1 has no'&
     &//' effect with imex_corr_adv = 0'
+    if (imex_corr_bt == 3) write(*,'(3x,A,I2,A)') 'imex_corr_bt =', imex_corr_bt, ' (SL_FD12 test key: the two-way'&
+    &//' pass: pass 0''s implicit force fed to the barotropic step, then 1''s solve; SL_BLOOP.md sec. 5)'
+    if (imex_eos == 2) write(*,'(3x,A,I2,A)') 'imex_eos =', imex_eos, ' (SL_KAPPA test key: the operator''s N2'&
+    &//' kappa N1ref, every coupling scaled by kappa = N_c/N_1s, the equation-of-state factor alone)'
     if (imex_obc_modal) write(*,'(3x,A,A,A,I3,A,F7.4,A,F10.1,A)') "imex_obc_mode = '",&
     &trim(imex_obc_mode), "' -> 'modal': imex_obc_nmodes =", imex_obc_nmodes, '  imex_obc_q0 =', imex_obc_q0,&
     &'  imex_obc_tref =', imex_obc_tref, ' s'
@@ -1219,11 +1301,17 @@ contains
     ! step initializes them from level n). Called per tile from
     ! init_arrays_tile, hence the allocated() guards.
     use param, only: lm, mm, nz
-    use implicit_fs_mod, only: fs_diag_set
+    use implicit_fs_mod, only: fs_on, fs_diag_set
+    use error_handling_mod, only: error_log
     implicit none
 
     ! here and not in check_settings: the IMPLICIT_FS group is read after IMEX_IGW_SETTINGS
     if (imex_diag_level >= 0) call fs_diag_set(imex_diag_level)
+    if (imex_corr_bt == 3 .and. .not. fs_on) then                                         ! (SL_FD12)
+      call error_log%raise_global(context=module_name//"/init_arrays_imex_igw",&
+      &info="imex_corr_bt = 3 needs the implicit free surface (fs_mode = 'implicit')")
+      call error_log%abort_check()
+    end if
     if (.not. allocated(pg_nm1_u)) then
       allocate( pg_nm1_u(GLOBAL_2D_ARRAY,nz) ); pg_nm1_u = 0._8
     end if
@@ -1488,12 +1576,20 @@ contains
     call imex_tlap(0)
     call imex_step_setup                    ! per step: computed by the first solve
     call imex_tlap(2)
-    if (stage == imex_stage_corr) then      ! the stale-b_ref exposure E; the on-demand rebuild
+    if (stage == imex_stage_corr .and. imex_corr_bt == 3 .and. fd_pass == 1) call imex_bt_faces   ! (SL_FD12) pass 1:
+                                                                            ! rshu, rshv with Hz^n+1 (SL_FIX9)
+    if (stage == imex_stage_corr .and. .not. fd_p0) then      ! the stale-b_ref exposure E; the on-demand rebuild
+      ! (SL_FD12: once a step, on pass 1 only)
       call imex_bref_exposure                ! (timers bref_expo, bref_expo_red)
     end if
     if (imex_corr_adv == 1) then            ! the step's advective buoyancy change in the corrector rhs
       if (stage == imex_stage_pred) then
         call imex_advb_save                 ! rho_b at level n
+      else if (imex_corr_bt == 3 .and. fd_pass == 1 .and. imex_eos >= 1) then
+        call imex_advb_rhs_eos_bt(dt)       ! (SL_FD12) pass 1: imex_advb_rhs_eos's X with the depth-mean transport
+                                            ! difference (SL_FIX9)
+      else if (imex_eos >= 1) then
+        call imex_advb_rhs_eos(dt)          ! (SL_EOSB) the same with rho1's changes as displacements (SL_KAPPA: 2 too)
       else
         call imex_advb_rhs(dt)              ! advb_mem = dps - X, the corrector's memory term
       end if
@@ -1523,7 +1619,8 @@ contains
       tsv = mpi_wtime() ; sv_t = [op_tapply, op_napply, pc_tapply, pc_napply, cb_tbuild]
       call imex_stage_sf(is, dts, cb, c2, theta*dts, tol, iters, resid)
       if (imex_obc_modal) call obm_correct(ps_h(:,:,:,ps_cur(is),is))   ! 'modal': face increments
-      if (imex_verbose >= 1 .and. imex_dlev >= 2) call imex_solve_line(is, iters, resid, mpi_wtime() - tsv)
+      if (imex_verbose >= 1 .and. imex_dlev >= 2) call imex_solve_line(merge(imex_stage_fd0, is, fd_p0), iters,&
+      &                                           resid, mpi_wtime() - tsv)   ! (SL_FD12: pass 0 as stage 3)
       call imex_tlap(5)
       st_n(is) = st_n(is) + 1
       st_it(is) = st_it(is) + iters
@@ -1621,7 +1718,8 @@ contains
         else
           call imex_pcg(wk_b, wk_dp, c2, tol, imex_maxit, iters, resid)
         end if
-        if (imex_verbose >= 1 .and. imex_dlev >= 2) call imex_solve_line(is, iters, resid, mpi_wtime() - tsv)
+        if (imex_verbose >= 1 .and. imex_dlev >= 2) call imex_solve_line(merge(imex_stage_fd0, is, fd_p0), iters,&
+        &                                           resid, mpi_wtime() - tsv)   ! (SL_FD12: pass 0 as stage 3)
         call imex_tlap(4)
         call imex_tlap(6)
         call tq_mark(16)
@@ -2238,6 +2336,1056 @@ contains
   end subroutine imex_advb_rhs_b
 
   !----------------------------------------------------------------------
+  subroutine imex_bt_faces
+    ! (SL_FIX9) imex_corr_bt = 3, pass 1 (the barotropic step has made Hz^n+1): rshu, rshv = 1/sum_k (face
+    ! thickness) again with the current Hz, as imex_step_setup makes them at the predictor with Hz^n (its loops), so
+    ! that the projections of the solve (rhs transports, PF, the correction's depth mean) are exact with Hz^n+1.
+    ! rshu_op, rshv_op, hz_op (imex_setup_lag) are not touched
+    !DIR$ ATTRIBUTES NOINLINE :: imex_bt_faces
+    use ocean_vars, only: hz
+    use param, only: nz
+    implicit none
+    integer(kind=4) :: i, j, k
+    rshu = 0._8 ; rshv = 0._8
+    do k=1,nz
+      do j=jb0,jb1
+        do i=ib0,ib1+1
+          rshu(i,j) = rshu(i,j) + 0.5_8*(Hz(i,j,k)+Hz(i-1,j,k))
+        enddo
+      enddo
+      do j=jb0,jb1+1
+        do i=ib0,ib1
+          rshv(i,j) = rshv(i,j) + 0.5_8*(Hz(i,j,k)+Hz(i,j-1,k))
+        enddo
+      enddo
+    enddo
+    do j=jb0,jb1
+      do i=ib0,ib1+1
+        rshu(i,j) = 1._8/rshu(i,j)
+      enddo
+    enddo
+    do j=jb0,jb1+1
+      do i=ib0,ib1
+        rshv(i,j) = 1._8/rshv(i,j)
+      enddo
+    enddo
+  end subroutine imex_bt_faces
+
+  !----------------------------------------------------------------------
+  subroutine imex_advb_rhs_eos(dts)
+    ! (SL_EOSB) imex_eos = 1: a copy of imex_advb_rhs (see there) in which X takes rho1's changes as displacements
+    ! (SL_ADIAB.md sec. 6c.1): the state's terms over N_1s (eos_c1s), the reference's wave term over N1ref (eos_c1r),
+    ! the taper as act sqrt(s) (eos_sq, before the scaling by R):
+    !   X = sqrt(s) act { dts [A(b*; F, W) + slrt]/N_1s - dts A(b_ref; PF, W_PF)/N1ref - [(b* - b^n)/N_1s - dps] },
+    ! and in a cell taken from vimp_col X = sqrt(s) act { (b2 - b*)/N_1s - dts A(b_ref; PF, W_PF)/N1ref + dps }.
+    ! The cz test, the clip, advb_mem and the lines as imex_advb_rhs. Nothing else differs.
+    ! (SL_KAPPA) imex_eos = 2 too, with eos_c1s = eos_c1r = 1/N1ref (imex_eos_setup2): imex_advb_rhs's X in exact
+    ! arithmetic, which imex_advb_rhs itself would not give there (its act/ad_n2k carries kappa onto dps).
+    !DIR$ ATTRIBUTES NOINLINE :: imex_advb_rhs_eos
+    use eos_vars, only: rhob => rho1   ! (SL_PORT1: imex_eos 2 needs eos = 'nonlinear', where rho_b is rho1; was SPLIT_EOS)
+    use param, only: lm, mm, nz, mynode, ocean_grid_comm, isw_corn, jsw_corn
+    use scalars, only: g, rho0, iic
+    use ocean_vars, only: hz, flxu, flxv, we, wi
+    use grid, only: pm, pn
+    use grid, only: umask, vmask
+    use roms_mpi, only: exchange_xxx
+    use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_sum, mpi_max
+    implicit none
+    real(kind=8), intent(in) :: dts
+    real(kind=8), allocatable, save :: fxs(:,:), fus(:,:), fxr(:,:), fur(:,:), fes(:,:,:), fvs(:,:,:),&
+    &                                  fer(:,:,:), fvr(:,:,:), dd(:), cv(:)
+    integer(kind=4), save :: na0 = 0, na1 = -1
+    real(kind=8), parameter :: c6 = 0.1666666666666666_8
+    real(kind=8), parameter :: advb_czmax = 1._8   ! vertical Courant number above which X = 0
+    real(kind=8) :: ga, sf, hf, mk, rh(nz), cp(nz), cm(nz), qs(nz), qr(nz), ws(0:nz), wr(0:nz), fzs(0:nz),&
+    &               fzr(0:nz), cz(0:nz), as, ar, rs, rr, nw, x, hk, hkp, hkm, hkp2, loc(4), glob(4), xm, xmg
+    real(kind=8) :: nv, nvg                         ! imex_corr_adv_vimp = 1: cells that took X from vimp_col
+    integer(kind=4) :: i, j, k, i0, i1, s0, s1, st, ierr, xl(3)
+    logical :: clip
+    if (.not. allocated(fxs) .or. na0 /= ib0 .or. na1 /= ib1) then
+      if (allocated(fxs)) deallocate(fxs, fus, fxr, fur, fes, fvs, fer, fvr, dd, cv)
+      allocate( fxs(ib0:ib1+1,nz), fus(ib0:ib1+1,nz), fxr(ib0:ib1+1,nz), fur(ib0:ib1+1,nz),&
+      &         fes(ib0:ib1,nz,2), fvs(ib0:ib1,nz,2), fer(ib0:ib1,nz,2), fvr(ib0:ib1,nz,2), dd(ib0-2:ib1+3),&
+      &         cv(ib0-2:ib1+2) )
+      na0 = ib0 ; na1 = ib1
+    end if
+    ga = -g/rho0
+    ! b* on the owned cells and the ghost row/column at physical edges (rho_eos fills it from the
+    ! boundary tracers), then the halos
+    i0 = ib0 ; i1 = ib1 ; s0 = jb0 ; s1 = jb1
+    if (w_edge) i0 = ib0-1
+    if (e_edge) i1 = ib1+1
+    if (s_edge) s0 = jb0-1
+    if (n_edge) s1 = jb1+1
+    do k=1,nz
+      do j=s0,s1
+        do i=i0,i1
+          advb_bs(i,j,k) = ga*rhob(i,j,k)
+        enddo
+      enddo
+    enddo
+    call exchange_xxx(advb_bs)
+    loc = 0._8 ; xm = 0._8 ; xl = 0 ; nv = 0._8
+    clip = allocated(ad_xc)
+    s0 = 1 ; s1 = 2
+    call vrow(jb0, s0)
+    do j=jb0,jb1
+      call vrow(j+1, s1)
+      call urow(j)
+      do i=ib0,ib1
+        ! column: transports W (b*) and W_PF (b_ref), U3 coefficients (advection.F90)
+        ws(0) = 0._8 ; ws(nz) = 0._8 ; wr(0) = 0._8 ; wr(nz) = 0._8
+        do k=1,nz-1
+          wr(k) = wr(k-1) - ( fur(i+1,k)-fur(i,k) + fvr(i,k,s1)-fvr(i,k,s0) )
+          hk = Hz(i,j,k) ; hkp = Hz(i,j,k+1)
+          hkm = hk ; if (k >= 2) hkm = Hz(i,j,k-1)
+          hkp2 = hkp ; if (k <= nz-2) hkp2 = Hz(i,j,k+2)
+          rh(k) = 1._8/max(hk+hkp, 1.d-30)
+          cp(k) = hk*hkp/max(hkm+hk+hkp, 1.d-30)
+          cm(k) = hk*hkp/max(hk+hkp+hkp2, 1.d-30)
+        enddo
+        cz(0) = 0._8 ; cz(nz) = 0._8        ! vertical Courant number at the interfaces
+        do k=1,nz-1
+          ws(k) = We(i,j,k) + Wi(i,j,k)
+          cz(k) = dts*pm(i,j)*pn(i,j)*abs(ws(k))/min(Hz(i,j,k), Hz(i,j,k+1))
+        enddo
+        do k=1,nz
+          qs(k) = advb_bs(i,j,k) ; qr(k) = ad_bb(i,j,k)
+        enddo
+        call u3col(qs, ws, fzs)
+        call u3col(qr, wr, fzr)
+        do k=1,nz
+          as = fxs(i+1,k) - qs(k)*fus(i+1,k) - fxs(i,k) + qs(k)*fus(i,k)&
+          &  + fes(i,k,s1) - qs(k)*fvs(i,k,s1) - fes(i,k,s0) + qs(k)*fvs(i,k,s0)&
+          &  + fzs(k) - qs(k)*ws(k) - fzs(k-1) + qs(k)*ws(k-1)
+          ar = fxr(i+1,k) - qr(k)*fur(i+1,k) - fxr(i,k) + qr(k)*fur(i,k)&
+          &  + fer(i,k,s1) - qr(k)*fvr(i,k,s1) - fer(i,k,s0) + qr(k)*fvr(i,k,s0)&
+          &  + fzr(k) - qr(k)*wr(k) - fzr(k-1) + qr(k)*wr(k-1)
+          rs = -pm(i,j)*pn(i,j)/Hz(i,j,k)*as                 ! (SL_EOSB) the state's rate, A(b*; F, W)
+          if (advb_sl) rs = rs + advb_slrt(i,j,k)       ! SL_ADV: the swept-volume change
+          rr = pm(i,j)*pn(i,j)/Hz(i,j,k)*ar                  ! (SL_EOSB) -A(b_ref; PF, W_PF)
+          nw = eos_c1s(i,j,k)*ga*(rhob(i,j,k) - advb_rn(i,j,k)) - dps(i,j,k)
+          x = eos_sq(i,j,k)*( dts*(eos_c1s(i,j,k)*rs + eos_c1r(i,j,k)*rr) - nw )
+          if (max(cz(k-1), cz(k)) > advb_czmax) x = 0._8   ! no explicit estimate (see above)
+          if (clip) then                                   ! imex_corr_adv_clip
+            if (abs(x) > ad_xc(i,j,k)) then
+              x = sign(ad_xc(i,j,k), x) ; xc_cnt(1) = xc_cnt(1) + 1._8
+            end if
+            xc_cnt(2) = xc_cnt(2) + act(i,j)
+          end if
+          advb_mem(i,j,k) = dps(i,j,k) - x
+          if (advb_lstat >= 2 .and. act(i,j) > 0._8) then   ! (SL_PBB) never taken: see advb_lstat
+            loc(1) = loc(1) + nw*nw ; loc(2) = loc(2) + x*x ; loc(3) = loc(3) + dps(i,j,k)**2
+            loc(4) = loc(4) + 1._8
+            if (abs(x) > xm) then
+              xm = abs(x) ; xl = [isw_corn + i, jsw_corn + j, k]
+            end if
+          end if
+        enddo
+        if (imex_corr_adv_vimp == 1) call vimp_col     ! the cells above advb_czmax (X = 0 so far)
+      enddo
+      st = s0 ; s0 = s1 ; s1 = st
+    enddo
+    if (imex_verbose >= 2) then
+      call imex_advb_stats(eos_c1s, rhob, loc, xm, xl)  ! (SL_PBB) the line's statistics, after the loops that form X
+      call mpi_allreduce(loc, glob, 4, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
+      call mpi_allreduce(xm, xmg, 1, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
+      glob(4) = max(glob(4), 1._8)
+      if (mynode == 0) write(*,'(1x,A,I8,4ES12.4)') 'IMEX_ADVB step, rms NW, rms X, rms dps, max|X|:', iic,&
+      &  sqrt(glob(1)/glob(4)), sqrt(glob(2)/glob(4)), sqrt(glob(3)/glob(4)), xmg
+      if (xm == xmg .and. xmg > 0._8) write(*,'(1x,A,I8,A,3I5)') 'IMEX_ADVB step', iic, ' max|X| at (i,j,k)', xl
+    end if
+    if (imex_verbose >= 2 .and. imex_corr_adv_vimp == 1) then
+      call mpi_allreduce(nv, nvg, 1, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
+      if (mynode == 0) write(*,'(1x,A,I8,A,F12.0)') 'IMEX_VIMP step', iic, ' cells with X from vimp_col:', nvg
+    end if
+  contains
+    subroutine vimp_col
+      ! imex_corr_adv_vimp = 1, column (i, j) after the stock loop (its values for this column: qs, qr, wr, fzr,
+      ! cz, rh, cp, cm; the face fluxes of row j in slots s0, s1). In the cells with an interface above
+      ! advb_czmax, where the stock loop set X = 0, X from b2, the tracer step's estimate of b at n+1:
+      !   b1 = b^n - c/Hz [UP3 faces and U3 interfaces with We of b*, advective form],   c = dts pm pn,
+      !   Hz b2(k) + c [ min(Wi(k), 0) (b2(k+1) - b2(k)) + max(Wi(k-1), 0) (b2(k) - b2(k-1)) ] = Hz b1(k),
+      ! the advective form of the tracer corrector's implicit vertical step (rows sum to Hz with non-positive
+      ! off-diagonals: b2 stays within the column range of b1); X = sqrt(s) act [ (b2 - b*)/N_1s - dts
+      ! A(b_ref; PF, W_PF)/N1ref + dps ] (SL_EOSB), clipped as in the stock loop (which has counted the cell)
+      real(kind=8) :: wec(0:nz), fze(0:nz), b2(nz), tlo(nz), tup(nz), tdg(nz), cc, ase, arr, bet, xv
+      integer(kind=4) :: kk
+      if (maxval(cz) <= advb_czmax) return
+      wec(0) = 0._8 ; wec(nz) = 0._8
+      do kk=1,nz-1
+        wec(kk) = We(i,j,kk)
+      enddo
+      call u3col(qs, wec, fze)
+      cc = dts*pm(i,j)*pn(i,j)
+      do kk=1,nz
+        ase = fxs(i+1,kk) - qs(kk)*fus(i+1,kk) - fxs(i,kk) + qs(kk)*fus(i,kk)&
+        &   + fes(i,kk,s1) - qs(kk)*fvs(i,kk,s1) - fes(i,kk,s0) + qs(kk)*fvs(i,kk,s0)&
+        &   + fze(kk) - qs(kk)*wec(kk) - fze(kk-1) + qs(kk)*wec(kk-1)
+        b2(kk) = ga*advb_rn(i,j,kk) - cc/Hz(i,j,kk)*ase
+        if (advb_sl) b2(kk) = b2(kk) + dts*advb_slrt(i,j,kk)   ! SL_ADV: the swept-volume change
+        tlo(kk) = 0._8 ; tup(kk) = 0._8
+        if (kk > 1) tlo(kk) = -cc*max(Wi(i,j,kk-1), 0._8)
+        if (kk < nz) tup(kk) = cc*min(Wi(i,j,kk), 0._8)
+        tdg(kk) = Hz(i,j,kk) - tlo(kk) - tup(kk)
+        b2(kk) = Hz(i,j,kk)*b2(kk)
+      enddo
+      do kk=2,nz                                     ! tridiagonal solve (Thomas)
+        bet = tlo(kk)/tdg(kk-1)
+        tdg(kk) = tdg(kk) - bet*tup(kk-1)
+        b2(kk) = b2(kk) - bet*b2(kk-1)
+      enddo
+      b2(nz) = b2(nz)/tdg(nz)
+      do kk=nz-1,1,-1
+        b2(kk) = (b2(kk) - tup(kk)*b2(kk+1))/tdg(kk)
+      enddo
+      do kk=1,nz
+        if (max(cz(kk-1), cz(kk)) <= advb_czmax) cycle
+        arr = fxr(i+1,kk) - qr(kk)*fur(i+1,kk) - fxr(i,kk) + qr(kk)*fur(i,kk)&
+        &   + fer(i,kk,s1) - qr(kk)*fvr(i,kk,s1) - fer(i,kk,s0) + qr(kk)*fvr(i,kk,s0)&
+        &   + fzr(kk) - qr(kk)*wr(kk) - fzr(kk-1) + qr(kk)*wr(kk-1)
+        xv = eos_sq(i,j,kk)*( eos_c1s(i,j,kk)*(b2(kk) - qs(kk)) + eos_c1r(i,j,kk)*dts*pm(i,j)*pn(i,j)/Hz(i,j,kk)*arr&
+        &    + dps(i,j,kk) )
+        if (clip) then                                 ! imex_corr_adv_clip
+          if (abs(xv) > ad_xc(i,j,kk)) then
+            xv = sign(ad_xc(i,j,kk), xv) ; xc_cnt(1) = xc_cnt(1) + 1._8
+          end if
+        end if
+        advb_mem(i,j,kk) = dps(i,j,kk) - xv
+        nv = nv + act(i,j)
+        if (advb_lstat >= 2 .and. act(i,j) > 0._8) then   ! (SL_PBB) never taken: see advb_lstat
+          loc(2) = loc(2) + xv*xv
+          if (abs(xv) > xm) then
+            xm = abs(xv) ; xl = [isw_corn + i, jsw_corn + j, kk]
+          end if
+        end if
+      enddo
+    end subroutine vimp_col
+    subroutine urow(jj)
+      ! u-faces ib0:ib1+1 of row jj: b* flux fxs with F = FlxU (fus), b_ref flux fxr with PF (fur)
+      integer(kind=4), intent(in) :: jj
+      integer(kind=4) :: ii, kk
+      do ii=ib0,ib1+1                       ! PF: column mean removed (imex_rhs_transport)
+        sf = 0._8
+        do kk=1,nz
+          sf = sf + FlxU(ii,jj,kk)
+        enddo
+        do kk=1,nz
+          mk = 1._8
+          mk = umask(ii,jj)
+          fus(ii,kk) = FlxU(ii,jj,kk)*mk
+          fur(ii,kk) = 0._8
+          if (cx(ii,jj) > 0._8) fur(ii,kk) = FlxU(ii,jj,kk) - 0.5_8*(Hz(ii,jj,kk)+Hz(ii-1,jj,kk))*sf*rshu(ii,jj)
+        enddo
+      enddo
+      do kk=1,nz
+        call uflux(jj, kk, advb_bs, fus(:,kk), fxs(:,kk))
+        call uflux(jj, kk, ad_bb, fur(:,kk), fxr(:,kk))
+      enddo
+    end subroutine urow
+    subroutine uflux(jj, kk, q, f, fx)
+      ! UP3 flux at the u-faces of row jj, level kk (compute_horiz_tracer_fluxes.h, UPSTREAM_TS)
+      integer(kind=4), intent(in) :: jj, kk
+      real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(in) :: q
+      real(kind=8), intent(in) :: f(ib0:ib1+1)
+      real(kind=8), intent(out) :: fx(ib0:ib1+1)
+      integer(kind=4) :: ii, ia, ib
+      ia = ib0-1 ; ib = ib1+2
+      if (w_edge) ia = ib0
+      if (e_edge) ib = ib1+1
+      do ii=ia,ib                           ! masked differences at the faces
+        mk = 1._8
+        mk = umask(ii,jj)
+        dd(ii) = (q(ii,jj,kk) - q(ii-1,jj,kk))*mk
+      enddo
+      if (w_edge) dd(ib0-1) = dd(ib0)
+      if (e_edge) dd(ib1+2) = dd(ib1+1)
+      do ii=ib0-1,ib1+1                     ! curvature at the cells
+        cv(ii) = dd(ii+1) - dd(ii)
+      enddo
+      if (upstream_ts_land_curv) then       ! (SL_PORT1: was the cpp key UPSTREAM_TS_LAND_CURV, retired on dev)
+        do ii=ib0-1,ib1+1
+          cv(ii) = cv(ii)*umask(ii,jj)*umask(ii+1,jj)
+        enddo
+      end if
+      do ii=ib0,ib1+1
+        fx(ii) = 0.5_8*(q(ii,jj,kk)+q(ii-1,jj,kk))*f(ii) - c6*( cv(ii-1)*max(f(ii),0._8) + cv(ii)*min(f(ii),0._8) )
+      enddo
+      ! (SL_PORT1: obc_west, obc_east of OPEN_BOUNDARY_SETTINGS were the cpp keys OBC_WEST, OBC_EAST)
+      if (obc_west .and. w_edge) fx(ib0) = fx(ib0) + 0.5_8*(q(ib0-1,jj,kk)-q(ib0,jj,kk))*max(f(ib0),0._8)
+      if (obc_east .and. e_edge) fx(ib1+1) = fx(ib1+1) + 0.5_8*(q(ib1+1,jj,kk)-q(ib1,jj,kk))*min(f(ib1+1),0._8)
+    end subroutine uflux
+    subroutine vrow(jf, sl)
+      ! v-faces of face row jf (cells jf-1, jf), into slot sl: b* flux fes with F = FlxV (fvs), b_ref flux fer
+      ! with PF (fvr)
+      integer(kind=4), intent(in) :: jf, sl
+      integer(kind=4) :: ii, kk, jm, jp
+      do ii=ib0,ib1                         ! PF: column mean removed (imex_rhs_transport)
+        sf = 0._8
+        do kk=1,nz
+          sf = sf + FlxV(ii,jf,kk)
+        enddo
+        do kk=1,nz
+          mk = 1._8
+          mk = vmask(ii,jf)
+          fvs(ii,kk,sl) = FlxV(ii,jf,kk)*mk
+          fvr(ii,kk,sl) = 0._8
+          if (cy(ii,jf) > 0._8) fvr(ii,kk,sl) = FlxV(ii,jf,kk) - 0.5_8*(Hz(ii,jf,kk)+Hz(ii,jf-1,kk))*sf*rshv(ii,jf)
+        enddo
+      enddo
+      ! the differences at the faces jf-1 and jf+1, clamped to [jb0, jb1+1] at physical edges
+      ! (the tracer code's extrapolation FE(jstr-1) = FE(jstr), FE(jend+2) = FE(jend+1))
+      jm = jf-1 ; jp = jf+1
+      if (s_edge) jm = max(jm, jb0)
+      if (n_edge) jp = min(jp, jb1+1)
+      do kk=1,nz
+        do ii=ib0,ib1
+          fes(ii,kk,sl) = vfx(advb_bs, fvs(ii,kk,sl), ii, jf, jm, jp, kk)
+          fer(ii,kk,sl) = vfx(ad_bb, fvr(ii,kk,sl), ii, jf, jm, jp, kk)
+        enddo
+      enddo
+    end subroutine vrow
+    function vfx(q, ff, ii, jf, jm, jp, kk) result(fe)
+      ! UP3 flux of q at v-face (ii, jf), level kk (compute_horiz_tracer_fluxes.h, UPSTREAM_TS)
+      real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(in) :: q
+      real(kind=8), intent(in) :: ff
+      integer(kind=4), intent(in) :: ii, jf, jm, jp, kk
+      real(kind=8) :: fe, m0, mmm, mmp, d0, dm, dp, cl, cr
+      m0 = 1._8 ; mmm = 1._8 ; mmp = 1._8
+      m0 = vmask(ii,jf) ; mmm = vmask(ii,jm) ; mmp = vmask(ii,jp)
+      d0 = (q(ii,jf,kk) - q(ii,jf-1,kk))*m0
+      dm = (q(ii,jm,kk) - q(ii,jm-1,kk))*mmm
+      dp = (q(ii,jp,kk) - q(ii,jp-1,kk))*mmp
+      cl = d0 - dm                          ! curvature at cell jf-1
+      cr = dp - d0                          ! curvature at cell jf
+      if (upstream_ts_land_curv) then       ! (SL_PORT1: was the cpp key UPSTREAM_TS_LAND_CURV, retired on dev)
+        cl = cl*vmask(ii,jf-1)*m0 ; cr = cr*m0*vmask(ii,jf+1)
+      end if
+      fe = 0.5_8*(q(ii,jf,kk)+q(ii,jf-1,kk))*ff - c6*( cl*max(ff,0._8) + cr*min(ff,0._8) )
+      ! (SL_PORT1: obc_south, obc_north of OPEN_BOUNDARY_SETTINGS were the cpp keys OBC_SOUTH, OBC_NORTH)
+      if (obc_south .and. s_edge .and. jf == jb0) fe = fe + 0.5_8*(q(ii,jb0-1,kk)-q(ii,jb0,kk))*max(ff,0._8)
+      if (obc_north .and. n_edge .and. jf == jb1+1) fe = fe + 0.5_8*(q(ii,jb1+1,kk)-q(ii,jb1,kk))*min(ff,0._8)
+    end function vfx
+    subroutine u3col(q, w, fz)
+      ! thickness-aware U3 vertical fluxes of one column (advection.F90, t_vadv_up3), rh, cp, cm set
+      real(kind=8), intent(in) :: q(nz), w(0:nz)
+      real(kind=8), intent(out) :: fz(0:nz)
+      real(kind=8) :: dl(0:nz), tl, tpl, tmn
+      integer(kind=4) :: kk
+      dl(0) = 0._8 ; dl(nz) = 0._8
+      do kk=1,nz-1
+        dl(kk) = (q(kk+1) - q(kk))*rh(kk)
+      enddo
+      fz(0) = 0._8 ; fz(nz) = 0._8
+      do kk=1,nz-1
+        tl = (Hz(i,j,kk+1)*q(kk) + Hz(i,j,kk)*q(kk+1))*rh(kk)
+        tpl = tl - cp(kk)*(dl(kk) - dl(kk-1))
+        tmn = tl - cm(kk)*(dl(kk+1) - dl(kk))
+        fz(kk) = tpl*max(w(kk),0._8) + tmn*min(w(kk),0._8)
+      enddo
+    end subroutine u3col
+  end subroutine imex_advb_rhs_eos
+
+  !----------------------------------------------------------------------
+  subroutine imex_advb_bt_eos(dts)
+    ! (SL_FD12, tree fd12; SL_FIX9, SL_N3AMP.md sec. 6) imex_corr_bt = 3 with imex_eos = 2, from imex_advb_rhs_eos_bt
+    ! once b* (advb_bs) has its halos: the term of X [eta units] that the depth-mean transport difference makes, with
+    ! the factor of imex_advb_rhs_eos's state term, eos_sq eos_c1s (= act sqrt(s)/N1ref with imex_eos 2):
+    !   advb_btx = eos_sq eos_c1s dts A_c(b*; dFm, dWm),
+    ! A_c the centred advective change in advective form with imex_bcoef's face and interface values of b* (a
+    ! uniform b* gives 0); dFm = Hz_f (DU_avg2 - sum_k FlxU)/sum_k Hz_f per open u-face (v likewise; umask, vmask as
+    ! imex_advb_rhs's urow), FlxU set_HUV1's and DU_avg2 the barotropic step's of this step; dWm its omega: div
+    ! recursion with the column's surplus spread over Hz, 0 at the bottom and the top. rshu, rshv (imex_bt_faces) are
+    ! 1/sum_k Hz_f. DU_avg2, DV_avg2 are copied and exchanged: the barotropic step sets them on the tile's own faces
+    ! (and on open edges), not on the neighbour's face ib1+1, jb1+1. (Tree fd8's imex_advb_bt, the same term with
+    ! act/ad_n2k ad_n2c for imex_eos 0, is not carried.)
+    !DIR$ ATTRIBUTES NOINLINE :: imex_advb_bt_eos
+    use param, only: lm, mm, nz
+    use ocean_vars, only: hz, flxu, flxv
+    use coupling, only: du_avg2, dv_avg2
+    use grid, only: pm, pn
+    use grid, only: umask, vmask
+    use roms_mpi, only: exchange_xxx
+    implicit none
+    real(kind=8), intent(in) :: dts
+    real(kind=8) :: sf, mk, sd, sh, wm, wp, q, a, fw(nz), fe(nz), fs(nz), fn(nz)
+    integer(kind=4) :: i, j, k, i1, j1
+    if (.not. allocated(advb_btx)) then
+      allocate( advb_btx(GLOBAL_2D_ARRAY,nz), bt_cu(GLOBAL_2D_ARRAY,nz), bt_cv(GLOBAL_2D_ARRAY,nz),&
+      &         bt_cz(GLOBAL_2D_ARRAY,0:nz), bt_ru(GLOBAL_2D_ARRAY), bt_rv(GLOBAL_2D_ARRAY),&
+      &         bt_du(GLOBAL_2D_ARRAY), bt_dv(GLOBAL_2D_ARRAY) )
+      advb_btx = 0._8 ; bt_cu = 0._8 ; bt_cv = 0._8 ; bt_cz = 0._8 ; bt_ru = 0._8 ; bt_rv = 0._8
+      bt_du = 0._8 ; bt_dv = 0._8
+    end if
+    call imex_bcoef(advb_bs, bt_cu, bt_cv, bt_cz)
+    i1 = ib1 ; j1 = jb1
+    if (e_edge) i1 = ib1+1
+    if (n_edge) j1 = jb1+1
+    do j=jb0,jb1
+      do i=ib0,i1
+        bt_du(i,j) = du_avg2(i,j)
+      enddo
+    enddo
+    do j=jb0,j1
+      do i=ib0,ib1
+        bt_dv(i,j) = dv_avg2(i,j)
+      enddo
+    enddo
+    call exchange_xxx(bt_du, bt_dv)
+    do j=jb0,jb1                                  ! u-faces: the difference over the face's thickness
+      do i=ib0,ib1+1
+        sf = 0._8
+        do k=1,nz
+          sf = sf + FlxU(i,j,k)
+        enddo
+        mk = 1._8
+        mk = umask(i,j)
+        bt_ru(i,j) = 0._8
+        if (cx(i,j) > 0._8) bt_ru(i,j) = (bt_du(i,j) - sf)*rshu(i,j)*mk
+      enddo
+    enddo
+    do j=jb0,jb1+1                                ! v-faces
+      do i=ib0,ib1
+        sf = 0._8
+        do k=1,nz
+          sf = sf + FlxV(i,j,k)
+        enddo
+        mk = 1._8
+        mk = vmask(i,j)
+        bt_rv(i,j) = 0._8
+        if (cy(i,j) > 0._8) bt_rv(i,j) = (bt_dv(i,j) - sf)*rshv(i,j)*mk
+      enddo
+    enddo
+    do j=jb0,jb1
+      do i=ib0,ib1
+        sd = 0._8 ; sh = 0._8
+        do k=1,nz
+          fw(k) = 0.5_8*(Hz(i,j,k)+Hz(i-1,j,k))*bt_ru(i,j)
+          fe(k) = 0.5_8*(Hz(i+1,j,k)+Hz(i,j,k))*bt_ru(i+1,j)
+          fs(k) = 0.5_8*(Hz(i,j,k)+Hz(i,j-1,k))*bt_rv(i,j)
+          fn(k) = 0.5_8*(Hz(i,j+1,k)+Hz(i,j,k))*bt_rv(i,j+1)
+          sd = sd + (fe(k)-fw(k)+fn(k)-fs(k)) ; sh = sh + Hz(i,j,k)
+        enddo
+        wm = 0._8
+        do k=1,nz
+          wp = 0._8
+          if (k < nz) wp = wm - (fe(k)-fw(k)+fn(k)-fs(k)) + Hz(i,j,k)*sd/sh
+          q = advb_bs(i,j,k)
+          a = fe(k)*(bt_cu(i+1,j,k)-q) - fw(k)*(bt_cu(i,j,k)-q) + fn(k)*(bt_cv(i,j+1,k)-q) - fs(k)*(bt_cv(i,j,k)-q)&
+          & + (bt_cz(i,j,k)-q)*wp - (bt_cz(i,j,k-1)-q)*wm
+          advb_btx(i,j,k) = eos_sq(i,j,k)*eos_c1s(i,j,k)*dts*(-pm(i,j)*pn(i,j)/Hz(i,j,k)*a)
+          wm = wp
+        enddo
+      enddo
+    enddo
+  end subroutine imex_advb_bt_eos
+
+  !----------------------------------------------------------------------
+  subroutine imex_advb_rhs_eos_bt(dts)
+    ! (SL_FD12, tree fd12) imex_corr_bt = 3 with imex_eos = 2, pass 1: a copy of imex_advb_rhs_eos (see there) in
+    ! which X takes advb_btx (imex_advb_bt_eos): in the stock loop before
+    ! the cz test and the clip, in vimp_col before the clip. Its own routine, so that the statements of
+    ! imex_advb_rhs_eos, which imex_corr_bt 0 and pass 0 run, stay compiled from tree fd11's source.
+    !DIR$ ATTRIBUTES NOINLINE :: imex_advb_rhs_eos_bt
+    use eos_vars, only: rhob => rho1   ! (SL_PORT1: imex_eos 2 needs eos = 'nonlinear', where rho_b is rho1; was SPLIT_EOS)
+    use param, only: lm, mm, nz, mynode, ocean_grid_comm, isw_corn, jsw_corn
+    use scalars, only: g, rho0, iic
+    use ocean_vars, only: hz, flxu, flxv, we, wi
+    use grid, only: pm, pn
+    use grid, only: umask, vmask
+    use roms_mpi, only: exchange_xxx
+    use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_sum, mpi_max
+    implicit none
+    real(kind=8), intent(in) :: dts
+    real(kind=8), allocatable, save :: fxs(:,:), fus(:,:), fxr(:,:), fur(:,:), fes(:,:,:), fvs(:,:,:),&
+    &                                  fer(:,:,:), fvr(:,:,:), dd(:), cv(:)
+    integer(kind=4), save :: na0 = 0, na1 = -1
+    real(kind=8), parameter :: c6 = 0.1666666666666666_8
+    real(kind=8), parameter :: advb_czmax = 1._8   ! vertical Courant number above which X = 0
+    real(kind=8) :: ga, sf, hf, mk, rh(nz), cp(nz), cm(nz), qs(nz), qr(nz), ws(0:nz), wr(0:nz), fzs(0:nz),&
+    &               fzr(0:nz), cz(0:nz), as, ar, rs, rr, nw, x, hk, hkp, hkm, hkp2, loc(4), glob(4), xm, xmg
+    real(kind=8) :: nv, nvg                         ! imex_corr_adv_vimp = 1: cells that took X from vimp_col
+    integer(kind=4) :: i, j, k, i0, i1, s0, s1, st, ierr, xl(3)
+    logical :: clip
+    if (.not. allocated(fxs) .or. na0 /= ib0 .or. na1 /= ib1) then
+      if (allocated(fxs)) deallocate(fxs, fus, fxr, fur, fes, fvs, fer, fvr, dd, cv)
+      allocate( fxs(ib0:ib1+1,nz), fus(ib0:ib1+1,nz), fxr(ib0:ib1+1,nz), fur(ib0:ib1+1,nz),&
+      &         fes(ib0:ib1,nz,2), fvs(ib0:ib1,nz,2), fer(ib0:ib1,nz,2), fvr(ib0:ib1,nz,2), dd(ib0-2:ib1+3),&
+      &         cv(ib0-2:ib1+2) )
+      na0 = ib0 ; na1 = ib1
+    end if
+    ga = -g/rho0
+    ! b* on the owned cells and the ghost row/column at physical edges (rho_eos fills it from the
+    ! boundary tracers), then the halos
+    i0 = ib0 ; i1 = ib1 ; s0 = jb0 ; s1 = jb1
+    if (w_edge) i0 = ib0-1
+    if (e_edge) i1 = ib1+1
+    if (s_edge) s0 = jb0-1
+    if (n_edge) s1 = jb1+1
+    do k=1,nz
+      do j=s0,s1
+        do i=i0,i1
+          advb_bs(i,j,k) = ga*rhob(i,j,k)
+        enddo
+      enddo
+    enddo
+    call exchange_xxx(advb_bs)
+    call imex_advb_bt_eos(dts)                    ! (SL_FD12) advb_btx
+    loc = 0._8 ; xm = 0._8 ; xl = 0 ; nv = 0._8
+    clip = allocated(ad_xc)
+    s0 = 1 ; s1 = 2
+    call vrow(jb0, s0)
+    do j=jb0,jb1
+      call vrow(j+1, s1)
+      call urow(j)
+      do i=ib0,ib1
+        ! column: transports W (b*) and W_PF (b_ref), U3 coefficients (advection.F90)
+        ws(0) = 0._8 ; ws(nz) = 0._8 ; wr(0) = 0._8 ; wr(nz) = 0._8
+        do k=1,nz-1
+          wr(k) = wr(k-1) - ( fur(i+1,k)-fur(i,k) + fvr(i,k,s1)-fvr(i,k,s0) )
+          hk = Hz(i,j,k) ; hkp = Hz(i,j,k+1)
+          hkm = hk ; if (k >= 2) hkm = Hz(i,j,k-1)
+          hkp2 = hkp ; if (k <= nz-2) hkp2 = Hz(i,j,k+2)
+          rh(k) = 1._8/max(hk+hkp, 1.d-30)
+          cp(k) = hk*hkp/max(hkm+hk+hkp, 1.d-30)
+          cm(k) = hk*hkp/max(hk+hkp+hkp2, 1.d-30)
+        enddo
+        cz(0) = 0._8 ; cz(nz) = 0._8        ! vertical Courant number at the interfaces
+        do k=1,nz-1
+          ws(k) = We(i,j,k) + Wi(i,j,k)
+          cz(k) = dts*pm(i,j)*pn(i,j)*abs(ws(k))/min(Hz(i,j,k), Hz(i,j,k+1))
+        enddo
+        do k=1,nz
+          qs(k) = advb_bs(i,j,k) ; qr(k) = ad_bb(i,j,k)
+        enddo
+        call u3col(qs, ws, fzs)
+        call u3col(qr, wr, fzr)
+        do k=1,nz
+          as = fxs(i+1,k) - qs(k)*fus(i+1,k) - fxs(i,k) + qs(k)*fus(i,k)&
+          &  + fes(i,k,s1) - qs(k)*fvs(i,k,s1) - fes(i,k,s0) + qs(k)*fvs(i,k,s0)&
+          &  + fzs(k) - qs(k)*ws(k) - fzs(k-1) + qs(k)*ws(k-1)
+          ar = fxr(i+1,k) - qr(k)*fur(i+1,k) - fxr(i,k) + qr(k)*fur(i,k)&
+          &  + fer(i,k,s1) - qr(k)*fvr(i,k,s1) - fer(i,k,s0) + qr(k)*fvr(i,k,s0)&
+          &  + fzr(k) - qr(k)*wr(k) - fzr(k-1) + qr(k)*wr(k-1)
+          rs = -pm(i,j)*pn(i,j)/Hz(i,j,k)*as                 ! (SL_EOSB) the state's rate, A(b*; F, W)
+          if (advb_sl) rs = rs + advb_slrt(i,j,k)       ! SL_ADV: the swept-volume change
+          rr = pm(i,j)*pn(i,j)/Hz(i,j,k)*ar                  ! (SL_EOSB) -A(b_ref; PF, W_PF)
+          nw = eos_c1s(i,j,k)*ga*(rhob(i,j,k) - advb_rn(i,j,k)) - dps(i,j,k)
+          x = eos_sq(i,j,k)*( dts*(eos_c1s(i,j,k)*rs + eos_c1r(i,j,k)*rr) - nw )
+          x = x + advb_btx(i,j,k)                          ! (SL_FD12) the depth-mean transport difference
+          if (max(cz(k-1), cz(k)) > advb_czmax) x = 0._8   ! no explicit estimate (see above)
+          if (clip) then                                   ! imex_corr_adv_clip
+            if (abs(x) > ad_xc(i,j,k)) then
+              x = sign(ad_xc(i,j,k), x) ; xc_cnt(1) = xc_cnt(1) + 1._8
+            end if
+            xc_cnt(2) = xc_cnt(2) + act(i,j)
+          end if
+          advb_mem(i,j,k) = dps(i,j,k) - x
+          if (advb_lstat >= 2 .and. act(i,j) > 0._8) then   ! (SL_PBB) never taken: see advb_lstat
+            loc(1) = loc(1) + nw*nw ; loc(2) = loc(2) + x*x ; loc(3) = loc(3) + dps(i,j,k)**2
+            loc(4) = loc(4) + 1._8
+            if (abs(x) > xm) then
+              xm = abs(x) ; xl = [isw_corn + i, jsw_corn + j, k]
+            end if
+          end if
+        enddo
+        if (imex_corr_adv_vimp == 1) call vimp_col     ! the cells above advb_czmax (X = 0 so far)
+      enddo
+      st = s0 ; s0 = s1 ; s1 = st
+    enddo
+    if (imex_verbose >= 2) then
+      call imex_advb_stats(eos_c1s, rhob, loc, xm, xl)  ! (SL_PBB) the line's statistics, after the loops that form X
+      call mpi_allreduce(loc, glob, 4, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
+      call mpi_allreduce(xm, xmg, 1, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
+      glob(4) = max(glob(4), 1._8)
+      if (mynode == 0) write(*,'(1x,A,I8,4ES12.4)') 'IMEX_ADVB step, rms NW, rms X, rms dps, max|X|:', iic,&
+      &  sqrt(glob(1)/glob(4)), sqrt(glob(2)/glob(4)), sqrt(glob(3)/glob(4)), xmg
+      if (xm == xmg .and. xmg > 0._8) write(*,'(1x,A,I8,A,3I5)') 'IMEX_ADVB step', iic, ' max|X| at (i,j,k)', xl
+    end if
+    if (imex_verbose >= 2 .and. imex_corr_adv_vimp == 1) then
+      call mpi_allreduce(nv, nvg, 1, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
+      if (mynode == 0) write(*,'(1x,A,I8,A,F12.0)') 'IMEX_VIMP step', iic, ' cells with X from vimp_col:', nvg
+    end if
+  contains
+    subroutine vimp_col
+      ! imex_corr_adv_vimp = 1, column (i, j) after the stock loop (its values for this column: qs, qr, wr, fzr,
+      ! cz, rh, cp, cm; the face fluxes of row j in slots s0, s1). In the cells with an interface above
+      ! advb_czmax, where the stock loop set X = 0, X from b2, the tracer step's estimate of b at n+1:
+      !   b1 = b^n - c/Hz [UP3 faces and U3 interfaces with We of b*, advective form],   c = dts pm pn,
+      !   Hz b2(k) + c [ min(Wi(k), 0) (b2(k+1) - b2(k)) + max(Wi(k-1), 0) (b2(k) - b2(k-1)) ] = Hz b1(k),
+      ! the advective form of the tracer corrector's implicit vertical step (rows sum to Hz with non-positive
+      ! off-diagonals: b2 stays within the column range of b1); X = sqrt(s) act [ (b2 - b*)/N_1s - dts
+      ! A(b_ref; PF, W_PF)/N1ref + dps ] (SL_EOSB), clipped as in the stock loop (which has counted the cell)
+      real(kind=8) :: wec(0:nz), fze(0:nz), b2(nz), tlo(nz), tup(nz), tdg(nz), cc, ase, arr, bet, xv
+      integer(kind=4) :: kk
+      if (maxval(cz) <= advb_czmax) return
+      wec(0) = 0._8 ; wec(nz) = 0._8
+      do kk=1,nz-1
+        wec(kk) = We(i,j,kk)
+      enddo
+      call u3col(qs, wec, fze)
+      cc = dts*pm(i,j)*pn(i,j)
+      do kk=1,nz
+        ase = fxs(i+1,kk) - qs(kk)*fus(i+1,kk) - fxs(i,kk) + qs(kk)*fus(i,kk)&
+        &   + fes(i,kk,s1) - qs(kk)*fvs(i,kk,s1) - fes(i,kk,s0) + qs(kk)*fvs(i,kk,s0)&
+        &   + fze(kk) - qs(kk)*wec(kk) - fze(kk-1) + qs(kk)*wec(kk-1)
+        b2(kk) = ga*advb_rn(i,j,kk) - cc/Hz(i,j,kk)*ase
+        if (advb_sl) b2(kk) = b2(kk) + dts*advb_slrt(i,j,kk)   ! SL_ADV: the swept-volume change
+        tlo(kk) = 0._8 ; tup(kk) = 0._8
+        if (kk > 1) tlo(kk) = -cc*max(Wi(i,j,kk-1), 0._8)
+        if (kk < nz) tup(kk) = cc*min(Wi(i,j,kk), 0._8)
+        tdg(kk) = Hz(i,j,kk) - tlo(kk) - tup(kk)
+        b2(kk) = Hz(i,j,kk)*b2(kk)
+      enddo
+      do kk=2,nz                                     ! tridiagonal solve (Thomas)
+        bet = tlo(kk)/tdg(kk-1)
+        tdg(kk) = tdg(kk) - bet*tup(kk-1)
+        b2(kk) = b2(kk) - bet*b2(kk-1)
+      enddo
+      b2(nz) = b2(nz)/tdg(nz)
+      do kk=nz-1,1,-1
+        b2(kk) = (b2(kk) - tup(kk)*b2(kk+1))/tdg(kk)
+      enddo
+      do kk=1,nz
+        if (max(cz(kk-1), cz(kk)) <= advb_czmax) cycle
+        arr = fxr(i+1,kk) - qr(kk)*fur(i+1,kk) - fxr(i,kk) + qr(kk)*fur(i,kk)&
+        &   + fer(i,kk,s1) - qr(kk)*fvr(i,kk,s1) - fer(i,kk,s0) + qr(kk)*fvr(i,kk,s0)&
+        &   + fzr(kk) - qr(kk)*wr(kk) - fzr(kk-1) + qr(kk)*wr(kk-1)
+        xv = eos_sq(i,j,kk)*( eos_c1s(i,j,kk)*(b2(kk) - qs(kk)) + eos_c1r(i,j,kk)*dts*pm(i,j)*pn(i,j)/Hz(i,j,kk)*arr&
+        &    + dps(i,j,kk) )
+        xv = xv + advb_btx(i,j,kk)                     ! (SL_FD12) the depth-mean transport difference
+        if (clip) then                                 ! imex_corr_adv_clip
+          if (abs(xv) > ad_xc(i,j,kk)) then
+            xv = sign(ad_xc(i,j,kk), xv) ; xc_cnt(1) = xc_cnt(1) + 1._8
+          end if
+        end if
+        advb_mem(i,j,kk) = dps(i,j,kk) - xv
+        nv = nv + act(i,j)
+        if (advb_lstat >= 2 .and. act(i,j) > 0._8) then   ! (SL_PBB) never taken: see advb_lstat
+          loc(2) = loc(2) + xv*xv
+          if (abs(xv) > xm) then
+            xm = abs(xv) ; xl = [isw_corn + i, jsw_corn + j, kk]
+          end if
+        end if
+      enddo
+    end subroutine vimp_col
+    subroutine urow(jj)
+      ! u-faces ib0:ib1+1 of row jj: b* flux fxs with F = FlxU (fus), b_ref flux fxr with PF (fur)
+      integer(kind=4), intent(in) :: jj
+      integer(kind=4) :: ii, kk
+      do ii=ib0,ib1+1                       ! PF: column mean removed (imex_rhs_transport)
+        sf = 0._8
+        do kk=1,nz
+          sf = sf + FlxU(ii,jj,kk)
+        enddo
+        do kk=1,nz
+          mk = 1._8
+          mk = umask(ii,jj)
+          fus(ii,kk) = FlxU(ii,jj,kk)*mk
+          fur(ii,kk) = 0._8
+          if (cx(ii,jj) > 0._8) fur(ii,kk) = FlxU(ii,jj,kk) - 0.5_8*(Hz(ii,jj,kk)+Hz(ii-1,jj,kk))*sf*rshu(ii,jj)
+        enddo
+      enddo
+      do kk=1,nz
+        call uflux(jj, kk, advb_bs, fus(:,kk), fxs(:,kk))
+        call uflux(jj, kk, ad_bb, fur(:,kk), fxr(:,kk))
+      enddo
+    end subroutine urow
+    subroutine uflux(jj, kk, q, f, fx)
+      ! UP3 flux at the u-faces of row jj, level kk (compute_horiz_tracer_fluxes.h, UPSTREAM_TS)
+      integer(kind=4), intent(in) :: jj, kk
+      real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(in) :: q
+      real(kind=8), intent(in) :: f(ib0:ib1+1)
+      real(kind=8), intent(out) :: fx(ib0:ib1+1)
+      integer(kind=4) :: ii, ia, ib
+      ia = ib0-1 ; ib = ib1+2
+      if (w_edge) ia = ib0
+      if (e_edge) ib = ib1+1
+      do ii=ia,ib                           ! masked differences at the faces
+        mk = 1._8
+        mk = umask(ii,jj)
+        dd(ii) = (q(ii,jj,kk) - q(ii-1,jj,kk))*mk
+      enddo
+      if (w_edge) dd(ib0-1) = dd(ib0)
+      if (e_edge) dd(ib1+2) = dd(ib1+1)
+      do ii=ib0-1,ib1+1                     ! curvature at the cells
+        cv(ii) = dd(ii+1) - dd(ii)
+      enddo
+      if (upstream_ts_land_curv) then       ! (SL_PORT1: was the cpp key UPSTREAM_TS_LAND_CURV, retired on dev)
+        do ii=ib0-1,ib1+1
+          cv(ii) = cv(ii)*umask(ii,jj)*umask(ii+1,jj)
+        enddo
+      end if
+      do ii=ib0,ib1+1
+        fx(ii) = 0.5_8*(q(ii,jj,kk)+q(ii-1,jj,kk))*f(ii) - c6*( cv(ii-1)*max(f(ii),0._8) + cv(ii)*min(f(ii),0._8) )
+      enddo
+      ! (SL_PORT1: obc_west, obc_east of OPEN_BOUNDARY_SETTINGS were the cpp keys OBC_WEST, OBC_EAST)
+      if (obc_west .and. w_edge) fx(ib0) = fx(ib0) + 0.5_8*(q(ib0-1,jj,kk)-q(ib0,jj,kk))*max(f(ib0),0._8)
+      if (obc_east .and. e_edge) fx(ib1+1) = fx(ib1+1) + 0.5_8*(q(ib1+1,jj,kk)-q(ib1,jj,kk))*min(f(ib1+1),0._8)
+    end subroutine uflux
+    subroutine vrow(jf, sl)
+      ! v-faces of face row jf (cells jf-1, jf), into slot sl: b* flux fes with F = FlxV (fvs), b_ref flux fer
+      ! with PF (fvr)
+      integer(kind=4), intent(in) :: jf, sl
+      integer(kind=4) :: ii, kk, jm, jp
+      do ii=ib0,ib1                         ! PF: column mean removed (imex_rhs_transport)
+        sf = 0._8
+        do kk=1,nz
+          sf = sf + FlxV(ii,jf,kk)
+        enddo
+        do kk=1,nz
+          mk = 1._8
+          mk = vmask(ii,jf)
+          fvs(ii,kk,sl) = FlxV(ii,jf,kk)*mk
+          fvr(ii,kk,sl) = 0._8
+          if (cy(ii,jf) > 0._8) fvr(ii,kk,sl) = FlxV(ii,jf,kk) - 0.5_8*(Hz(ii,jf,kk)+Hz(ii,jf-1,kk))*sf*rshv(ii,jf)
+        enddo
+      enddo
+      ! the differences at the faces jf-1 and jf+1, clamped to [jb0, jb1+1] at physical edges
+      ! (the tracer code's extrapolation FE(jstr-1) = FE(jstr), FE(jend+2) = FE(jend+1))
+      jm = jf-1 ; jp = jf+1
+      if (s_edge) jm = max(jm, jb0)
+      if (n_edge) jp = min(jp, jb1+1)
+      do kk=1,nz
+        do ii=ib0,ib1
+          fes(ii,kk,sl) = vfx(advb_bs, fvs(ii,kk,sl), ii, jf, jm, jp, kk)
+          fer(ii,kk,sl) = vfx(ad_bb, fvr(ii,kk,sl), ii, jf, jm, jp, kk)
+        enddo
+      enddo
+    end subroutine vrow
+    function vfx(q, ff, ii, jf, jm, jp, kk) result(fe)
+      ! UP3 flux of q at v-face (ii, jf), level kk (compute_horiz_tracer_fluxes.h, UPSTREAM_TS)
+      real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(in) :: q
+      real(kind=8), intent(in) :: ff
+      integer(kind=4), intent(in) :: ii, jf, jm, jp, kk
+      real(kind=8) :: fe, m0, mmm, mmp, d0, dm, dp, cl, cr
+      m0 = 1._8 ; mmm = 1._8 ; mmp = 1._8
+      m0 = vmask(ii,jf) ; mmm = vmask(ii,jm) ; mmp = vmask(ii,jp)
+      d0 = (q(ii,jf,kk) - q(ii,jf-1,kk))*m0
+      dm = (q(ii,jm,kk) - q(ii,jm-1,kk))*mmm
+      dp = (q(ii,jp,kk) - q(ii,jp-1,kk))*mmp
+      cl = d0 - dm                          ! curvature at cell jf-1
+      cr = dp - d0                          ! curvature at cell jf
+      if (upstream_ts_land_curv) then       ! (SL_PORT1: was the cpp key UPSTREAM_TS_LAND_CURV, retired on dev)
+        cl = cl*vmask(ii,jf-1)*m0 ; cr = cr*m0*vmask(ii,jf+1)
+      end if
+      fe = 0.5_8*(q(ii,jf,kk)+q(ii,jf-1,kk))*ff - c6*( cl*max(ff,0._8) + cr*min(ff,0._8) )
+      ! (SL_PORT1: obc_south, obc_north of OPEN_BOUNDARY_SETTINGS were the cpp keys OBC_SOUTH, OBC_NORTH)
+      if (obc_south .and. s_edge .and. jf == jb0) fe = fe + 0.5_8*(q(ii,jb0-1,kk)-q(ii,jb0,kk))*max(ff,0._8)
+      if (obc_north .and. n_edge .and. jf == jb1+1) fe = fe + 0.5_8*(q(ii,jb1+1,kk)-q(ii,jb1,kk))*min(ff,0._8)
+    end function vfx
+    subroutine u3col(q, w, fz)
+      ! thickness-aware U3 vertical fluxes of one column (advection.F90, t_vadv_up3), rh, cp, cm set
+      real(kind=8), intent(in) :: q(nz), w(0:nz)
+      real(kind=8), intent(out) :: fz(0:nz)
+      real(kind=8) :: dl(0:nz), tl, tpl, tmn
+      integer(kind=4) :: kk
+      dl(0) = 0._8 ; dl(nz) = 0._8
+      do kk=1,nz-1
+        dl(kk) = (q(kk+1) - q(kk))*rh(kk)
+      enddo
+      fz(0) = 0._8 ; fz(nz) = 0._8
+      do kk=1,nz-1
+        tl = (Hz(i,j,kk+1)*q(kk) + Hz(i,j,kk)*q(kk+1))*rh(kk)
+        tpl = tl - cp(kk)*(dl(kk) - dl(kk-1))
+        tmn = tl - cm(kk)*(dl(kk+1) - dl(kk))
+        fz(kk) = tpl*max(w(kk),0._8) + tmn*min(w(kk),0._8)
+      enddo
+    end subroutine u3col
+  end subroutine imex_advb_rhs_eos_bt
+
+  !----------------------------------------------------------------------
+  subroutine imex_fd_keep
+    ! (SL_FD12, tree fd12) imex_corr_bt = 3, from main before pass 0: copies of u, v (nnew) as step3d_uv1 and visc3d
+    ! left them (whole arrays, halos included) and of the statistics pass 0 adds to (st_n(2), st_it(2), st_itmax(2),
+    ! st_bad, st_dp(2), st_du(2), st_duloc(:,2), the clip count xc_cnt); the pass flag to 0 (imex_solve_stage: pass 0
+    ! is the solve without the key, its IMEX_SOLVE line stage 3; no exposure E on pass 0)
+    !DIR$ ATTRIBUTES NOINLINE :: imex_fd_keep
+    use param, only: lm, mm, nz
+    use ocean_vars, only: u, v
+    use scalars, only: nnew
+    implicit none
+    if (.not. allocated(fd_ku)) then
+      allocate( fd_ku(GLOBAL_2D_ARRAY,nz), fd_kv(GLOBAL_2D_ARRAY,nz) )
+    end if
+    ! (SL_OPF, B4's remainder; the fused stage with the real(4) set) pass 0 makes no velocity correction
+    ! (imex_sf_fin4), so of u, v (nnew) only the halo ring, which its exchange rewrites, is kept and put back
+    hk_p0 = sf_on .and. pf_prec == 4
+    if (hk_p0) then
+      call fd_ring(1)
+    else
+    fd_ku = u(:,:,:,nnew) ; fd_kv = v(:,:,:,nnew)
+    end if
+    fd_sv_n = st_n(2) ; fd_sv_it = st_it(2) ; fd_sv_itmax = st_itmax(2) ; fd_sv_bad = st_bad
+    fd_sv_dp = st_dp(2) ; fd_sv_du = st_du(2) ; fd_sv_duloc = st_duloc(:,2) ; fd_sv_xc = xc_cnt
+    fd_pass = 0 ; fd_p0 = .true.
+  end subroutine imex_fd_keep
+
+  !----------------------------------------------------------------------
+  subroutine imex_bt_feed
+    ! (SL_FD12, tree fd12; SL_BLOOP.md sec. 4.0 piece 2, sec. 5.1 step 3) imex_corr_bt = 3, from main after pass 0 and
+    ! before imex_fd_back: the feed, the depth integral of pass 0's implicit force, which the correction drops (sg of
+    ! imex_correct_fused and imex_sf_fin8/4 before its * rshu), in rufrc's units [m4 s-2]:
+    !   f_u = -fm theta_c dn_u sum_k Hz_f g (u faces),  f_v = -fm theta_c dm_v sum_k Hz_f g (v faces),
+    ! g the raw D^T of pass 0's solution at the face as the correction made it: with imex_stage_fused the solution
+    ! slot ps_h(:,:,:,ps_cur(2),2) and the solver's coefficient set (pf_rczk8, ad_czt, ad_czb, ad_cu, ad_cv, or the
+    ! real(4) set pf_rczk4, pf_czt4, pf_czb4, pf_cu4, pf_cv4 with imex_solver_prec 4, as imex_sf_fin8/4 read them),
+    ! otherwise wk_dp with -ad_act/ad_n2k and ad_czt, ad_czb, ad_cu, ad_cv (imex_correct_fused); the current Hz (Hz^n:
+    ! the barotropic step has not run) as there; fm (cxo, cyo > 0), umask, vmask and the faces of the correction (u:
+    ! iu0:ib1 x jb0:jb1, v: ib0:ib1 x jv0:jb1); 0 elsewhere. Then fs_feed_set hands it to the barotropic step. Also
+    ! keeps pass 0's solution (fd_eta0, dump field 423) and, imex_verbose >= 1, prints the IMEX_FEED line (rank 0):
+    ! pass 0's iterations and unconverged solve (0/1) of this step, pass 0's counts since the run started, the
+    ! largest |f_u|, |f_v| with their global (i, j), and the sum of f_u^2 + f_v^2 over the faces of the domain
+    ! [m8 s-4]. Collective with imex_verbose >= 1 (MPI reductions).
+    ! (SL_FD12B, tree fd12b; SL_FEED.md sec. 6.1-6.2) the feed less the surface term T_s, which only b_ref's constant
+    ! level makes: per column b_s = ad_bb(nz) (b0; SL_FEED's b1 variant, 2 ad_bb(nz) - czb(nz), is not carried);
+    ! per face T_s = b_s(i-1) zr(i-1,nz) - b_s(i) zr(i,nz) (v: rows j-1, j) and hs = sum_k Hz_f (sg's
+    ! own thicknesses);
+    !   f_u = -fm theta_c dn_u (sg - hs T_s) umask,  s_u = -fm theta_c dn_u hs T_s umask  (v likewise, dm_v),
+    ! s_u, s_v (fd_su, fd_sv) for the dump (424, 425) and the log only. The IMEX_FEED line gains at its end the largest
+    ! |s_u|, |s_v| with their global (i, j), the sum of s_u^2 + s_v^2, the largest |f_u|, |f_v| over the faces whose two
+    ! cells both lie in the two outermost rows or columns next to an open physical edge (OBC_*).
+    !DIR$ ATTRIBUTES NOINLINE :: imex_bt_feed
+    use param, only: lm, mm, nz, mynode, ocean_grid_comm, isw_corn, jsw_corn
+    use grid, only: dn_u, dm_v
+    use grid, only: umask, vmask
+    use ocean_vars, only: hz
+    use scalars, only: iic
+    use implicit_fs_mod, only: fs_feed_set
+    use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_sum, mpi_max, mpi_min, mpi_integer
+    implicit none
+    real(kind=8), allocatable, save :: zz(:,:,:), dz(:,:,:), cu8(:,:,:), cv8(:,:,:), ct8(:,:,:), cb8(:,:,:)
+    real(kind=8), allocatable, save :: bs(:,:)                             ! (SL_FD12B) b_s per column
+    integer(kind=4) :: i, j, k, ia, ib, iu0, jv0, sl, ierr, its, bad, lu(2), lv(2), cand(2), gcand(2), igl(4), iglob(4)
+    real(kind=8) :: sg, gk, fm, mk, s, um(2), umg(2), sq(1), sqg(1)
+    integer(kind=4) :: lsu(2), lsv(2), cs(2), gcs(2), isl(4), isg(4)       ! (SL_FD12B)
+    real(kind=8) :: hs, ts, sm(4), smg(4), ssq(1), ssqg(1)                 ! (SL_FD12B)
+    logical :: ow, oe, os, onr                                             ! (SL_FD12B) open physical edges
+    ia = ib0-1 ; ib = ib1+1
+    if (.not. allocated(zz)) then
+      allocate( zz(ia:ib,jb0-1:jb1,nz), dz(ia:ib,jb0-1:jb1,nz), cu8(ia:ib,jb0-1:jb1,nz), cv8(ia:ib,jb0-1:jb1,nz),&
+      &         ct8(ia:ib,jb0-1:jb1,nz), cb8(ia:ib,jb0-1:jb1,nz) )
+      allocate( bs(ia:ib,jb0-1:jb1) )
+    end if
+    if (.not. allocated(fd_fu)) then
+      allocate( fd_fu(GLOBAL_2D_ARRAY), fd_fv(GLOBAL_2D_ARRAY), fd_eta0(GLOBAL_2D_ARRAY,nz) )
+      allocate( fd_su(GLOBAL_2D_ARRAY), fd_sv(GLOBAL_2D_ARRAY) )
+      fd_eta0 = 0._8
+    end if
+    fd_fu = 0._8 ; fd_fv = 0._8 ; fd_su = 0._8 ; fd_sv = 0._8
+    ! zr of the correction's column sweep and the coefficients, as real(8), on the cells it reads
+    if (sf_on) then
+      sl = ps_cur(2)
+      fd_eta0 = ps_h(:,:,:,sl,2)
+      if (pf_prec == 4) then
+        ! (SL_OPF, B4's remainder) the real(8) copies of the solver's real(4) coefficients only when the set has
+        ! changed since they were made (its version pf_cver4; imex_pf_setup4 rewrites the set only at a new
+        ! version), zz every call; conversions and products are exact, so the values are the fused loop's
+        do k=1,nz
+          do j=jb0-1,jb1
+            do i=ia,ib
+              zz(i,j,k) = real(pf_rczk4(i,j,k),8)*ps_h(i,j,k,sl,2)
+            enddo
+          enddo
+        enddo
+        if (fd_cv4 /= pf_cver4) then
+          do k=1,nz
+            do j=jb0-1,jb1
+              do i=ia,ib
+                cu8(i,j,k) = real(pf_cu4(i,j,k),8) ; cv8(i,j,k) = real(pf_cv4(i,j,k),8)
+                ct8(i,j,k) = real(pf_czt4(i,j,k),8) ; cb8(i,j,k) = real(pf_czb4(i,j,k),8)
+              enddo
+            enddo
+          enddo
+          fd_cv4 = pf_cver4
+        end if
+      else
+        do k=1,nz
+          do j=jb0-1,jb1
+            do i=ia,ib
+              zz(i,j,k) = pf_rczk8(i,j,k)*ps_h(i,j,k,sl,2)
+              cu8(i,j,k) = ad_cu(i,j,k) ; cv8(i,j,k) = ad_cv(i,j,k)
+              ct8(i,j,k) = ad_czt(i,j,k) ; cb8(i,j,k) = ad_czb(i,j,k)
+            enddo
+          enddo
+        enddo
+      end if
+    else
+      fd_eta0 = wk_dp
+      do k=1,nz
+        do j=jb0-1,jb1
+          do i=ia,ib
+            zz(i,j,k) = -ad_act(i,j)*wk_dp(i,j,k)/ad_n2k(i,j,k)
+            cu8(i,j,k) = ad_cu(i,j,k) ; cv8(i,j,k) = ad_cv(i,j,k)
+            ct8(i,j,k) = ad_czt(i,j,k) ; cb8(i,j,k) = ad_czb(i,j,k)
+          enddo
+        enddo
+      enddo
+    end if
+    do j=jb0-1,jb1                                ! dbar of each column (col_row)
+      do i=ia,ib
+        s = 0._8 ; dz(i,j,nz) = 0._8
+        do k=nz-1,1,-1
+          s = s + ct8(i,j,k)*zz(i,j,k) - cb8(i,j,k+1)*zz(i,j,k+1)
+          dz(i,j,k) = -s
+        enddo
+        bs(i,j) = ad_bb(i,j,nz)                    ! (SL_FD12B) b0
+      enddo
+    enddo
+    iu0 = ib0 ; jv0 = jb0
+    if (w_edge) iu0 = ib0+1
+    if (s_edge) jv0 = jb0+1
+    do j=jb0,jb1                                  ! u-faces
+      do i=iu0,ib1
+        sg = 0._8 ; hs = 0._8
+        do k=1,nz
+          gk = cu8(i,j,k)*(zz(i-1,j,k) - zz(i,j,k)) + dz(i-1,j,k) - dz(i,j,k)
+          sg = sg + 0.5_8*(Hz(i,j,k)+Hz(i-1,j,k))*gk
+          hs = hs + 0.5_8*(Hz(i,j,k)+Hz(i-1,j,k))
+        enddo
+        ts = bs(i-1,j)*zz(i-1,j,nz) - bs(i,j)*zz(i,j,nz)
+        fm = merge(1._8, 0._8, cxo(i,j) > 0._8)
+        mk = 1._8
+        mk = umask(i,j)
+        fd_su(i,j) = -fm*imex_theta_c*dn_u(i,j)*hs*ts*mk
+        fd_fu(i,j) = -fm*imex_theta_c*dn_u(i,j)*(sg - hs*ts)*mk
+      enddo
+    enddo
+    do j=jv0,jb1                                  ! v-faces (rows j-1, j)
+      do i=ib0,ib1
+        sg = 0._8 ; hs = 0._8
+        do k=1,nz
+          gk = cv8(i,j,k)*(zz(i,j-1,k) - zz(i,j,k)) + dz(i,j-1,k) - dz(i,j,k)
+          sg = sg + 0.5_8*(Hz(i,j,k)+Hz(i,j-1,k))*gk
+          hs = hs + 0.5_8*(Hz(i,j,k)+Hz(i,j-1,k))
+        enddo
+        ts = bs(i,j-1)*zz(i,j-1,nz) - bs(i,j)*zz(i,j,nz)
+        fm = merge(1._8, 0._8, cyo(i,j) > 0._8)
+        mk = 1._8
+        mk = vmask(i,j)
+        fd_sv(i,j) = -fm*imex_theta_c*dm_v(i,j)*hs*ts*mk
+        fd_fv(i,j) = -fm*imex_theta_c*dm_v(i,j)*(sg - hs*ts)*mk
+      enddo
+    enddo
+    call fs_feed_set(fd_fu, fd_fv)
+    if (imex_verbose < 1 .or. imex_dlev < 2) return          ! (SL_PORT1, O1) the line from level 2 on
+    ! IMEX_FEED line
+    its = st_it(2) - fd_sv_it ; bad = st_bad - fd_sv_bad
+    um = 0._8 ; sq = 0._8 ; lu = 0 ; lv = 0
+    sm = 0._8 ; ssq = 0._8 ; lsu = 0 ; lsv = 0                        ! (SL_FD12B) s_u, s_v; the edge band
+    ! (SL_PORT1: obc_* of OPEN_BOUNDARY_SETTINGS were the cpp keys OBC_WEST, OBC_EAST, OBC_SOUTH, OBC_NORTH)
+    ow = obc_west .and. w_edge ; oe = obc_east .and. e_edge ; os = obc_south .and. s_edge ; onr = obc_north .and. n_edge
+    do j=jb0,jb1
+      do i=iu0,ib1
+        sq(1) = sq(1) + fd_fu(i,j)**2
+        if (abs(fd_fu(i,j)) > um(1)) then
+          um(1) = abs(fd_fu(i,j)) ; lu = [i, j]
+        end if
+        ssq(1) = ssq(1) + fd_su(i,j)**2
+        if (abs(fd_su(i,j)) > sm(1)) then
+          sm(1) = abs(fd_su(i,j)) ; lsu = [i, j]
+        end if
+        if (inb(i-1,j) .and. inb(i,j)) sm(3) = max(sm(3), abs(fd_fu(i,j)))
+      enddo
+    enddo
+    do j=jv0,jb1
+      do i=ib0,ib1
+        sq(1) = sq(1) + fd_fv(i,j)**2
+        if (abs(fd_fv(i,j)) > um(2)) then
+          um(2) = abs(fd_fv(i,j)) ; lv = [i, j]
+        end if
+        ssq(1) = ssq(1) + fd_sv(i,j)**2
+        if (abs(fd_sv(i,j)) > sm(2)) then
+          sm(2) = abs(fd_sv(i,j)) ; lsv = [i, j]
+        end if
+        if (inb(i,j-1) .and. inb(i,j)) sm(4) = max(sm(4), abs(fd_fv(i,j)))
+      enddo
+    enddo
+    call mpi_allreduce(um, umg, 2, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
+    call mpi_allreduce(sq, sqg, 1, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
+    cand = huge(1)
+    if (um(1) == umg(1)) cand(1) = mynode
+    if (um(2) == umg(2)) cand(2) = mynode
+    call mpi_allreduce(cand, gcand, 2, mpi_integer, mpi_min, ocean_grid_comm, ierr)
+    igl = 0
+    if (mynode == gcand(1)) igl(1:2) = [isw_corn + lu(1), jsw_corn + lu(2)]
+    if (mynode == gcand(2)) igl(3:4) = [isw_corn + lv(1), jsw_corn + lv(2)]
+    call mpi_allreduce(igl, iglob, 4, mpi_integer, mpi_sum, ocean_grid_comm, ierr)
+    call mpi_allreduce(sm, smg, 4, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)       ! (SL_FD12B)
+    call mpi_allreduce(ssq, ssqg, 1, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
+    cs = huge(1)
+    if (sm(1) == smg(1)) cs(1) = mynode
+    if (sm(2) == smg(2)) cs(2) = mynode
+    call mpi_allreduce(cs, gcs, 2, mpi_integer, mpi_min, ocean_grid_comm, ierr)
+    isl = 0
+    if (mynode == gcs(1)) isl(1:2) = [isw_corn + lsu(1), jsw_corn + lsu(2)]
+    if (mynode == gcs(2)) isl(3:4) = [isw_corn + lsv(1), jsw_corn + lsv(2)]
+    call mpi_allreduce(isl, isg, 4, mpi_integer, mpi_sum, ocean_grid_comm, ierr)
+    if (mynode == 0) write(*,'(1x,A,I7,A,I4,A,I2,A,I6,A,I8,A,I4,A,I4,A,ES11.3,A,2I5,A,ES11.3,A,2I5,A,ES11.3,'&
+    &//'A,ES11.3,A,2I5,A,ES11.3,A,2I5,A,ES11.3,A,ES11.3,A,ES11.3)')&
+    &'IMEX_FEED', iic, ' pass0 its', its, ' unconverged', bad, ' | run: pass0 solves', fd_n + 1, ' its', fd_it + its,&
+    &' max', max(fd_itmax, its), ' unconverged', fd_bad + bad, ' | max|f_u|', umg(1), ' at', iglob(1:2),&
+    &' max|f_v|', umg(2), ' at', iglob(3:4), ' sum f^2', sqg(1),&
+    &' | max|s_u|', smg(1), ' at', isg(1:2), ' max|s_v|', smg(2), ' at', isg(3:4), ' sum s^2', ssqg(1),&
+    &' | edge2 |f_u|', smg(3), ' |f_v|', smg(4)
+  contains
+    logical function inb(ic, jc)
+      ! (SL_FD12B) cell (ic, jc) lies in the two outermost rows or columns next to an open physical edge
+      integer(kind=4), intent(in) :: ic, jc
+      inb = (ow .and. ic <= ib0+1) .or. (oe .and. ic >= ib1-1) .or. (os .and. jc <= jb0+1) .or. (onr .and. jc >= jb1-1)
+    end function inb
+  end subroutine imex_bt_feed
+
+  !----------------------------------------------------------------------
+  subroutine imex_fd_back
+    ! (SL_FD12, tree fd12) imex_corr_bt = 3, from main after imex_bt_feed: pass 0's correction discarded (u, v (nnew)
+    ! := imex_fd_keep's copies, whole arrays, halos included); pass 0's counts moved out of the corrector's statistics
+    ! (to fd_n, fd_it, fd_itmax, fd_bad; st_n(2), st_it(2), st_itmax(2), st_bad, st_dp(2), st_du(2), st_duloc(:,2) and
+    ! xc_cnt put back), so that the IMEX line and IMEX_CLIP count pass 1 as the corrector's one solve a step; the pass
+    ! flag to 1 (imex_solve_stage: pass 1 is the solve after the barotropic step). Not put back, on purpose: the solution slot
+    ! (ps_h, ps_cur, ps_nh, ps_mx, ps_mver, ps_mc2), so that pass 1 starts warm from pass 0's solution, and what pass 1
+    ! makes again on the same cells before reading it (dpw, advb_mem, ob_ub, the solver's work arrays)
+    !DIR$ ATTRIBUTES NOINLINE :: imex_fd_back
+    use ocean_vars, only: u, v
+    use scalars, only: nnew
+    implicit none
+    if (hk_p0) then                        ! (SL_OPF, sl_hk2 part 10) the ring back (the interior is unchanged)
+      call fd_ring(2)
+    else
+    u(:,:,:,nnew) = fd_ku ; v(:,:,:,nnew) = fd_kv
+    end if
+    fd_n = fd_n + (st_n(2) - fd_sv_n) ; fd_it = fd_it + (st_it(2) - fd_sv_it)
+    fd_itmax = max(fd_itmax, st_it(2) - fd_sv_it) ; fd_bad = fd_bad + (st_bad - fd_sv_bad)
+    st_n(2) = fd_sv_n ; st_it(2) = fd_sv_it ; st_itmax(2) = fd_sv_itmax ; st_bad = fd_sv_bad
+    st_dp(2) = fd_sv_dp ; st_du(2) = fd_sv_du ; st_duloc(:,2) = fd_sv_duloc ; xc_cnt = fd_sv_xc
+    fd_pass = 1 ; fd_p0 = .false.
+  end subroutine imex_fd_back
+
+  !----------------------------------------------------------------------
+  subroutine fd_ring(mode)
+    ! (SL_OPF, sl_hk2 part 10) mode 1: u, v (nnew) outside the interior 1..lm x 1..mm (the halo ring, where pass 0's
+    ! exchange writes, and the physical-edge rows) into fd_ku, fd_kv; mode 2: back into u, v (nnew)
+    use param, only: lm, mm
+    use ocean_vars, only: u, v
+    use scalars, only: nnew
+    implicit none
+    integer(kind=4), intent(in) :: mode
+    integer(kind=4) :: i0, i1, j0, j1
+    i0 = lbound(fd_ku,1) ; i1 = ubound(fd_ku,1) ; j0 = lbound(fd_ku,2) ; j1 = ubound(fd_ku,2)
+    if (mode == 1) then
+      fd_ku(i0:0,:,:) = u(i0:0,:,:,nnew) ; fd_ku(lm+1:i1,:,:) = u(lm+1:i1,:,:,nnew)
+      fd_ku(1:lm,j0:0,:) = u(1:lm,j0:0,:,nnew) ; fd_ku(1:lm,mm+1:j1,:) = u(1:lm,mm+1:j1,:,nnew)
+      fd_kv(i0:0,:,:) = v(i0:0,:,:,nnew) ; fd_kv(lm+1:i1,:,:) = v(lm+1:i1,:,:,nnew)
+      fd_kv(1:lm,j0:0,:) = v(1:lm,j0:0,:,nnew) ; fd_kv(1:lm,mm+1:j1,:) = v(1:lm,mm+1:j1,:,nnew)
+    else
+      u(i0:0,:,:,nnew) = fd_ku(i0:0,:,:) ; u(lm+1:i1,:,:,nnew) = fd_ku(lm+1:i1,:,:)
+      u(1:lm,j0:0,:,nnew) = fd_ku(1:lm,j0:0,:) ; u(1:lm,mm+1:j1,:,nnew) = fd_ku(1:lm,mm+1:j1,:)
+      v(i0:0,:,:,nnew) = fd_kv(i0:0,:,:) ; v(lm+1:i1,:,:,nnew) = fd_kv(lm+1:i1,:,:)
+      v(1:lm,j0:0,:,nnew) = fd_kv(1:lm,j0:0,:) ; v(1:lm,mm+1:j1,:,nnew) = fd_kv(1:lm,mm+1:j1,:)
+    end if
+  end subroutine fd_ring
+
+  !----------------------------------------------------------------------
   subroutine imex_correct_fused(stage, tdt)
     ! imex_correct in the adjoint mode in one row-by-row pass (equal to
     ! rounding): D^T of wk_dp (halos current) from row buffers of zc, dbar
@@ -2586,9 +3734,10 @@ contains
     if (iic == ntstart+ntimes-1) call imex_tm_print
     if (iic == ntstart+ntimes-1) call bre_line(3, 'run')   ! (IMEX_BREF_E: the run's largest exposure)
     if (iic == ntstart+ntimes-1 .and. imex_diag_level >= 0 .and. mynode == 0)&   ! the run's totals
-    &  write(*,'(1x,A,2(A,I7,A,F7.2),A,I6)') 'IMEX_STAT run:', ' predictor solves', tot_n(1),&
+    &  write(*,'(1x,A,2(A,I7,A,F7.2),A,I6,A,I7,A,F7.2,A,I6)') 'IMEX_STAT run:', ' predictor solves', tot_n(1),&
     &  ' mean its', dble(tot_it(1))/max(tot_n(1),1), ', corrector solves', tot_n(2), ' mean its',&
-    &  dble(tot_it(2))/max(tot_n(2),1), ', unconverged', tot_bad
+    &  dble(tot_it(2))/max(tot_n(2),1), ', unconverged', tot_bad, '; pass 0 solves', fd_n, ' mean its',&
+    &  dble(fd_it)/max(fd_n,1), ' unconverged', fd_bad
     if (iic == ntstart+ntimes-1 .and. allocated(ad_xc) .and. imex_verbose >= 1 .and. imex_dlev >= 2) call imex_clip_line
 
     if (imex_selftest == 1 .and. iic < ntstart+3 .and. mynode == 0) then
@@ -2661,6 +3810,10 @@ contains
     end if
     call d3('imex_bref', 'r', 'IMEX_IGW b_ref of the last rebuild')
     if (rst_has_n2raw()) call d3('imex_n2raw', 'r', 'IMEX_IGW N2 of b_ref before the floor')
+    if (imex_eos >= 1) then                       ! (SL_EOSB) the column's N2 of the last rebuild (SL_KAPPA: 2 too)
+      call d3('imex_nsraw', 'r', 'IMEX_IGW imex_eos: the column''s adiabatic N2 before the floor')
+      call d3('imex_n1raw', 'r', 'IMEX_IGW imex_eos: the column''s rho1 N2 before the floor')
+    end if
     if (lag_on) then
       call d3('imex_hzop', 'r', 'IMEX_IGW Hz of the last b_ref rebuild step')
       call d3('imex_dza', 'r', 'IMEX_IGW dza of the last b_ref rebuild step')
@@ -2718,6 +3871,7 @@ contains
     if (rst_has_mx()) ok = ok .and. allocated(ps_mx)
     ok = ok .and. allocated(bref_sav)
     if (rst_has_n2raw()) ok = ok .and. allocated(ad_n2raw)
+    if (imex_eos >= 1) ok = ok .and. allocated(eos_ns)          ! (SL_EOSB; SL_KAPPA: 2 too)
     if (lag_on) ok = ok .and. allocated(hz_op)
     if (.not. lag_on) ok = ok .and. (allocated(ad_n2o) .or. .not. eta_old)
   end function imex_rst_complete
@@ -2775,6 +3929,15 @@ contains
         call ncwrite(ncid,'imex_n2raw', ad_n2raw(i0:i1,j0:j1,:),PP=.true.)
       else
         call ncwrite(ncid,'imex_n2raw', wz(i0:i1,j0:j1,:),PP=.true.)
+      end if
+    end if
+    if (imex_eos >= 1) then                       ! (SL_EOSB; SL_KAPPA: 2 too)
+      if (allocated(eos_ns)) then
+        call ncwrite(ncid,'imex_nsraw', eos_ns(i0:i1,j0:j1,:),PP=.true.)
+        call ncwrite(ncid,'imex_n1raw', eos_n1(i0:i1,j0:j1,:),PP=.true.)
+      else
+        call ncwrite(ncid,'imex_nsraw', wz(i0:i1,j0:j1,:),PP=.true.)
+        call ncwrite(ncid,'imex_n1raw', wz(i0:i1,j0:j1,:),PP=.true.)
       end if
     end if
     if (lag_on) then
@@ -2844,6 +4007,7 @@ contains
     md = 1
     if (imex_obc_modal) md = md + 100 + 1000*imex_obc_nmodes&
     &  + 1000000*merge(max(1, nint(imex_obc_tref/3600._8)), 0, imex_obc_tref > 0._8)
+    if (imex_eos == 2) md = md + 30                ! (SL_KAPPA) a restart across imex_eos is inexact (1 was + 20)
   end function rst_mode
 
   !----------------------------------------------------------------------
@@ -2861,6 +4025,17 @@ contains
     if (mod(mold/100, 10) == 1 .and. mod(mold/100000, 10) == 2) rm = trim(rm)//"  imex_obc_fref = 2"
     if (len_trim(rm) > 0) then
       txt = 'the file was written with options removed on 2026-11-13: '//trim(adjustl(rm))
+      return
+    end if
+    if (mod(mold/10, 10) /= mod(mnew/10, 10) .and. (mod(mold/10, 10) == 3 .or. mod(mnew/10, 10) == 3)) then
+      txt = 'imex_eos changes from '//merge('2', merge('1', '0', mod(mold/10, 10) == 2), mod(mold/10, 10) == 3)&
+      &//' to '//merge('2', merge('1', '0', mod(mnew/10, 10) == 2), mod(mnew/10, 10) == 3)&
+      &//" (SL_KAPPA: the operator's N2 and the eta units change meaning)"
+      return
+    end if
+    if (mod(mold/10, 10) /= mod(mnew/10, 10) .and. (mod(mold/10, 10) == 2 .or. mod(mnew/10, 10) == 2)) then
+      txt = 'imex_eos changes from '//merge('1', '0', mod(mold/10, 10) == 2)//' to '//merge('1', '0',&
+      &mod(mnew/10, 10) == 2)//" (SL_EOSB: b_ref's N2, the operator's N2 and the eta units change meaning)"
       return
     end if
     mo = mod(mold/100, 10) == 1 ; mn = mod(mnew/100, 10) == 1
@@ -3002,6 +4177,13 @@ contains
           enddo
         enddo
       end if
+    end if
+    if (imex_eos >= 1) then                       ! (SL_EOSB; SL_KAPPA: 2 too) the column's N2 of the last rebuild (rst_mode)
+      if (.not. allocated(eos_ns)) allocate( eos_ns(GLOBAL_2D_ARRAY,nz), eos_n1(GLOBAL_2D_ARRAY,nz) )
+      eos_ns = 0._8 ; eos_n1 = 0._8
+      call rd3('imex_nsraw', eos_ns(x0:x1,y0:y1,:))
+      call rd3('imex_n1raw', eos_n1(x0:x1,y0:y1,:))
+      call exchange_xxx(eos_ns, eos_n1)
     end if
     if (rst_has_obcm()) then                      ! 'modal': the reference (obm_explicit takes it over)
       if (nf90_inq_varid(ncid, 'imex_obcm', varid) == nf90_noerr) then
@@ -4177,6 +5359,106 @@ contains
   end subroutine imex_bref_build
 
   !----------------------------------------------------------------------
+  subroutine imex_eos_build
+    ! (SL_EOSB) imex_eos = 1, imex_adj_setup at a b_ref rebuild (after imex_bref_build; SL_ADIAB.md sec. 6c.1): each
+    ! column's own N2 from the state. b1 = -g rho1/rho0, q = -g qp1/rho0 (eos_vars); the elementary adiabatic
+    ! differences dk(k) = b1(k+1) - b1(k) + (q(k+1) - q(k)) dm (1 - qp2 dm), dm = -(z_r(k+1) + z_r(k))/2 (rho_eos's
+    ! bvf numerator times -g/rho0). A column with some dk < 0 is ordered by decreasing beta (beta(nz) = b1(nz),
+    ! beta(k) = beta(k+1) - dk(k); imex_bref_build's stable insertion sort) and b1 and q are laid back top down by
+    ! volume (imex_bref_build's loop, for each of the two with the same takes): (b1s, qs); otherwise (b1s, qs) =
+    ! (b1, q). Then, before any floor,
+    !   eos_ns(k) = dza(k) [b1s(kp) - b1s(km) + gam(k) (qs(kp) - qs(km))],  gam = d (1 - qp2 d), d = -z_r(k),
+    !   eos_n1(k) = dza(k) [b1s(kp) - b1s(km)],  kp = min(k+1, nz), km = max(k-1, 1),
+    ! on the owned cells and the ghost row/column at open physical edges (rho_eos fills them), 0 on land; then the
+    ! halos. Kept until the next rebuild (restart: imex_nsraw, imex_n1raw).
+    !DIR$ ATTRIBUTES NOINLINE :: imex_eos_build
+    use eos_vars, only: rho1, qp1, qp2   ! (SL_PORT1: imex_eos 2 needs eos = 'nonlinear'; was SPLIT_EOS)
+    use ocean_vars, only: hz, z_r
+    use grid, only: rmask
+    use scalars, only: g, rho0
+    use roms_mpi, only: exchange_xxx
+    use param, only: lm, mm, nz
+    implicit none
+    real(kind=8) :: b1(nz), q(nz), be(nz), bs(nz), qv(nz), hs(nz), bc(nz), qc(nz), dk(nz), wt, ga, dm, gm, rem,&
+    &               acc, acq, need, take
+    integer(kind=4) :: i, j, k, m, n, ip, kk, kp, km, i0, i1, j0, j1, ord(nz)
+    logical :: mono
+    if (.not. allocated(eos_ns)) then
+      allocate( eos_ns(GLOBAL_2D_ARRAY,nz), eos_n1(GLOBAL_2D_ARRAY,nz) ) ; eos_ns = 0._8 ; eos_n1 = 0._8
+    end if
+    ga = -g/rho0
+    i0 = ib0 ; i1 = ib1 ; j0 = jb0 ; j1 = jb1
+    if (w_edge) i0 = ib0-1
+    if (e_edge) i1 = ib1+1
+    if (s_edge) j0 = jb0-1
+    if (n_edge) j1 = jb1+1
+    do j=j0,j1
+      do i=i0,i1
+        wt = 1._8
+        wt = rmask(i,j)
+        if (wt <= 0._8) then
+          eos_ns(i,j,1:nz) = 0._8 ; eos_n1(i,j,1:nz) = 0._8
+          cycle
+        end if
+        do k=1,nz
+          b1(k) = ga*rho1(i,j,k) ; q(k) = ga*qp1(i,j,k)
+        enddo
+        mono = .true.
+        dk(nz) = 0._8
+        do k=1,nz-1
+          dm = -0.5_8*(z_r(i,j,k+1) + z_r(i,j,k))
+          dk(k) = b1(k+1) - b1(k) + (q(k+1) - q(k))*dm*(1._8 - qp2*dm)
+          if (dk(k) < 0._8) mono = .false.
+        enddo
+        if (.not. mono) then
+          be(nz) = b1(nz)                   ! beta: the running sum of the adiabatic differences from the top
+          do k=nz-1,1,-1
+            be(k) = be(k+1) - dk(k)
+          enddo
+          do k=1,nz                         ! order by decreasing beta (stable)
+            ord(k) = k
+          enddo
+          do k=2,nz
+            m = ord(k) ; n = k-1
+            do while (n >= 1)
+              if (be(ord(n)) >= be(m)) exit
+              ord(n+1) = ord(n) ; n = n-1
+            enddo
+            ord(n+1) = m
+          enddo
+          do k=1,nz
+            bs(k) = b1(ord(k)) ; qv(k) = q(ord(k)) ; hs(k) = Hz(i,j,ord(k))
+          enddo
+          ip = 1 ; rem = hs(1)
+          do kk=nz,1,-1                     ! lay the sorted water into levels, top down (b1 and q alike)
+            need = Hz(i,j,kk) ; acc = 0._8 ; acq = 0._8
+            do while (need > 0._8 .and. ip <= nz)
+              take = min(need, rem)
+              acc = acc + bs(ip)*take ; acq = acq + qv(ip)*take ; need = need - take ; rem = rem - take
+              if (rem <= 0._8) then
+                ip = ip + 1
+                if (ip <= nz) rem = hs(ip)
+              end if
+            enddo
+            if (need > 0._8) then           ! rounding remainder
+              acc = acc + bs(nz)*need ; acq = acq + qv(nz)*need
+            end if
+            bc(kk) = acc/Hz(i,j,kk) ; qc(kk) = acq/Hz(i,j,kk)
+          enddo
+          b1 = bc ; q = qc
+        end if
+        do k=1,nz
+          kp = min(k+1,nz) ; km = max(k-1,1)
+          gm = -z_r(i,j,k)*(1._8 + qp2*z_r(i,j,k))      ! d (1 - qp2 d), d = -z_r
+          eos_n1(i,j,k) = dza(i,j,k)*(b1(kp) - b1(km))
+          eos_ns(i,j,k) = dza(i,j,k)*(b1(kp) - b1(km) + gm*(q(kp) - q(km)))
+        enddo
+      enddo
+    enddo
+    call exchange_xxx(eos_ns, eos_n1)
+  end subroutine imex_eos_build
+
+  !----------------------------------------------------------------------
   subroutine imex_eta_setup(stage)
     ! The 'eta' unknown (imex_adj_setup). With D = D_b/N2 (N = diag N2)
     ! the 'b' system is (N^-1 + c D D^T) db = N^-1 r0; db = N eta gives
@@ -4230,6 +5512,122 @@ contains
       ad_n2c = 1._8/ad_n2t
     end if
   end subroutine imex_eta_setup
+
+  !----------------------------------------------------------------------
+  subroutine imex_eos_setup2
+    ! (SL_KAPPA) imex_eos = 2: in imex_adj_setup in place of imex_eta_setup(1); tree fd10's imex_eos_setup with R
+    ! replaced by the equation-of-state factor kappa = N_c/N_1s (SL_KAPPA_BRIEF.md; SL_EOSPC.md sec. 12 item 2,
+    ! 'kapx'). On the cells with one halo: N1ref = max(dza (b_ref(kp) - b_ref(km)), imex_n2_reg, imex_n2_ref) (ad_n2t
+    ! without the key), eos_c1r = 1/N1ref; N_c = max(eos_ns, imex_n2_ref), N_1s = max(eos_n1, imex_n2_ref), kappa =
+    ! N_c/N_1s; the operator's N2 ad_n2t := kappa N1ref; eos_c1s := 1/N1ref (X, imex_advb_rhs_eos: an in-situ
+    ! change kappa db1 is displaced by kappa db1/(kappa N1ref) = db1/N1ref; E, bre_weights_eos: ad_n2t eos_c1s =
+    ! kappa); ad_n2k = 1, ad_en2 = act pm pn/Hz; the memory terms' rescale (as imex_eta_setup, with kappa N1ref);
+    ! the taper, unchanged (s from b_ref's N2); then eos_sq = act sqrt(s), ad_en2 := ad_en2 kappa (D := S^1/2
+    ! kappa D_b), ad_n2k := ad_n2k/kappa (D^T := D_b^T kappa S^1/2). imex_eta_setup(2) then sets ad_n2c =
+    ! 1/(kappa N1ref). b_ref's smoothing offset is not corrected (on purpose). imex_verbose >= 1, at IMEX_TAPER's
+    ! cadence: an IMEX_EOS line (rank 0): active cells; those the taper couples (s >= 1/2) and over them kappa's
+    ! min, mean and max and the fractions with kappa < 0.9, > 1.5, > 2, > 5; active cells with Ns and with N1
+    ! below imex_n2_ref; active cells where neither is below it, how many of them (and of those coupled) have
+    ! kappa < 1, and their smallest kappa.
+    !DIR$ ATTRIBUTES NOINLINE :: imex_eos_setup2
+    use ocean_vars, only: hz
+    use grid, only: pm, pn
+    use param, only: lm, mm, nz, mynode, ocean_grid_comm
+    use scalars, only: iic, ntstart
+    use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_sum, mpi_max
+    implicit none
+    real(kind=8), allocatable, save :: rr(:,:,:)
+    real(kind=8) :: n1, n2, kap, cnt(12), gcnt(12), mx(3), gmx(3), fc
+    integer(kind=4) :: i, j, k, kp, km, ierr
+    logical :: cpl, nf
+    if (.not. allocated(eos_sq)) then
+      allocate( eos_sq(GLOBAL_2D_ARRAY,nz), eos_c1s(GLOBAL_2D_ARRAY,nz), eos_c1r(GLOBAL_2D_ARRAY,nz) )
+      eos_sq = 0._8 ; eos_c1s = 0._8 ; eos_c1r = 0._8
+    end if
+    if (.not. allocated(rr)) then
+      allocate( rr(GLOBAL_2D_ARRAY,nz) ) ; rr = 1._8
+    end if
+    do j=jb0-1,jb1+1
+      do i=ib0-1,ib1+1
+        do k=1,nz
+          kp = min(k+1,nz) ; km = max(k-1,1)
+          n1 = max(max(dza(i,j,k)*(ad_bb(i,j,kp)-ad_bb(i,j,km)), imex_n2_reg), imex_n2_ref)
+          kap = max(eos_ns(i,j,k), imex_n2_ref)/max(eos_n1(i,j,k), imex_n2_ref)
+          eos_c1r(i,j,k) = 1._8/n1
+          eos_c1s(i,j,k) = 1._8/n1
+          ad_n2t(i,j,k) = kap*n1
+          rr(i,j,k) = kap
+          ad_n2k(i,j,k) = 1._8
+          ad_en2(i,j,k) = ad_act(i,j)*pm(i,j)*pn(i,j)/Hz(i,j,k)
+        enddo
+      enddo
+    enddo
+    ! the memory terms dps, dpw are kept as db/N2 of the step they were made
+    ! in: rescale to this step's N2 (db/N2_new = (db/N2_old) N2_old/N2_new)
+    if (.not. allocated(ad_n2o)) then
+      allocate( ad_n2o(GLOBAL_2D_ARRAY,nz) ) ; ad_n2o = 1._8
+    end if
+    if (eta_old .and. allocated(dps)) then
+      dps = dps*(ad_n2o/ad_n2t) ; dpw = dpw*(ad_n2o/ad_n2t)
+    end if
+    ad_n2o = ad_n2t ; eta_old = .true.
+    if (imex_n2_taper > 0._8) call imex_taper
+    if (imex_verbose >= 1 .and. imex_dlev >= 2 .and. (iic == ntstart .or. mod(iic, 30) == 0)) then   ! IMEX_EOS
+      cnt = 0._8 ; mx = -huge(1._8)
+      do j=jb0,jb1
+        do i=ib0,ib1
+          if (act(i,j) <= 0._8) cycle
+          do k=1,nz
+            cpl = .true.                                   ! s >= 1/2 (imex_taper's rule)
+            if (imex_n2_taper > 0._8) then
+              if (allocated(ad_n2raw)) then
+                n2 = ad_n2raw(i,j,k)
+              else
+                kp = min(k+1,nz) ; km = max(k-1,1)
+                n2 = dza(i,j,k)*(ad_bb(i,j,kp)-ad_bb(i,j,km))
+              end if
+              cpl = n2 >= imex_n2_taper
+            end if
+            nf = eos_ns(i,j,k) >= imex_n2_ref .and. eos_n1(i,j,k) >= imex_n2_ref   ! neither N2 floored
+            cnt(1) = cnt(1) + 1._8
+            if (eos_ns(i,j,k) < imex_n2_ref) cnt(7) = cnt(7) + 1._8
+            if (eos_n1(i,j,k) < imex_n2_ref) cnt(8) = cnt(8) + 1._8
+            if (nf) then
+              cnt(9) = cnt(9) + 1._8
+              if (rr(i,j,k) < 1._8) cnt(10) = cnt(10) + 1._8
+              if (rr(i,j,k) < 1._8 .and. cpl) cnt(12) = cnt(12) + 1._8
+              mx(3) = max(mx(3), -rr(i,j,k))
+            end if
+            if (.not. cpl) cycle
+            cnt(2) = cnt(2) + 1._8 ; cnt(3) = cnt(3) + rr(i,j,k)
+            if (rr(i,j,k) < 0.9_8) cnt(4) = cnt(4) + 1._8
+            if (rr(i,j,k) > 1.5_8) cnt(5) = cnt(5) + 1._8
+            if (rr(i,j,k) > 2._8) cnt(6) = cnt(6) + 1._8
+            if (rr(i,j,k) > 5._8) cnt(11) = cnt(11) + 1._8
+            mx(1) = max(mx(1), rr(i,j,k)) ; mx(2) = max(mx(2), -rr(i,j,k))
+          enddo
+        enddo
+      enddo
+      call mpi_allreduce(cnt, gcnt, 12, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
+      call mpi_allreduce(mx, gmx, 3, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
+      fc = 1._8/max(gcnt(2),1._8)
+      if (mynode == 0) write(*,'(1x,A,I7,A,I10,A,I10,A,3ES11.3,A,4F8.4,A,2I10,A,I10,A,I10,A,I10,A,ES11.3)')&
+      &'IMEX_EOS', iic, ' active cells', nint(gcnt(1)), ' coupled (s>=1/2)', nint(gcnt(2)),&
+      &' kappa min mean max', -gmx(2), gcnt(3)*fc, gmx(1), ' frac kappa<0.9 >1.5 >2 >5', gcnt(4)*fc, gcnt(5)*fc,&
+      &gcnt(6)*fc, gcnt(11)*fc, ' active cells Ns, N1 < imex_n2_ref', nint(gcnt(7)), nint(gcnt(8)),&
+      &' neither floored', nint(gcnt(9)), ' of them kappa<1', nint(gcnt(10)), ' (coupled', nint(gcnt(12)),&
+      &') smallest kappa there', -gmx(3)
+    end if
+    do j=jb0-1,jb1+1
+      do i=ib0-1,ib1+1
+        do k=1,nz
+          eos_sq(i,j,k) = ad_act(i,j)/ad_n2k(i,j,k)
+          ad_en2(i,j,k) = ad_en2(i,j,k)*rr(i,j,k)
+          ad_n2k(i,j,k) = ad_n2k(i,j,k)/rr(i,j,k)
+        enddo
+      enddo
+    enddo
+  end subroutine imex_eos_setup2
 
   !----------------------------------------------------------------------
   subroutine imex_taper
@@ -5937,6 +7335,68 @@ contains
   end subroutine bre_weights
 
   !----------------------------------------------------------------------
+  subroutine bre_weights_eos
+    ! (SL_EOSB, SL_KAPPA) imex_eos = 2: a copy of bre_weights (see there), after imex_eos_setup2 (ad_n2t = kappa
+    ! N1ref: the modes and S_m of kappa N1ref), in which the residual is the column's rho1 N2 against its value at the
+    ! rebuild, weighted by kappa = N_c/N_1s (SL_ADIAB.md sec. 6c.1; ad_n2t eos_c1s = kappa, eos_c1s = 1/N1ref):
+    !   E_m = sum_k a(k, m) kappa(k) (N1(b*)(k) - eos_n1(k)),
+    ! so bre_c = -g/rho0 a kappa dza and bre_er = sum_k a kappa eos_n1. imex_bref_exposure is unchanged.
+    use ocean_vars, only: hz
+    use grid, only: pm, pn
+    use scalars, only: dt, g, rho0
+    use param, only: lm, mm, nz
+    implicit none
+    real(kind=8), parameter :: pi = 3.14159265358979323846_8
+    real(kind=8) :: zc(nz), sq, tot, so, wm2, fac, er, t
+    integer(kind=4) :: i, j, k, m
+    if (.not. allocated(bre_c)) then
+      allocate( bre_c(GLOBAL_2D_ARRAY,nz,3), bre_w2(GLOBAL_2D_ARRAY,3), bre_er(GLOBAL_2D_ARRAY,3),&
+      &         bre_h0(GLOBAL_2D_ARRAY) )
+      bre_c = 0._8 ; bre_w2 = 0._8 ; bre_er = 0._8 ; bre_h0 = 1._8   ! (act is static: inactive columns stay 0)
+    end if
+    do j=jb0,jb1
+      do i=ib0,ib1
+        if (act(i,j) <= 0._8 .or. bre_edge(i, j)) cycle
+        tot = 0._8
+        do k=1,nz
+          sq = sqrt(ad_n2t(i,j,k))*Hz(i,j,k)
+          zc(k) = tot + 0.5_8*sq ; tot = tot + sq
+        enddo
+        do m=1,3
+          so = 0._8
+          do k=1,nz
+            bre_c(i,j,k,m) = sin(dble(m)*pi*zc(k)/tot)**2*Hz(i,j,k)
+            so = so + ad_n2t(i,j,k)*bre_c(i,j,k,m)
+          enddo
+          wm2 = (tot/(dble(m)*pi)*dt)**2*4._8*(pm(i,j)**2 + pn(i,j)**2)
+          fac = wm2/((wm2 + 2._8)*so*bre_xinf)
+          er = 0._8
+          do k=1,nz
+            t = bre_c(i,j,k,m)*fac*ad_n2t(i,j,k)*eos_c1s(i,j,k)   ! a kappa, kappa = N_c/N_1s
+            er = er + t*eos_n1(i,j,k)
+            bre_c(i,j,k,m) = -g/rho0*t*dza(i,j,k)
+          enddo
+          bre_er(i,j,m) = er ; bre_w2(i,j,m) = wm2
+        enddo
+        bre_h0(i,j) = Hz(i,j,nz)
+      enddo
+    enddo
+  contains
+    logical function bre_edge(i, j)
+      ! the column lies within bre_nedge cells of an open physical edge: left out of E (weights and W^2 stay 0)
+      use param, only: llm, mmm, isw_corn, jsw_corn
+      integer(kind=4), intent(in) :: i, j
+      integer(kind=4), parameter :: bre_nedge = 2
+      bre_edge = .false.
+      ! (SL_PORT1: obc_* of OPEN_BOUNDARY_SETTINGS were the cpp keys OBC_WEST, OBC_EAST, OBC_SOUTH, OBC_NORTH)
+      if (obc_west .and. isw_corn + i <= bre_nedge) bre_edge = .true.
+      if (obc_east .and. isw_corn + i > llm - bre_nedge) bre_edge = .true.
+      if (obc_south .and. jsw_corn + j <= bre_nedge) bre_edge = .true.
+      if (obc_north .and. jsw_corn + j > mmm - bre_nedge) bre_edge = .true.
+    end function bre_edge
+  end subroutine bre_weights_eos
+
+  !----------------------------------------------------------------------
   subroutine imex_bref_exposure
     ! eos = 'nonlinear': rho_b is rho1; eos = 'linear': rho (imex_bref_exposure_b)
     use eos_vars, only: rho1, rho
@@ -6179,6 +7639,7 @@ contains
     call exchange_xxx(ad_bb)
     call tq_mark(3)
     call imex_bref_build                   ! operator background b_ref
+    if (imex_eos >= 1) call imex_eos_build   ! (SL_EOSB) the column's own N2 (SL_KAPPA: 2 too)
     if (.not. allocated(bref_sav)) then
       allocate( bref_sav(GLOBAL_2D_ARRAY,nz) ) ; bref_sav = 0._8
     end if
@@ -6186,8 +7647,16 @@ contains
     end if
     ! (ad_n2c, ad_en2, ad_n2k, ad_n2t are set by imex_eta_setup: the adjoint
     ! mode's only unknown is eta)
-    call imex_eta_setup(1)                   ! kernels without N2
-    call bre_weights                         ! the weights of the exposure E (from the operator's N2 and Hz)
+    if (imex_eos == 2) then                  ! (SL_KAPPA) kappa N1ref and the scaling by kappa
+      call imex_eos_setup2
+    else
+      call imex_eta_setup(1)                   ! kernels without N2
+    end if
+    if (imex_eos >= 1) then                  ! (SL_EOSB) E's residual weighted by kappa (SL_KAPPA: 2 too)
+      call bre_weights_eos
+    else
+      call bre_weights                         ! the weights of the exposure E (from the operator's N2 and Hz)
+    end if
     call tq_mark(8)
     call imex_bcoef(ad_bb, ad_cu, ad_cv, ad_cz)
     call imex_cz_split(.true.)
@@ -10610,7 +12079,9 @@ contains
     integer(kind=4) :: i, j, k, ia, ib, iu0, jv0, s0, s1, st, ir0, ir1
     real(kind=8) :: du, hf, fm
     logical :: pred
+    logical :: skc               ! (SL_OPF, sl_hk2 part 10) pass 0 of imex_corr_bt = 3: no correction (zr, db, faces)
     pred = (stage == 1)
+    skc = hk_p0 .and. fd_p0 .and. .not. pred
     ia = ib0 - 1 ; ib = ib1 + 1
     if (.not. allocated(zr) .or. na0 /= ia .or. na1 /= ib) then
       if (allocated(zr)) deallocate(zr, db, g, sg)
@@ -10627,6 +12098,7 @@ contains
     call col_row(jb0-1, s0)
     do j=jb0,jb1
       call col_row(j, s1)
+      if (skc) cycle                              ! (SL_OPF) pass 0: x, mx, dpw only
       sg = 0._8                                   ! u-faces of row j
       do k=1,nz
         do i=iu0,ib1
@@ -10724,11 +12196,13 @@ contains
             enddo
           end if
         end if
+        if (skc) cycle                            ! (SL_OPF) pass 0: no zr, db (only the correction reads them)
         !DIR$ IVDEP
         do ii=ia,ib
           zr(ii,kk,rs) = real(rczk(ii,jr,kk),8)*x(ii,jr,kk)
         enddo
       enddo
+      if (skc) return
       !DIR$ IVDEP
       do ii=ia,ib
         db(ii,nz,rs) = 0._8 ; sg(ii) = 0._8
@@ -11483,4 +12957,5 @@ contains
     s = sin(12.9898_8*ig + 78.233_8*jg + 37.719_8*k + 4.581_8*seed)*43758.5453_8
     h = s - floor(s) - 0.5_8
   end function imex_hash01
+
 end module imex_igw
