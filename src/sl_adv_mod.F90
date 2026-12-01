@@ -241,6 +241,10 @@ module sl_adv_mod
   ! step (diagnostics level 2). Nothing is kept across steps. Momentum is not touched.
   integer(kind=4), public, protected :: sl_plim = 0
   namelist /SL_ADV_SETTINGS/ sl_plim
+  ! (SL_CONS) the keys that act outside this module (pre_step3d: sl_plim; step3d_t: sl_ctr_fct; t3dmix: sl_tmix_dcap)
+  ! take effect only with sl_adv: the call sites test these flags, set once by read_nml_sl_adv (all .false. when
+  ! the group is absent or sl_adv is off, whatever the keys' values)
+  logical, public, protected :: sl_plim_on = .false., sl_fct_on = .false., sl_tmix_on = .false.
   ! (SL_PLIM, A2) the antidiffusive fluxes, the start field q, per level the max / min of t^n and t^n-1 over the wet
   ! 3 x 3 cells, sl_t_pred's weight w per cell, R+ and R-; all refilled every step
   real(kind=8), allocatable, dimension(:,:,:,:) :: pf_ax, pf_ay, pf_az, pf_q, pf_mx, pf_mn, pf_rp, pf_rm
@@ -615,6 +619,11 @@ contains
     if (mynode == 0 .and. sl_tmix_dcap > 0._8) write(*,'(1x,A,ES10.3,A)') 'SL_ADV: lateral tracer mixing'&
     &//' (t3dmix) with diffusion numbers diff2 dt max(pm, pn)^2 held at or below sl_tmix_dcap =', sl_tmix_dcap,&
     &' by sub-steps'
+    ! (SL_CONS) the keys that act outside this module, on with sl_adv only (this point is reached only with sl_adv
+    ! and imex_igw on)
+    sl_plim_on = (sl_plim == 2)
+    sl_fct_on = (sl_ctr_fct == 2)
+    sl_tmix_on = (sl_tmix_dcap > 0._8)
   end subroutine read_nml_sl_adv
 
 ! ----------------------------------------------------------------------

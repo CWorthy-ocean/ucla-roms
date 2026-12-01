@@ -61,7 +61,7 @@ contains
     use ext_copy_prv2shr_mod, only: ext_copy_prv2shr_2d_tile
     use sl_adv_mod, only: sl_adv, sl_uv_pred, sl_t_pred, sl_t_pred_add,&
     &sl_madv, sl_diag, sl_madv_stat, sl_madv_line,&   ! (SL_MADV) key sl_madv
-    &sl_plim, sl_pfct_h, sl_pfct_v, sl_pfct_apply      ! (SL_PLIM) the bounded tracer predictor: A2
+    &sl_plim_on, sl_pfct_h, sl_pfct_v, sl_pfct_apply   ! (SL_PLIM) the bounded tracer predictor: A2 (with sl_adv)
     use t3dbc_mod, only: t3dbc_tile
     use u3dbc_mod, only: u3dbc_tile
     use v3dbc_mod, only: v3dbc_tile
@@ -184,7 +184,7 @@ contains
 # include "compute_horiz_tracer_fluxes.h"
 !! river included in above include file
         ! (SL_PLIM, A2) the low-order fluxes in FX, FE, the antidiffusive rest kept; bounds before t(indx) is overwritten
-        if (sl_plim == 2) call sl_pfct_h(k, itrc, FX, FE, cf_stp, cf_bak, istr, iend, jstr, jend)
+        if (sl_plim_on) call sl_pfct_h(k, itrc, FX, FE, cf_stp, cf_bak, istr, iend, jstr, jend)
         ! swept-volume advection: the tracer predictor's change in the swept cells (added after the update)
         if (sl_adv) call sl_t_pred(k, itrc, FX, FE, Hz_bak, dtau, cf_stp, cf_bak, istr, iend, jstr, jend)
         ! INITIALIZE CORRECTOR
@@ -241,7 +241,7 @@ contains
     ! (SL_PLIM, A2: sl_plim = 2) the explicit vertical stage of every row first, with the low-order fluxes (the rest
     ! kept); then the limiter, which needs the neighbouring rows and one exchange; the row loop below then skips
     ! that stage (SL_PFCT.md sec. 8.2; F3's pattern in step3d_t)
-    if (do_t .and. sl_plim == 2) then
+    if (do_t .and. sl_plim_on) then
       do j=jstr,jend
         do itrc=1,nt_step
 # include "compute_vert_tracer_fluxes.h"
@@ -261,7 +261,7 @@ contains
       if (do_t) then
 
       do itrc=1,nt_step
-        if (sl_plim /= 2) then   ! (SL_PLIM, A2: done above)
+        if (.not. sl_plim_on) then   ! (SL_PLIM, A2: done above)
 # include "compute_vert_tracer_fluxes.h"
 
         do k=1,nz
@@ -270,7 +270,7 @@ contains
             &-dtau*pm(i,j)*pn(i,j)*(FC(i,k)-FC(i,k-1))
           enddo
         enddo            !--> discard FC
-        endif  ! sl_plim /= 2
+        endif  ! .not. sl_plim_on
 
         iAkt=min(itrc,iTandS)
 

@@ -15,16 +15,16 @@ contains
     use tracers, only: exchange_tracers, nt_step
     use scalars, only: nnew, nrhs
     use private_scratch, only: a2d
-    use sl_adv_mod, only: sl_tmix_dcap, sl_diag
+    use sl_adv_mod, only: sl_tmix_dcap, sl_tmix_on, sl_diag
     implicit none
     integer(kind=4),save:: tile=0
     integer(kind=4) itrc, ip, np
 
 # include "compute_tile_bounds.h"
-    ! (SL_OBC, sl_tmix_dcap > 0) the largest diffusion number once; np passes of dt/np, each from the previous
-    ! pass's tracers (t3dmix mixes t(nrhs) into t(nnew): in place only when nrhs = nnew)
+    ! (SL_OBC, sl_tmix_dcap > 0 with sl_adv: sl_tmix_on) the largest diffusion number once; np passes of dt/np, each
+    ! from the previous pass's tracers (t3dmix mixes t(nrhs) into t(nnew): in place only when nrhs = nnew)
     np = 1
-    if (sl_tmix_dcap > 0._8) then
+    if (sl_tmix_on) then
       if (tm_dn < 0._8) call tmix_dnmax(istr, iend, jstr, jend)
       if (nrhs == nnew) np = max(1, ceiling(tm_dn/sl_tmix_dcap - 1.d-12))
       if (sl_diag > 0) call tmix_diag(istr, iend, jstr, jend, 0, np)
@@ -36,7 +36,7 @@ contains
       enddo
       call exchange_tracers(nnew, nt_step)   ! four tracers per MPI exchange
     enddo
-    if (sl_tmix_dcap > 0._8 .and. sl_diag > 0) call tmix_diag(istr, iend, jstr, jend, 1, np)
+    if (sl_tmix_on .and. sl_diag > 0) call tmix_diag(istr, iend, jstr, jend, 1, np)
   end subroutine t3dmix_s
 
   subroutine tmix_dnmax(istr, iend, jstr, jend)
@@ -115,7 +115,7 @@ contains
     &tdiag, diag_trc
     use roms_mpi, only: exchange_xxx
     use upscale_output, only: add_mixing_rates, do_upscale
-    use sl_adv_mod, only: sl_tmix_dcap, sl_diag
+    use sl_adv_mod, only: sl_tmix_on, sl_diag
     use param, only: itemp
 
     implicit none
@@ -150,7 +150,7 @@ contains
           &*vmask(i,j)
         enddo
       enddo
-      if (sl_tmix_dcap > 0._8) then        ! (SL_OBC) the diffusion-number limit: a sub-step of dt fac (flux form)
+      if (sl_tmix_on) then                 ! (SL_OBC) the diffusion-number limit: a sub-step of dt fac (flux form)
         do j=jstr,jend
           do i=istr,iend+1
             FX(i,j)=fac*FX(i,j)
