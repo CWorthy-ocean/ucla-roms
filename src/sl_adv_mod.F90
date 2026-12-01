@@ -511,7 +511,7 @@ contains
     &//' when the weights are frozen, sl_tfloor =', sl_tfloor
     ! the momentum's implicit vertical advection in advective form
     if (sl_madv < 0 .or. sl_madv > 1) call error_log%raise_global(context=module_name//"/"//sr_name,&
-    &  info="sl_adv: sl_madv must be 0 or 1 (2 and 3, one stage only, were test values and are not carried)")
+    &  info="sl_adv: sl_madv must be 0 or 1")
     if (mynode == 0 .and. sl_madv > 0) write(*,'(1x,A,I2)') 'SL_ADV: momentum implicit vertical advection in'&
     &//' advective form (diagonal + E, right-hand side + E u_ref, E = WC_k-1 - WC_k), both stages, sl_madv =', sl_madv
     if (mynode == 0 .and. sl_madv > 0 .and. sl_diag > 0) write(*,'(1x,A)') 'SL_ADV: SL_MADV line (every step and'&
@@ -522,8 +522,7 @@ contains
     &  call error_log%raise_global(context=module_name//"/"//sr_name, info="sl_adv: bad sl_box keys")
     ! sl_ctr needs the corrector's X (imex_corr_adv = 1: the solve's assumed change of b)
     if (sl_ctr /= 0 .and. sl_ctr /= 11)&
-    &  call error_log%raise_global(context=module_name//"/"//sr_name, info="sl_adv: sl_ctr must be 0 or 11 (the"&
-    &//" other values of the fix-A rounds were test values and are not carried)")
+    &  call error_log%raise_global(context=module_name//"/"//sr_name, info="sl_adv: sl_ctr must be 0 or 11")
     sl_ctr_pv = (sl_ctr == 11)                                    ! the consistent pseudo-volume (sl_ctr 11)
     sl_ctr_sc = (sl_ctr == 11)                                    ! the scaling s (sl_ctr_scale)
     if (sl_ctr_ch <= 0._8 .or. sl_ctr_eb < 0)&
@@ -532,7 +531,7 @@ contains
     if (.not. (sl_ctr_cv > 0._8)) call error_log%raise_global(context=module_name//"/"//sr_name,&
     &  info="sl_adv: need sl_ctr_cv > 0")
     if (mynode == 0 .and. sl_ctr_cv < 1.d29) write(*,'(1x,A,ES10.3,A)') 'SL_ADV: sl_ctr_cv =', sl_ctr_cv,&
-    &' (SL_FD12C): the explicit vertical difference flux dW is capped at this Courant number per interface, the'&
+    &': the explicit vertical difference flux dW is capped at this Courant number per interface, the'&
     &//' excess goes to the kept implicit Wi; the SL_CTR line then ends with the interfaces capped, the largest dW'&
     &//' Courant number before the cap and its cell (i, j, k), and the largest after it'
     if ((sl_ctr_fct /= 0 .and. sl_ctr_fct /= 2) .or. (sl_ctr_fct == 2 .and. (sl_ctr /= 11&
@@ -541,9 +540,10 @@ contains
     &  info="sl_adv: sl_ctr_fct must be 0 or 2; 2 needs sl_ctr = 11, and adv_isoneutral and"&
     &  //" parabolic_splines off")
     if (mynode == 0 .and. sl_ctr_fct == 2) write(*,'(1x,A,I2,A)') 'SL_ADV: sl_ctr_fct =', sl_ctr_fct,&
-    &' (SL_F4): the corrector''s whole explicit tracer flux (stock UP3 / U3 of T* on the kept transports and key'&
-    &//' 11''s added fluxes) as upwind S^n fluxes plus one Zalesak-limited antidiffusive rest (F3''s bounds and'&
-    &//' exchange; edge, land and river faces and SL''s fluxes stay low order); SL_FCT line as with 1, and an SL_FCT2'&
+    &': the corrector''s whole explicit tracer flux (stock UP3 / U3 of T* on the kept transports and sl_ctr'&
+    &//' 11''s added fluxes) as upwind S^n fluxes plus one Zalesak-limited antidiffusive rest (bounds: S^n and T*'&
+    &//' over the wet 3 x 3 x 3 neighbourhood; edge, land and river faces and SL''s fluxes stay low order); an'&
+    &//' SL_FCT line per tracer, and an SL_FCT2'&
     &//' line (every step, per tracer) = step, tracer, horizontal faces limited, horizontal faces with A, vertical'&
     &//' faces limited, vertical faces with A, share of the stock horizontal and vertical antidiffusive flux removed'&
     &//' (sum (1 - C) |A_stock| / sum |A_stock|), cells with outflow Courant > 1 (low order not convex), cells whose'&
@@ -553,26 +553,26 @@ contains
     &//' all kinds (tolerance 1e-9 max(1, |bound|))'
     if ((sl_plim /= 0 .and. sl_plim /= 2) .or. (sl_plim > 0 .and. parabolic_splines))&
     &  call error_log%raise_global(context=module_name//"/"//sr_name,&
-    &  info="sl_adv: sl_plim must be 0 or 2 (value 1, B, is not carried), and 2 needs parabolic_splines = .false.")
+    &  info="sl_adv: sl_plim must be 0 or 2, and 2 needs parabolic_splines = .false.")
     if (mynode == 0 .and. sl_plim == 2) write(*,'(1x,A,I2,A)') 'SL_ADV: sl_plim =', sl_plim,&
-    &' (SL_PLIM, A2): the tracer predictor''s explicit fluxes as upwind fluxes of the start field q plus a'&
+    &': the tracer predictor''s explicit fluxes as upwind fluxes of the start field q plus a'&
     &//' Zalesak-limited antidiffusive rest (bounds: min / max of t^n and t^n-1 over the wet 3 x 3 x 3'&
     &//' neighbourhood); SL_PFCT line (every step, per tracer) = step, tracer, faces limited (C < 1), faces with an'&
     &//' antidiffusive flux, smallest C, domain sum of dtau (div_h(C A) + d_z(C A)) dA and of its absolute value'&
     &//' [tracer m3], the sl_t_pred-weighted part dtau w div_h(C A) dA, cells with Ve <= 0'
     if (mynode == 0 .and. sl_ctr == 11) then   ! sl_ctr 11's settings and its SL_CTRS line
-      write(*,'(1x,A,ES10.3,A,I3)') 'SL_ADV: key 11 sl_ctr = 11 (key 7 with the scaling s of key 9); sl_ctr_ch =',&
+      write(*,'(1x,A,ES10.3,A,I3)') 'SL_ADV: sl_ctr = 11, the difference scaled per face column; sl_ctr_ch =',&
       &  sl_ctr_ch, ' sl_ctr_eb =', sl_ctr_eb
-      write(*,'(1x,A)') 'SL_ADV: SL_CTRS line (every step, key 11) = step; wet faces in the edge band (s = 0); faces'&
+      write(*,'(1x,A)') 'SL_ADV: SL_CTRS line (every step, sl_ctr 11) = step; wet faces in the edge band (s = 0); faces'&
       &//' capped outside the band (s < 1); touched columns; smallest s outside the band; largest face Courant number'&
       &//' C outside the band; omega called (1) or not (0). The SL_CTR line of the step (before it) is after the'&
       &//' scaling: its dW and dF are the scaled difference'
     end if
     if (mynode == 0 .and. sl_ctr_pv) write(*,'(1x,A,I2,A)') 'SL_ADV: sl_ctr =', sl_ctr,&
-    &  ': the pseudo-volume of the hot columns takes the difference transport dF (key 11)'
+    &  ': the pseudo-volume of the hot columns takes the difference transport dF'
     if (sl_ctr /= 0 .and. imex_corr_adv /= 1) call error_log%raise_global(&
     &context=module_name//"/"//sr_name, info="sl_adv: sl_ctr /= 0 needs imex_corr_adv = 1")
-    if (mynode == 0 .and. sl_ctr /= 0) write(*,'(1x,A,I2,A)') 'SL_ADV: fix A sl_ctr =', sl_ctr, ' (the operator''s'&
+    if (mynode == 0 .and. sl_ctr /= 0) write(*,'(1x,A,I2,A)') 'SL_ADV: sl_ctr =', sl_ctr, ' (the operator''s'&
     &//' face values); SL_CTR line (every step) = step, largest dt pm pn |dW| /'&
     &//' min(Hz) of the transport difference at an interface and its cell (i, j, k), interfaces above 0.5 and 1,'&
     &//' largest dt pm pn |dF| / Hz of a cell''s faces and its cell, largest |volume closure| / Hz of the step'&
