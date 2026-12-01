@@ -1068,7 +1068,7 @@ contains
       call error_log%raise_global(context=context, info=trim(info))
     end if
     if (imex_corr_bt /= 0 .and. imex_corr_bt /= 3) then      ! (the free surface: init_arrays_imex_igw)
-      write(info,'(A,I0,A)') 'imex_corr_bt = ', imex_corr_bt, ' must be 0 or 3 (1 and 2 were test values, not carried)'
+      write(info,'(A,I0,A)') 'imex_corr_bt = ', imex_corr_bt, ' must be 0 or 3'
       call error_log%raise_global(context=context, info=trim(info))
     end if
     if (imex_corr_bt == 3 .and. (imex_corr_adv /= 1 .or. imex_mix_split /= 2)) then
@@ -1078,7 +1078,7 @@ contains
     if (imex_corr_bt == 3 .and. imex_eos /= 2) call error_log%raise_global(context=context,&
     &info='imex_corr_bt = 3 needs imex_eos = 2 (its pass-1 X is imex_advb_rhs_eos_bt)')
     if (imex_eos /= 0 .and. imex_eos /= 2) then
-      write(info,'(A,I0,A)') 'imex_eos = ', imex_eos, ' must be 0 or 2 (1 was a test value, not carried)'
+      write(info,'(A,I0,A)') 'imex_eos = ', imex_eos, ' must be 0 or 2'
       call error_log%raise_global(context=context, info=trim(info))
     end if
     ! eos = 'nonlinear' always has the split form rho1 + qp1 |z| ...
@@ -1254,7 +1254,7 @@ contains
     &'  imex_mix_split =', imex_mix_split
     if (imex_diag_level >= 0) write(*,'(3x,A,I2,A)') 'imex_diag_level =', imex_diag_level, ' (the'&
     &//' diagnostics level of IMEX, SL and the free surface; imex_verbose, sl_diag, fs_verbose follow it)'
-    if (imex_pc_direct /= 0) write(*,'(3x,A,I2,A)') 'imex_pc_direct =', imex_pc_direct, ' (SL_BR1, R1: the 2-D mode'&
+    if (imex_pc_direct /= 0) write(*,'(3x,A,I2,A)') 'imex_pc_direct =', imex_pc_direct, ' (the 2-D mode'&
     &//' operators assembled directly, not probed)'
     write(*,'(3x,A,ES10.2)') "unknown eta = db/N2, operator N2 + c D_b D_b^T;  imex_n2_taper =", imex_n2_taper
     if (imex_corr_adv == 1) write(*,'(3x,A)') 'imex_corr_adv = 1: corrector rhs with the step''s advective'&
@@ -1265,9 +1265,9 @@ contains
     &' (X above vertical Courant number 1: 0 zero; 1 the tracer step''s implicit estimate)'
     if (imex_corr_adv /= 1 .and. imex_corr_adv_vimp == 1) write(*,'(3x,A)') 'imex_corr_adv_vimp = 1 has no'&
     &//' effect with imex_corr_adv = 0'
-    if (imex_corr_bt == 3) write(*,'(3x,A,I2,A)') 'imex_corr_bt =', imex_corr_bt, ' (SL_FD12 test key: the two-way'&
-    &//' pass: pass 0''s implicit force fed to the barotropic step, then 1''s solve; SL_BLOOP.md sec. 5)'
-    if (imex_eos == 2) write(*,'(3x,A,I2,A)') 'imex_eos =', imex_eos, ' (SL_KAPPA test key: the operator''s N2'&
+    if (imex_corr_bt == 3) write(*,'(3x,A,I2,A)') 'imex_corr_bt =', imex_corr_bt, ' (the two-way'&
+    &//' pass: pass 0''s implicit force fed to the barotropic step, then pass 1''s solve)'
+    if (imex_eos == 2) write(*,'(3x,A,I2,A)') 'imex_eos =', imex_eos, ' (the operator''s N2'&
     &//' kappa N1ref, every coupling scaled by kappa = N_c/N_1s, the equation-of-state factor alone)'
     if (imex_obc_modal) write(*,'(3x,A,A,A,I3,A,F7.4,A,F10.1,A)') "imex_obc_mode = '",&
     &trim(imex_obc_mode), "' -> 'modal': imex_obc_nmodes =", imex_obc_nmodes, '  imex_obc_q0 =', imex_obc_q0,&
@@ -4042,12 +4042,12 @@ contains
     if (mod(mold/10, 10) /= mod(mnew/10, 10) .and. (mod(mold/10, 10) == 3 .or. mod(mnew/10, 10) == 3)) then
       txt = 'imex_eos changes from '//merge('2', merge('1', '0', mod(mold/10, 10) == 2), mod(mold/10, 10) == 3)&
       &//' to '//merge('2', merge('1', '0', mod(mnew/10, 10) == 2), mod(mnew/10, 10) == 3)&
-      &//" (SL_KAPPA: the operator's N2 and the eta units change meaning)"
+      &//" (the operator's N2 and the eta units change meaning)"
       return
     end if
     if (mod(mold/10, 10) /= mod(mnew/10, 10) .and. (mod(mold/10, 10) == 2 .or. mod(mnew/10, 10) == 2)) then
       txt = 'imex_eos changes from '//merge('1', '0', mod(mold/10, 10) == 2)//' to '//merge('1', '0',&
-      &mod(mnew/10, 10) == 2)//" (SL_EOSB: b_ref's N2, the operator's N2 and the eta units change meaning)"
+      &mod(mnew/10, 10) == 2)//" (b_ref's N2, the operator's N2 and the eta units change meaning)"
       return
     end if
     mo = mod(mold/100, 10) == 1 ; mn = mod(mnew/100, 10) == 1
