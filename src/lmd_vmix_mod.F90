@@ -97,8 +97,8 @@ contains
     real(kind=8), parameter ::&     ! Critical gradient Richardson number
     &Ri0=0.7_8,&         ! below which shear instabilty occurs.
 
-    &nu0m= 1.D-2,&     ! Maximum viscosity and diffusivity
-    &nu0s= 1.D-2,&     ! due to shear instability [m^2/s];
+    &nu0m= 5.D-3,&     ! Maximum viscosity and diffusivity (KPP sensitivity: the pre-2023-07 value, was 1.D-2)
+    &nu0s= 5.D-3,&     ! due to shear instability [m^2/s];
 
     &nuwm=1.0D-4,&     ! Interior viscosity and diffusivity
     &nuws=0.1D-4,&     ! due to wave breaking, [m^2/s]
