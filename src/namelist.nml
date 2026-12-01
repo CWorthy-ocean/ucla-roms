@@ -778,6 +778,9 @@ imex_obc_tref = 259200.0             ! 'modal': time scale (s) of the reference 
                                      ! build prints the filter's response at that frequency)
 imex_diag_level = -1                 ! 0-3: one diagnostics level for IMEX, SL and the implicit free
                                      ! surface (0: no per-step lines; 2: imex_verbose = 1's); -1: not set
+imex_eos = 0                        ! 2: the equation-of-state factor in the operator's N2 and couplings
+imex_corr_bt = 0                     ! 3: the two-way corrector pass (needs fs_mode = 'implicit', imex_eos = 2)
+imex_pc_direct = 0                   ! 1: the preconditioner's mode operators assembled directly (round-off)
 /
 
 !================================================================================

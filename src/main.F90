@@ -552,6 +552,8 @@ contains
     use timers, only: rg_filter, rg_hkeep, rg_imex_p0, rg_imex_p1, rg_fd_keep, rg_bt_feed
     use imex_igw, only: imex_on, imex_begin_step, imex_shift_levels, imex_solver_enabled,&
     &  imex_mix_split, imex_solve_stage, imex_stage_corr
+    use imex_igw, only: imex_corr_bt
+    use imex_igw, only: imex_fd_keep, imex_bt_feed, imex_fd_back
     use tracers, only: exchange_tracers, nt_step
     implicit none
     integer(kind=4) :: nrhs_sv
@@ -708,6 +710,40 @@ contains
     call step3d_uv1(0)  ! update u/v(nnew) with dt*ru/rv
 
     if (visc_on) call visc3d
+    if (imex_on .and. imex_corr_bt == 3) then
+      ! imex_corr_bt = 3, the two-way pass: pass 0, the corrector's solve
+      ! as without the key, only for the depth integral of its implicit force (the feed, imex_bt_feed); its
+      ! correction discarded (imex_fd_keep, imex_fd_back); then the barotropic step before the corrector's solve,
+      ! which takes the feed (implicit_fs_mod's fs_feed_add), and pass 1, the solve with DU_avg2, DV_avg2
+      ! in X. The hooks stand round pass 1 only. imex_corr_bt = 0: the else branch (the stock order)
+      ! Timers: pass 0, pass 1, keep + back and the feed are rows of their own (nested)
+      call reg_tic(rg_fd_keep)
+      call imex_fd_keep                            ! u, v (nnew) and the statistics kept; pass 0
+      call reg_toc(rg_fd_keep)
+      call reg_tic(rg_imex_p0)
+      call imex_solve_stage(imex_stage_corr)       ! pass 0
+      call reg_toc(rg_imex_p0)
+      call reg_tic(rg_bt_feed)
+      call imex_bt_feed                            ! the feed, to the barotropic step
+      call reg_toc(rg_bt_feed)
+      call reg_tic(rg_fd_keep)
+      call imex_fd_back                            ! u, v (nnew) put back; pass 1
+      call reg_toc(rg_fd_keep)
+      call reg_toc(rg_uv1_visc)
+      call reg_tic(rg_step2d)
+      kstp=knew
+      knew=kstp+1
+      if (knew > 4) knew=1
+      call fs_step
+      kstp=knew
+      call reg_toc(rg_step2d)
+      if (fs_srcdiag) call fs_src_diag
+      call reg_tic(rg_uv1_visc)
+      call reg_tic(rg_imex_p1)
+      call imex_solve_stage(imex_stage_corr)       ! pass 1
+      call reg_toc(rg_imex_p1)
+      call reg_toc(rg_uv1_visc)
+    else
     ! imex_mix_split = 2: the corrector's elliptic correction after visc3d, so
     ! that the implicit pressure and the corrector transport answer to the
     ! viscous increment (visc3d's split Laplacian of the explicit state);
@@ -743,6 +779,7 @@ contains
     endif
     call reg_toc(rg_step2d)
     if (fs_srcdiag) call fs_src_diag   ! IMPLICIT_FS fs_verbose >= 2: FS_SRC line (both fs_mode values)
+    end if                             ! imex_corr_bt
     ! step3d_uv2 re-computes FlxU,FlV but still for n+1/2
     call reg_tic(rg_uv2_omega)
     call step3d_uv2(0)

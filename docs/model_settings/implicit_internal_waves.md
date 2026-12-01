@@ -109,6 +109,15 @@ When `E` exceeds `imex_bref_trigger` (default 0.646, which is `e = 0.2` with the
 
 The log reports `E` in every run, at every `imex_verbose`: an `IMEX_BREF_DEMAND` line at each demand; at each rebuild an `IMEX_BREF_E` line with its reason (`cadence` or `demand`), the age of `b_ref` and the largest `E` since the last rebuild (with `e`, the step, the age, the column, the mode, the mode's residual `x_m` and `W`); and two `IMEX_BREF_E` lines at the end of the run (the largest `E` of the run, and the counts of rebuilds and demands). With `imex_verbose >= 1` an `IMEX_BREF_E` line follows each `IMEX` line. A run that sets `imex_bref_trigger = 0` never rebuilds on demand and still reports `E`, so the lines show how close a run comes to the trigger.
 
+### The long-step keys of swept-volume advection
+
+Three keys, off by default, belong to the setting that runs IMEX with [swept-volume advection](swept_volume_advection.md) at 3600 s (see the table of [runtime settings](runtime_settings.md#imex_igw_settings)):
+- `imex_eos = 2`: the equation of state's effect on the internal-wave speed (the state's adiabatic N2 over the operator's) scales the operator and its couplings;
+- `imex_corr_bt = 3`: the corrector's pass 0 feeds the depth integral of its implicit force to the implicit barotropic step, which then runs before the corrector's final solve (pass 1), so that the barotropic and the baroclinic implicit steps answer to each other (needs `fs_mode = 'implicit'` and `imex_eos = 2`; it costs one more corrector solve a step);
+- `imex_pc_direct = 1`: the mode-split preconditioner's 2-D operators assembled directly rather than probed (the same operators to round-off; a rebuild costs about a third).
+
+The setting's other IMEX values (`imex_diag_level = 0` for production runs, `imex_theta_c = 0.65`, `imex_nu = 0.2`, `imex_rho = 0.15`, tolerances `1e-4`, `imex_bref_trigger = 0.01`, `imex_obc_mode = 'modal'`, `imex_corr_adv_vimp = 1`) are set in the namelist; the defaults are unchanged.
+
 ### Removed keys
 
 Development keys removed on 2026-11-13 (their former defaults are now fixed) stop ROMS at the namelist read, with a message that lists the removed keys the namelist sets. The template `src/namelist.nml` gives, in the comment above the group, a GNU `sed` line that deletes them from a namelist file together with their indented comment lines and value continuation lines; run it on a copy of an older namelist (replace `namelist.nml` in the line with the file name). The removed keys are `imex_force_mode`, `imex_n2_min`, `imex_bt_mode`, `imex_bt_passes`, `imex_s2d_check`, `imex_rhs_full`, `imex_probe_steps`, `imex_pcols`, `imex_win`, `imex_precond`, `imex_pcg_variant`, `imex_pcg_overlap`, `imex_adj_fused`, `imex_bref`, `imex_bref_floor`, `imex_bref_every`, `imex_bref_smooth`, `imex_n2_reg`, `imex_obc_rhs`, `imex_obc_op`, `imex_obc_zero`, `imex_obc_diag`, `imex_pred_btfix`, `imex_tsmix_n`, `imex_sponge_eq`, `imex_trim3d`, `imex_obc_eig`, `imex_obc_dcols`, `imex_obc_scrit`, `imex_obc_sband`, `imex_obc_fref`, `imex_obc_trelax`, `imex_obc_cslow` and `imex_obc_supercrit`.

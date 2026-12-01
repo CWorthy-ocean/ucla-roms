@@ -761,6 +761,9 @@ Solver and development settings. They can be added to the group and keep their d
 | `imex_obc_cmin` | `0.3` | `'modal'`: floor (m/s) on the mode speeds in the admittances (0: off) |
 | `imex_obc_mprint` | `0` | `'modal'` diagnostic: `OBCM` and `OBCF` lines per open edge every `imex_obc_mprint` steps (0: off) |
 | `imex_diag_level` | `-1` | One diagnostics level for IMEX, SL and the implicit free surface (it sets `imex_verbose`, `sl_diag`, `fs_verbose`): 0 no per-step line (the stops, the unconverged-solve line and the end-of-run totals remain), 1 the `SL`, `SL_TRC`, `IMEX it`, `IMEX_BREF_E` and `FS_SOLVE` lines, 2 the output of `imex_verbose = 1`, 3 that of `imex_verbose = 2`; every level gives the same results. -1: not set (`imex_verbose`, `sl_diag` and `fs_verbose` act as before) |
+| `imex_eos` | `0` | 2: the equation-of-state factor `kappa = N_c/N_1s` (the state's adiabatic N2 over its `rho1` N2, at each `b_ref` rebuild) scales the operator's N2 and every coupling; needs `eos = 'nonlinear'` and `imex_n2_ref > 0`; 0: off |
+| `imex_corr_bt` | `0` | 3: the two-way corrector pass: pass 0 (the corrector's solve, its correction discarded) feeds the depth integral of its implicit force to the barotropic step, which then runs before pass 1; needs `fs_mode = 'implicit'`, `imex_corr_adv = 1`, `imex_mix_split = 2` and `imex_eos = 2`; 0: the stock order |
+| `imex_pc_direct` | `0` | `'modes'`: 1: the 2-D mode operators of the preconditioner assembled directly from the operator's coefficients (no probing; a build costs about a third); results differ from 0 at the round-off of the operators. 0: probed (the default) |
 
 Keys removed on 2026-11-13 stop ROMS at the read with a message that names them; `src/namelist.nml` gives a `sed` line that deletes them (see [removed keys](implicit_internal_waves.md#removed-keys)).
 
