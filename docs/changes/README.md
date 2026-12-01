@@ -6,6 +6,7 @@ The type decides the section the note appears under:
 
 | Type          | Section           | For |
 |---------------|-------------------|-----|
+| `upgrade`     | Upgrading         | what a user must do to move a setup to this release when the breaking changes are too many to follow one by one; rare, and written once per release |
 | `breaking`    | Breaking Changes  | a setup that worked now fails or needs an edit: a renamed or removed namelist key or CPP key, an input file that is now rejected, an output file that code reading it (such as C-Star) can no longer use |
 | `output`      | Changes to Output | the same setup still builds and runs, but its results or the files it writes differ: values, variables, or the number of files |
 | `deprecation` | Deprecations      | something that still works but will be removed |
