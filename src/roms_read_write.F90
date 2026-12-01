@@ -191,6 +191,25 @@ module roms_read_write
   logical, public :: frc_restart_exact = .false.
   integer(kind=4), allocatable, public :: ifile_max_recs(:)   ! records in each forcing file
 
+  ! (SL_RST, tree fd12d) The record pair of an exact restart, from the restart file. The rule above holds only
+  ! when the continuous run's previous lookup fell strictly between records. When successive lookups fall on
+  ! successive record times (3600 s steps with half-hourly boundary records: n+1/2 and n+1 are both record times),
+  ! a refresh at a lookup exactly at t_k skips t_k (the search takes the first record later than the model time,
+  ! and refills the first slot with t_k), so the continuous run holds (k,k+1) at every other such lookup and
+  ! (k-1,k) at the others, depending on its whole history; the two pairs' weights then differ by an ulp
+  ! (SL_RST.md sec. 4). So the restart file also holds, with each record, the times of the pair each
+  ! time-interpolated forcing variable holds when the record is written (frc_slots: frc_rst_def,
+  ! frc_rst_wrt_scal; the pairs held are noted at every slot fill, frc_slot_note), and an exact restart reads
+  ! those of the record it continues from (frc_rst_get). The first record search of a variable that has one
+  ! (find_new_record with first_fill under frc_restart_exact) then takes that pair, or, when the first lookup
+  ! is past its second record, the pair the continuous run's refresh takes there; so the restarted run holds
+  ! the continuous run's pair and makes its later refreshes. Files without frc_slots: the rule above.
+  integer(kind=4), parameter :: frc_nsl = 128, frc_nky = 64       ! variables, characters of a name
+  integer(kind=4) :: frc_nnow = 0, frc_nrst = 0                  ! pairs noted now, pairs read from the file
+  character(len=frc_nky) :: frc_nm_now(frc_nsl) = '', frc_nm_rst(frc_nsl) = ''
+  real(kind=8) :: frc_t_now(2,frc_nsl) = 0._8, frc_t_rst(2,frc_nsl) = 0._8
+  public :: frc_rst_def, frc_rst_wrt_scal, frc_rst_get
+
   ! Forcing-file metadata cache of find_new_record. The record search used to
   ! open the forcing file (nf90_open/nf90_close) and read the time values one
   ! at a time for every variable at every new record; under PARALLEL_IO rank 0
@@ -679,6 +698,114 @@ contains
 
   end subroutine init_coarse !]
 ! ----------------------------------------------------------------------
+  subroutine frc_slot_note(vn, tt)  ![
+    ! (SL_RST, tree fd12d) a forcing variable's slots were filled: note the times of the pair it holds (earlier,
+    ! later), under its name (frc_nm_now, frc_t_now; for frc_rst_wrt_scal). Bookkeeping only: no forcing value
+    ! depends on it. Every rank (the slot times are broadcast with the record).
+    !DIR$ ATTRIBUTES NOINLINE :: frc_slot_note
+    implicit none
+    character(len=*), intent(in) :: vn
+    real(kind=8), dimension(2), intent(in) :: tt
+    integer(kind=4) :: k
+    do k = 1, frc_nnow
+      if (frc_nm_now(k) == vn) exit
+    enddo
+    if (k > frc_nnow) then
+      if (frc_nnow >= frc_nsl) return              ! (more variables than the table holds: this one is not kept)
+      frc_nnow = frc_nnow + 1
+      k = frc_nnow
+      frc_nm_now(k) = vn
+    endif
+    frc_t_now(1,k) = min(tt(1), tt(2))
+    frc_t_now(2,k) = max(tt(1), tt(2))
+  end subroutine frc_slot_note  !]
+! ----------------------------------------------------------------------
+  subroutine frc_rst_pair(vn, found, t2)  ![
+    ! (SL_RST, tree fd12d) the time of the second record of the pair the restart file holds for this variable
+    implicit none
+    character(len=*), intent(in) :: vn
+    logical, intent(out) :: found
+    real(kind=8), intent(out) :: t2
+    integer(kind=4) :: k
+    found = .false.
+    t2 = 0._8
+    do k = 1, frc_nrst
+      if (frc_nm_rst(k) == vn) then
+        found = frc_t_rst(2,k) > frc_t_rst(1,k)       ! (a pair of two records)
+        t2 = frc_t_rst(2,k)
+        return
+      endif
+    enddo
+  end subroutine frc_rst_pair  !]
+! ----------------------------------------------------------------------
+  subroutine frc_rst_def(ncid)  ![
+    ! (SL_RST, tree fd12d) the restart file's frc_slots (per record): the number of variables, then per variable
+    ! its name (frc_nky character codes) and the times of its pair (earlier, later)
+    implicit none
+    integer(kind=4), intent(in) :: ncid
+    integer(kind=4) :: varid, ierr
+    varid = nccreate(ncid,'frc_slots',[character(len=10) :: 'frc_nslval', dn_tm],(/1+frc_nsl*(frc_nky+2),0/),&
+    &                nf90_double)
+    ierr = nf90_put_att(ncid, varid, 'long_name', 'forcing record pairs held (count; per variable: name codes,'&
+    &//' earlier and later record time) (roms_read_write frc_rst_def)')
+  end subroutine frc_rst_def  !]
+! ----------------------------------------------------------------------
+  subroutine frc_rst_wrt_scal(ncid, rec)  ![
+    ! (SL_RST, tree fd12d) frc_slots of record rec (plain netCDF, as imex_rst_wrt_scal: rank 0 with PARALLEL_IO,
+    ! every rank's own file without)
+    use netcdf, only: nf90_put_var
+    implicit none
+    integer(kind=4), intent(in) :: ncid, rec
+    real(kind=8) :: v(1+frc_nsl*(frc_nky+2))
+    integer(kind=4) :: varid, ierr, k, j, b
+    v = 0._8
+    v(1) = dble(frc_nnow)
+    do k = 1, frc_nnow
+      b = 1 + (k-1)*(frc_nky+2)
+      do j = 1, frc_nky
+        v(b+j) = dble(ichar(frc_nm_now(k)(j:j)))
+      enddo
+      v(b+frc_nky+1) = frc_t_now(1,k)
+      v(b+frc_nky+2) = frc_t_now(2,k)
+    enddo
+    ierr = nf90_inq_varid(ncid, 'frc_slots', varid)
+    if (ierr == nf90_noerr) ierr = nf90_put_var(ncid, varid, v, start=(/1,rec/), count=(/size(v),1/))
+  end subroutine frc_rst_wrt_scal  !]
+! ----------------------------------------------------------------------
+  subroutine frc_rst_get(ncid, record, tindx)  ![
+    ! (SL_RST, tree fd12d) get_init (tindx = 1, the record the run continues from), exact restart: the pairs of
+    ! frc_slots for find_new_record's first searches; a file without them leaves frc_restart_exact's rule alone
+    use scalars, only: forw_start
+    implicit none
+    integer(kind=4), intent(in) :: ncid, record, tindx
+    real(kind=8) :: v(1+frc_nsl*(frc_nky+2))
+    integer(kind=4) :: varid, ierr, k, j, b
+    if (tindx /= 1) return
+    frc_nrst = 0
+    if (forw_start /= 1) return
+    ierr = nf90_inq_varid(ncid, 'frc_slots', varid)
+    if (ierr /= nf90_noerr) then
+      if (mynode == 0) write(*,'(1x,A)') 'FRC_SLOTS: no forcing record pairs in the initial file: the first record'&
+      &//' searches as before'
+      return
+    endif
+    v = 0._8
+    ierr = nf90_get_var(ncid, varid, v, start=(/1,record/), count=(/size(v),1/))
+    if (ierr /= nf90_noerr) return
+    frc_nrst = max(0, min(frc_nsl, nint(v(1))))
+    do k = 1, frc_nrst
+      b = 1 + (k-1)*(frc_nky+2)
+      frc_nm_rst(k) = ''
+      do j = 1, frc_nky
+        frc_nm_rst(k)(j:j) = achar(nint(v(b+j)))
+      enddo
+      frc_t_rst(1,k) = v(b+frc_nky+1)
+      frc_t_rst(2,k) = v(b+frc_nky+2)
+    enddo
+    if (mynode == 0) write(*,'(1x,A,I4,A,I3)') 'FRC_SLOTS: forcing record pairs of', frc_nrst,&
+    &' variables read from the initial file (exact restart), record', record
+  end subroutine frc_rst_get  !]
+! ----------------------------------------------------------------------
   subroutine set_frc_data_1d(nc,var1d,obry,interp)  ![
     implicit none
 
@@ -1109,6 +1236,8 @@ contains
     real(kind=8)    :: cycle_length             ! cyclical data
     logical :: first                    ! first time call for this variable
     logical :: exact_rst                ! initial search of an exact restart (see frc_restart_exact)
+    logical :: rst_pair                 ! (SL_RST, fd12d) the restart file holds this variable's pair
+    real(kind=8)    :: rst_t2           ! (SL_RST, fd12d) and the time of its second record
 
     allow_miss = .false.
     if (present(allow_missing)) allow_miss = allow_missing
@@ -1117,6 +1246,8 @@ contains
     if (present(first_fill)) then
       if (first_fill) exact_rst = frc_restart_exact
     endif
+    rst_pair = .false. ; rst_t2 = 0._8
+    if (exact_rst) call frc_rst_pair(vname, rst_pair, rst_t2)    ! (SL_RST, fd12d)
 
     if (ifile==0) then                                             ! first time for this variable
       first = .true.
@@ -1171,6 +1302,13 @@ contains
           irec=irec+1
           vtime = frc_meta(islot)%tax(itax)%t(irec)
 
+          if (rst_pair) then                                       ! (SL_RST, fd12d) the restart file's pair
+            if (rst_t2 >= time) then                               ! (the first search returns the record before)
+              found_rec = vtime >= rst_t2
+            else                                                   ! past it: the continuous run's refresh
+              found_rec = vtime > time
+            endif
+          else
           found_rec = vtime>time                                   ! correct time
           if (vtime==time .and. exact_rst) then                   ! see frc_restart_exact
             if (.not. first) then
@@ -1178,6 +1316,7 @@ contains
             elseif (irec_old > 0) then                             ! an earlier record exists
               found_rec = .true.
             endif
+          endif
           endif
           if (.not. found_rec) then                                ! not yet
             irec_old = irec
@@ -1730,6 +1869,7 @@ contains
 
     nc%irec  = irec
     nc%ifile = ifile
+    call frc_slot_note(nc%vname, nc%times)   ! (SL_RST, fd12d) the pair held now, for the restart file
 
   end subroutine fill_frc_slice_aux !]
 ! ----------------------------------------------------------------------
@@ -1980,6 +2120,7 @@ contains
 
     nc%irec  = irec
     nc%ifile = ifile
+    call frc_slot_note(nc%vname, nc%times)   ! (SL_RST, fd12d) the pair held now, for the restart file
 
   end subroutine fill_frc_slice_aux3d !]
 ! ----------------------------------------------------------------------
@@ -2121,6 +2262,7 @@ contains
 
     nc%irec  = irec
     nc%ifile = ifile
+    call frc_slot_note(nc%vname, nc%times)   ! (SL_RST, fd12d) the pair held now, for the restart file
 
   end subroutine fill_frc_slice_surf !]
 ! ----------------------------------------------------------------------
