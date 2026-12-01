@@ -208,6 +208,7 @@ module roms_read_write
   integer(kind=4) :: frc_nnow = 0, frc_nrst = 0                  ! pairs noted now, pairs read from the file
   character(len=frc_nky) :: frc_nm_now(frc_nsl) = '', frc_nm_rst(frc_nsl) = ''
   real(kind=8) :: frc_t_now(2,frc_nsl) = 0._8, frc_t_rst(2,frc_nsl) = 0._8
+  logical :: frc_cap_warned = .false.                            ! the warning that the table is full was printed
   public :: frc_rst_def, frc_rst_wrt_scal, frc_rst_get
 
   ! Forcing-file metadata cache of find_new_record. The record search used to
@@ -711,7 +712,15 @@ contains
       if (frc_nm_now(k) == vn) exit
     enddo
     if (k > frc_nnow) then
-      if (frc_nnow >= frc_nsl) return              ! (more variables than the table holds: this one is not kept)
+      if (frc_nnow >= frc_nsl) then                ! more variables than the table holds: this one is not kept
+        if (.not. frc_cap_warned) then
+          if (mynode == 0) write(*,'(1x,A,I0,3A)') 'FRC_SLOTS WARNING: more than ', frc_nsl,&
+          &  ' time-interpolated forcing variables; ''', trim(vn), ''' and any later ones are not kept'&
+          &//' in the restart file, so an exact restart may not be bit for bit for them'
+          frc_cap_warned = .true.
+        endif
+        return
+      endif
       frc_nnow = frc_nnow + 1
       k = frc_nnow
       frc_nm_now(k) = vn
