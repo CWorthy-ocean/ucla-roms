@@ -27,6 +27,11 @@ ignore = []
 issue_format = "`#{issue} <https://github.com/CWorthy-ocean/ucla-roms/pull/{issue}>`_"
 
 [[tool.towncrier.type]]
+directory = "upgrade"
+name = "Upgrading"
+showcontent = true
+
+[[tool.towncrier.type]]
 directory = "breaking"
 name = "Breaking Changes"
 showcontent = true
