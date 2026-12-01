@@ -18,7 +18,7 @@ module basic_output
   &dn_yr, dn_yv, dn_zr, dn_zw,&
   &avg_output, create_file, sec2date, output_root_name,&
   &refdatestr, put_global_atts, append_date_node, def_avg_window_times
-  use roms_read_write, only: frc_rst_def, frc_rst_wrt_scal
+  use roms_read_write, only: frc_rst_def, frc_rst_wrt_scal, frc_slots_merge
   use sponge_tune, only:  wrt_rst_ub, apply_sponge_tune
   use calc_pflx_mod, only: wrt_rst_diag_slow, calc_pflx
   use implicit_fs_mod, only: fs_rst_def, fs_rst_wrt, fs_rst_wrt_scal
@@ -845,6 +845,8 @@ contains                  !]
     real(kind=8),save              :: output_time_rst=0                    ! time since last output
     logical,save           :: first_step=.true.
     integer(kind=4)                :: tile, ierr, i, j, k
+
+    call frc_slots_merge     ! every rank: the forcing record pairs of all ranks, for frc_rst_wrt_scal
 
 #ifdef PARALLEL_IO
     if (rec_rst==2) then
