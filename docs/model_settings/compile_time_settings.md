@@ -9,7 +9,7 @@ The biogeochemical (BGC) model, MARBL, is a build option: build with `make MARBL
 
 ### Parallel I/O
 
-Parallel I/O is a build option: build with `make PIO=yes` (the default is `PIO=no`) and keep `parallel_io = .true.`, its default, in [`PIO_SETTINGS`](runtime_settings.md#pio_settings); a build without PIO needs `parallel_io = .false.`. With PIO, ROMS reads and writes NetCDF files with the ParallelIO library: input files are read whole, so skip `partit`, and output is written to joined files, so skip `ncjoin` (particle output is the exception: it stays one file per rank). Write input files in a classic NetCDF format (for example `NETCDF3_64BIT_OFFSET`): PIO reads input through PnetCDF, which cannot read NetCDF-4 files. Building needs `PIO_ROOT` and `PNETCDFHOME` (see [Installing ParallelIO](../installation/dependencies.md#installing-parallelio)).
+Parallel I/O is a build option: build with `make PIO=yes` (the default is `PIO=no`). `parallel_io` in [`PIO_SETTINGS`](runtime_settings.md#pio_settings) defaults to the build's value and can be left out; a value set there must match the build. With PIO, ROMS reads and writes NetCDF files with the ParallelIO library: input files are read whole, so skip `partit`, and output is written to joined files, so skip `ncjoin` (particle output is the exception: it stays one file per rank). Write input files in a classic NetCDF format (for example `NETCDF3_64BIT_OFFSET`): PIO reads input through PnetCDF, which cannot read NetCDF-4 files. Building needs `PIO_ROOT` and `PNETCDFHOME` (see [Installing ParallelIO](../installation/dependencies.md#installing-parallelio)).
 
 ### Converting a case that has a cppdefs.opt
 
@@ -107,7 +107,7 @@ These keys are namelist settings now (or build options). The converter writes ea
 | `SALINITY` | `salinity` in [`PARAM_SETTINGS`](runtime_settings.md#param_settings) (default `.true.`; `.false.` for a temperature-only case). In a case's own `ana_*.h`, write `if (salinity)` where it had `#ifdef SALINITY` |
 | `MPI_MASKING` | `mpi_masking` in [`PARAM_SETTINGS`](runtime_settings.md#param_settings) (default `.false.`); needs `parallel_io = .true.` |
 | `MARBL` | The build option `make MARBL=yes`, and `use_marbl` in [`MARBL_BIOGEOCHEMISTRY_SETTINGS`](runtime_settings.md#marbl_biogeochemistry_settings) (default `.false.`) |
-| `PARALLEL_IO` | The build option `make PIO=yes`, and `parallel_io` in [`PIO_SETTINGS`](runtime_settings.md#pio_settings) (default `.true.`; `.false.` in a build without PIO) |
+| `PARALLEL_IO` | The build option `make PIO=yes`, and `parallel_io` in [`PIO_SETTINGS`](runtime_settings.md#pio_settings) (default: the build's) |
 | `ADV_ISONEUTRAL` | `adv_isoneutral` in [`NUMERICS_SETTINGS`](runtime_settings.md#numerics_settings) (default `.false.`) |
 | `UPSTREAM_TS_LAND_CURV` | `upstream_ts_land_curv` in [`NUMERICS_SETTINGS`](runtime_settings.md#numerics_settings) (default `.false.`) |
 | `PARABOLIC_SPLINES` | `parabolic_splines` in [`NUMERICS_SETTINGS`](runtime_settings.md#numerics_settings) (default `.false.`) |

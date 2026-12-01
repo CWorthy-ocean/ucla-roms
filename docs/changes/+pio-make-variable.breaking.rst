@@ -1,5 +1,2 @@
-Parallel I/O is now the build option ``make PIO=yes`` (the default is ``PIO=no``) instead of the CPP key ``PARALLEL_IO``. The new namelist key ``parallel_io`` in ``PIO_SETTINGS``, a group now read in every build, must match the build: ``.true.``, its default, with ``make PIO=yes``, and ``.false.`` without PIO; ROMS stops otherwise. So:
-
-- **Every case built without PIO must add** ``parallel_io = .false.`` **to** ``PIO_SETTINGS``. The template and the Iceland examples do.
-- A case that used ``PARALLEL_IO`` builds with ``make PIO=yes``; its namelist needs nothing more, as ``parallel_io`` defaults to ``.true.``.
+Parallel I/O is now the build option ``make PIO=yes`` (the default is ``PIO=no``) instead of the CPP key ``PARALLEL_IO``. The new namelist key ``parallel_io`` in ``PIO_SETTINGS``, a group now read in every build, says which files the run reads and writes: joined files (``.true.``) need ``make PIO=yes``, and files with one piece per rank (``.false.``) a build without PIO. Its default is the build's, so a namelist can leave it out; ROMS stops when a value set there does not match the build.
 - ``mpi_masking = .true.`` needs ``parallel_io = .true.``.
