@@ -20,9 +20,11 @@ By default the case is one of release 0.16.0 or earlier, on which every key deci
 key missing from cppdefs.opt meant "off". A case set up on a later ROMS, between 0.16.0 and
 #521, had some keys converted already: give that ROMS with --since, as a ucla-roms pull
 request number (#513) or a commit, and only the keys converted after it are converted (the
-table PRS below lists, for each pull request, the keys it converted or retired). A commit
-that is not in the table is placed by git ancestry when the converter runs in a ucla-roms
-checkout. Without --since, a namelist that already holds settings that replaced keys stops
+table PRS below lists, for each pull request, the keys it converted or retired). Every
+commit of main between 0.16.0 and #521 is in the table; another commit is placed by git
+ancestry when the converter runs in a ucla-roms checkout, and must come after #521 (or
+before 0.16.0): one from a pull-request branch is refused, and a pull request number asked
+for instead. Without --since, a namelist that already holds settings that replaced keys stops
 the conversion, asking for --since; so does a key defined that ROMS no longer accepted on
 the --since version. When nothing is left to convert, the converter says that cppdefs.opt
 can be deleted. A case of the dev branch, which had the key IMEX_IGW (never in a release),
@@ -358,24 +360,21 @@ PRS = {
          ("CURVGRID", "SPHERICAL", "UV_ADV", "UV_COR")),
         (520, "957f0237e9e47a2865c1b633a11daec26c160e93",
          ("MASKING",)),
-        # Phase D, the twin of main's #521 for dev, which removes cppdefs.opt itself: not merged
-        # when this table was written, so it has neither a number nor a commit here. --since 521
-        # names it (as on main); a case set up after it has no cppdefs.opt.
-        (None, None, ("NEUMANN_UV",)),
+        # The twin of main's #521, which removed cppdefs.opt itself: --since 521 names it too
+        # (as on main); a case set up after it has no cppdefs.opt.
+        (523, "cf3bf5917b2f60e5818b3ef7c78c052555bd04c5", ("NEUMANN_UV",)),
     ),
 }
 BRANCH = "dev"
-# The branch's pull request that is not merged yet (no number or commit in the table) and the
-# main pull request whose number names it in --since
-PENDING_TWIN = {"dev": 521}
+# main's pull request that removed cppdefs.opt, whose number names the branch's twin in --since
+MAIN_TWIN = {"dev": (521, 523)}
 
 Since = namedtuple("Since", "label pos given")   # pos: index into PRS[BRANCH]; -1 is 0.16.0
 
 
 def pr_label(i):
     """How the report names the table's entry i."""
-    n = PRS[BRANCH][i][0]
-    return f"#{n}" if n is not None else f"the {BRANCH} twin of #{PENDING_TWIN[BRANCH]} (not merged yet)"
+    return f"#{PRS[BRANCH][i][0]}"
 
 
 def key_pr():
@@ -406,11 +405,12 @@ def resolve_since(value, repo=None):
         for i, (num, _, _) in enumerate(table):
             if num == n:
                 return Since(f"#{n}", i, True), None
-        if PENDING_TWIN.get(BRANCH) == n:
-            i = next(i for i, t in enumerate(table) if t[0] is None)
-            return Since(pr_label(i), i, True), None
+        main_n, twin = MAIN_TWIN.get(BRANCH, (None, None))
+        if n == main_n:
+            i = next(i for i, t in enumerate(table) if t[0] == twin)
+            return Since(f"#{twin} (the {BRANCH} twin of #{main_n})", i, True), None
         return None, (f"--since {value}: #{n} is not a pull request of ucla-roms {BRANCH} since 0.16.0 that "
-                      f"this converter knows ({', '.join('#' + str(t[0]) for t in table if t[0])}); give "
+                      f"this converter knows ({', '.join('#' + str(t[0]) for t in table)}); give "
                       "the commit your case was set up on instead")
     if not re.fullmatch(r"[0-9a-fA-F]{7,40}", v):
         return None, (f"--since {value}: give 0.16.0, a pull request number such as #513, or a "
@@ -419,7 +419,7 @@ def resolve_since(value, repo=None):
     if RELEASE_0_16_0[1].startswith(sha):
         return Since("release 0.16.0", -1, True), None
     for i, (num, commit, _) in enumerate(table):
-        if commit and commit.startswith(sha):
+        if commit.startswith(sha):
             return Since(f"#{num} ({commit[:8]})", i, True), None
     # A commit not in the table: place it by ancestry in a ucla-roms checkout
     ask = (f"--since {value}: commit {sha[:12]} is not in this converter's table of ucla-roms {BRANCH} "
@@ -435,15 +435,30 @@ def resolve_since(value, repo=None):
     def ancestor(a, b):
         q = _git(repo, "merge-base", "--is-ancestor", a, b)
         return q is not None and q.returncode == 0
-    if not ancestor(RELEASE_0_16_0[1], full):
-        if ancestor(full, RELEASE_0_16_0[1]):
-            return Since(f"{full[:8]} (before 0.16.0)", -1, True), None
-        return None, ask + f" (it is not on ucla-roms {BRANCH} after 0.16.0); give the number of the last " \
-                           "pull request your case's ROMS included instead"
+    # Where the branch's table starts: the parent of its first pull request (0.16.0 on main;
+    # dev's history does not contain 0.16.0)
+    start = table[0][1] + "^"
+    start_label = "0.16.0" if BRANCH == "main" else f"#{table[0][0]}'s base"
+    if ancestor(full, start):
+        return Since(f"{full[:8]} (before {start_label})", -1, True), None
+    if not ancestor(start, full):
+        return None, ask + f" (it is not on ucla-roms {BRANCH} after {start_label}); give the number of the " \
+                           "last pull request your case's ROMS included instead"
     pos = -1
     for i, (_, commit, _) in enumerate(table):
-        if commit and ancestor(commit, full):
+        if ancestor(commit, full):
             pos = i
+    if pos < len(table) - 1:
+        # Every commit of the branch from 0.16.0 to the last pull request of the table is in
+        # the table (squash merges), so this one is from a pull-request branch: its own pull
+        # request's keys may already have become settings, which placing it after its base
+        # would miss.
+        after = f"#{table[pos][0]}" if pos >= 0 else start_label
+        return None, (f"--since {value}: commit {full[:12]} is not on ucla-roms {BRANCH}: it comes after "
+                      f"{after} on a pull-request branch, where some keys of that pull request may "
+                      "already have been settings. Give a pull request number instead: the one whose "
+                      "branch the case's ROMS was built from if it had that pull request's changes, "
+                      f"else {after}")
     label = f"{full[:8]} (after #{table[pos][0]})" if pos >= 0 else f"{full[:8]} (after 0.16.0)"
     return Since(label, pos, True), None
 
@@ -516,6 +531,7 @@ def read_cppdefs(path, warn):
 
     def read(p, depth=0):
         text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), p.read_text(), flags=re.S)
+        text = re.sub(r"\\[ \t]*\n", " ", text)   # a directive continued with \ on the next line
         stack = []   # [taking, already_taken] per open #if
         for raw in text.splitlines():
             m = _DIRECTIVE.match(raw)
@@ -586,7 +602,7 @@ class Result:
 
     def __init__(self):
         self.settings = {}        # group -> name -> value
-        self.remove = {}          # group -> old names to drop
+        self.rename = {}          # group -> {old name: new name} of renamed switches
         self.build_options = []
         self.lines = []           # report
         self.errors = []
@@ -639,6 +655,20 @@ def convert(defined, nml, since=None):
         on = key in keys
         r.set(s.group, s.name, on)
         say(key, f"{'defined' if on else 'not defined'}: {s.group.upper()} {s.name} = {_fmt(on)}")
+    if "LMD_CONVEC" in active and "LMD_CONVEC" in keys and not {"LMD_MIXING", "LMD_RIMIX"} <= keys:
+        # lmd_vmix added the convective mixing where the Richardson number of LMD_RIMIX was
+        # negative: without LMD_MIXING it never ran, and without LMD_RIMIX that number was
+        # never computed. ROMS now stops on lmd_convec without lmd_mixing and lmd_rimix.
+        r.set("vertical_mixing_settings", "lmd_convec", False)
+        if "LMD_MIXING" in keys:
+            r.warnings.append("LMD_CONVEC was defined with LMD_MIXING but without LMD_RIMIX: the old build "
+                              "tested a Richardson number it never computed, so its effect is undefined. "
+                              "lmd_convec = .false. here; set lmd_rimix and lmd_convec to .true. to keep "
+                              "convective mixing")
+            say("LMD_CONVEC", "defined without LMD_RIMIX: VERTICAL_MIXING_SETTINGS lmd_convec = .false.")
+        else:
+            say("LMD_CONVEC", "defined without LMD_MIXING, so it had no effect: VERTICAL_MIXING_SETTINGS "
+                "lmd_convec = .false.")
     for key, s in MARBL_SWITCHES.items():
         if not marbl or key not in active:
             continue
@@ -649,12 +679,14 @@ def convert(defined, nml, since=None):
         if key not in active:
             continue
         if key in keys:
+            olds = dict(zip(p.names, p.old_names))
             for name in p.names:
                 value = _nml_get(nml, p.group, name)
-                for old in p.old_names:
-                    if value is None and _nml_get(nml, p.group, old) is not None:
+                old = olds.get(name)
+                if old is not None and _nml_get(nml, p.group, old) is not None:
+                    r.rename.setdefault(p.group, {})[old] = name   # dropped if name is set too
+                    if value is None:
                         value = _nml_get(nml, p.group, old)
-                        r.remove.setdefault(p.group, []).append(old)
                         say(key, f"{p.group.upper()} {old} is now named {name}")
                 if value is None:
                     say(key, f"defined: the namelist does not set {p.group.upper()} {name}, whose "
@@ -667,9 +699,9 @@ def convert(defined, nml, since=None):
         else:
             for name in p.names:
                 r.set(p.group, name, False)
-            for old in p.old_names:
+            for old, name in zip(p.old_names, p.names):
                 if _nml_get(nml, p.group, old) is not None:
-                    r.remove.setdefault(p.group, []).append(old)
+                    r.rename.setdefault(p.group, {})[old] = name
             say(key, f"not defined: {p.group.upper()} {' and '.join(n + ' = .false.' for n in p.names)}")
     for key, b in BUILD_OPTIONS.items():
         if key not in active:
@@ -693,18 +725,36 @@ def convert(defined, nml, since=None):
         r.warnings.append("eos = 'linear' needs the group LIN_RHO_EOS_SETTINGS (Tcoef, T0, Scoef, S0), "
                           "which the namelist does not have")
 
-    # The surface forcing
-    ana = [] if "BULK_FRC" not in active else sorted(k for k in ("ANA_SMFLUX", "ANA_STFLUX", "ANA_SSFLUX", "ANA_SRFLUX") if k in keys)
-    if ana:
-        frc = "none"
-        if len(ana) < 4:
-            r.warnings.append(f"only {', '.join(ana)} of the four ANA_*FLUX keys were defined: "
-                              "surf_frc_type = 'none' sets all surface fluxes to zero")
-    elif "BULK_FRC" in keys:
-        frc = "bulk"
-    else:
-        frc = "flux"
+    # The surface forcing, as set_forces.F90 of 0.16.0 chose it. With BULK_FRC, set_bulk_frc
+    # computed every flux each step, over what ANA_SMFLUX and ANA_SRFLUX had set, and
+    # ANA_STFLUX and ANA_SSFLUX were not used. Without BULK_FRC, ANA_SMFLUX skipped
+    # set_flux_frc, so every flux was zero (the analytical ones, and the others never set).
+    # Without either, set_flux_frc read the fluxes from the forcing files, and then
+    # ANA_STFLUX zeroed the heat flux and ANA_SRFLUX (with LMD_KPP) the shortwave radiation;
+    # ANA_SSFLUX zeroed a salt flux that set_flux_frc left at zero (it applied E-P as swflx).
     if "BULK_FRC" in active:
+        ana = [k for k in ("ANA_SMFLUX", "ANA_STFLUX", "ANA_SSFLUX", "ANA_SRFLUX") if k in keys]
+        if "BULK_FRC" in keys:
+            frc = "bulk"
+            if ana:
+                say(", ".join(ana), "defined with BULK_FRC, so it had no effect: the bulk formulae set every "
+                    "surface flux")
+        elif "ANA_SMFLUX" in keys:
+            frc = "none"
+        else:
+            frc = "flux"
+            partial = [k for k in ("ANA_STFLUX", "ANA_SRFLUX") if k in keys
+                       and (k != "ANA_SRFLUX" or "LMD_KPP" in keys)]
+            if partial:
+                zeroed = " and ".join({"ANA_STFLUX": "the heat flux", "ANA_SRFLUX": "the shortwave radiation"}[k]
+                                      for k in partial)
+                r.errors.append(f"{' and '.join(partial)} without BULK_FRC and ANA_SMFLUX: the old build read "
+                                f"the surface fluxes from the forcing files and then set {zeroed} to zero. No "
+                                "surf_frc_type does that: use 'flux' with forcing files whose fields are zero "
+                                "there, or 'none' (all fluxes zero)")
+            idle = [k for k in ana if k not in partial]
+            if idle:
+                say(", ".join(idle), "defined without BULK_FRC and ANA_SMFLUX, so it had no effect")
         r.set("surf_frc_settings", "surf_frc_type", frc)
         say("BULK_FRC, ANA_*FLUX", f"SURF_FRC_SETTINGS surf_frc_type = '{frc}'")
 
@@ -716,7 +766,7 @@ def convert(defined, nml, since=None):
     m3 = "orlanski" if "OBC_M3ORLANSKI" in keys else "gradient"
     tt = "orlanski" if "OBC_TORLANSKI" in keys else "gradient"
     if obc and "OBC_RAD_NORMAL" in keys and "OBC_RAD_NPO" in keys:
-        r.errors.append("OBC_RAD_NORMAL and OBC_RAD_NPO are both defined; choose one obc_rad")
+        say("OBC_RAD_NPO", "defined with OBC_RAD_NORMAL, so it had no effect (OBC_RAD_NORMAL decided)")
     rad = "normal" if "OBC_RAD_NORMAL" in keys else "npo" if "OBC_RAD_NPO" in keys else "oblique"
     for name, value in (("obc_m2", m2), ("obc_m3", m3), ("obc_t", tt), ("obc_rad", rad)):
         if obc:
@@ -736,7 +786,7 @@ def convert(defined, nml, since=None):
         pass
     elif "UV_VIS2" not in keys:
         r.set("lateral_visc_settings", "visc2", 0.0)
-        say("UV_VIS2", "not defined: LATERAL_VISC_SETTINGS visc2 = 0.0 (the boundary sponge still acts)")
+        say("UV_VIS2", "not defined: LATERAL_VISC_SETTINGS visc2 = 0.0")
     else:
         say("UV_VIS2", "defined: LATERAL_VISC_SETTINGS visc2 as the namelist has it")
     if "TS_DIF2" not in active:
@@ -748,9 +798,30 @@ def convert(defined, nml, since=None):
         else:
             n = len(tnu2) if isinstance(tnu2, list) else 1
             r.set("tracer_diff2", "tnu2", [0.0] * n if n > 1 else 0.0)
-            say("TS_DIF2", "not defined: TRACER_DIFF2 tnu2 = 0 for every tracer (the boundary sponge still acts)")
+            say("TS_DIF2", "not defined: TRACER_DIFF2 tnu2 = 0 for every tracer")
     else:
         say("TS_DIF2", "defined: TRACER_DIFF2 tnu2 as the namelist has it")
+
+    # The boundary sponge: 0.16.0 added it to the viscosity only with UV_VIS2, and to the
+    # tracer diffusivity only with TS_DIF2 (set_nudgcof_mod.F90); now it adds to both
+    if "SPONGE" in active and "SPONGE" in keys:
+        vis, dif = "UV_VIS2" in keys, "TS_DIF2" in keys
+        if not (vis or dif):
+            r.set("v_sponge_settings", "use_boundary_sponge", False)
+            say("SPONGE", "defined without UV_VIS2 and TS_DIF2, so it had no effect: V_SPONGE_SETTINGS "
+                "use_boundary_sponge = .false.")
+        elif not vis:
+            v = _nml_get(nml, "v_sponge_settings", "v_sponge") or 0.0
+            vt = _nml_get(nml, "v_sponge_settings", "v_sponge_trc")
+            trc = float(v if vt is None or vt < 0 else vt)   # a negative v_sponge_trc meant v_sponge
+            r.set("v_sponge_settings", "v_sponge", 0.0)
+            r.set("v_sponge_settings", "v_sponge_trc", trc)
+            say("SPONGE", f"defined without UV_VIS2, so it acted on the tracers only: V_SPONGE_SETTINGS "
+                f"v_sponge = 0.0, v_sponge_trc = {trc}")
+        elif not dif:
+            r.set("v_sponge_settings", "v_sponge_trc", 0.0)
+            say("SPONGE", "defined without TS_DIF2, so it acted on the momentum only: V_SPONGE_SETTINGS "
+                "v_sponge_trc = 0.0")
 
     # CDR_LITE tracers
     if "CDR_LITE" not in active:
@@ -812,6 +883,7 @@ def convert(defined, nml, since=None):
     # has none of the keys every case had then
     old_names = ({(p.group, n) for p in PARTNERS.values() for n in p.names}
                  | {("lateral_visc_settings", "visc2"), ("tracer_diff2", "tnu2"),
+                    ("v_sponge_settings", "v_sponge"), ("v_sponge_settings", "v_sponge_trc"),
                     ("param_settings", "nt_cdr_oae"), ("param_settings", "nt_cdr_dor"),
                     ("bgc_settings", "wrt_bgc_dia_his"), ("bgc_settings", "wrt_bgc_dia_avg"),
                     ("imex_igw_settings", "imex_igw")})
@@ -853,22 +925,145 @@ def convert(defined, nml, since=None):
     return r
 
 
+def _split_comment(line):
+    """A namelist line as (code, comment): the comment starts at a ! outside quotes."""
+    quote = None
+    for i, c in enumerate(line):
+        if quote:
+            if c == quote:
+                quote = None
+        elif c in "'\"":
+            quote = c
+        elif c == "!":
+            return line[:i], line[i:]
+    return line, ""
+
+
+def _group_lines(lines, group):
+    """The indices of the lines of the namelist group `group` (from its &group line to the
+    line that ends it with /), or None."""
+    start = None
+    for i, line in enumerate(lines):
+        code, _ = _split_comment(line)
+        if start is None:
+            m = re.match(r"\s*&" + re.escape(group) + r"\b", code, re.I)
+            if not m:
+                continue
+            start, code = i, code[m.end():]
+        quote = None
+        for c in code:
+            if quote:
+                if c == quote:
+                    quote = None
+            elif c in "'\"":
+                quote = c
+            elif c == "/":
+                return range(start, i + 1)
+    return None
+
+
+_ASSIGNED = re.compile(r"\b([A-Za-z_]\w*)\s*(?:\([^)]*\))?\s*=")
+
+
+def _edit_text(text, result):
+    """The renames, and the array-valued settings, done on the namelist text. f90nml.patch
+    cannot do either: it has no rename, and it writes an array over a repeat count
+    (37*0.0) as 0.0*0.0. Returns the new text and the settings left for f90nml.patch."""
+    lines = text.splitlines(keepends=True)
+    left = {g: dict(v) for g, v in result.settings.items()}
+    for group, renames in result.rename.items():
+        rows = _group_lines(lines, group)
+        if rows is None:
+            continue
+        assigned = {m.lower() for i in rows for m in _ASSIGNED.findall(_split_comment(lines[i])[0])}
+        for old, new in renames.items():
+            item = re.compile(r"\b" + re.escape(old) + r"(\s*=)", re.I)
+            for i in rows:
+                code, comment = _split_comment(lines[i])
+                if not item.search(code):
+                    continue
+                if new.lower() not in assigned:   # rename the item; f90nml.patch then sets it
+                    code = item.sub(lambda m: new + m.group(1), code, count=1)
+                    assigned.add(new.lower())
+                else:   # the new name is there already: drop the old item (a logical value)
+                    code = re.sub(r"\b" + re.escape(old) + r"\s*=\s*[^\s,/]+\s*,?[ \t]*", "", code,
+                                  count=1, flags=re.I)
+                    if not code.strip() and not comment.strip():
+                        lines[i] = ""
+                        continue
+                    if not code.strip():   # keep the comment on a line of its own
+                        code = re.match(r"\s*", lines[i]).group(0).rstrip("\n")
+                lines[i] = code + comment
+    for group, values in result.settings.items():
+        for name, value in values.items():
+            if not isinstance(value, list):
+                continue
+            rows = _group_lines(lines, group)
+            if rows is None:
+                continue
+            first = None
+            target = re.compile(r"^(\s*)" + re.escape(name) + r"\s*(\([^)]*\))?\s*=", re.I)
+            for i in rows:
+                code, comment = _split_comment(lines[i])
+                m = target.match(code)
+                if not m:
+                    continue
+                eol = "\n" if lines[i].endswith("\n") else ""
+                if first is None:
+                    first = i
+                    new = (f"{len(value)}*{_fmt(value[0])}" if len(value) > 1 and len(set(value)) == 1
+                           else _fmt(value))
+                    lines[i] = f"{m.group(1)}{name} = {new}" + (" " + comment.rstrip("\n") if comment else "") + eol
+                else:   # another element assignment of the same array
+                    lines[i] = (m.group(1) + comment.rstrip("\n") + eol) if comment.strip() else ""
+                # its continuation lines: values only, up to the next name =, a /, or a blank line
+                for j in range(i + 1, rows[-1] + 1):
+                    c, com = _split_comment(lines[j])
+                    if not c.strip() or "=" in c or "/" in c:
+                        break
+                    lines[j] = (re.match(r"\s*", c).group(0) + com) if com.strip() else ""
+            if first is not None:
+                del left[group][name]
+    return "".join(lines), {g: v for g, v in left.items() if v}
+
+
+def _same(a, b):
+    if isinstance(a, list) or isinstance(b, list):
+        a, b = (a if isinstance(a, list) else [a]), (b if isinstance(b, list) else [b])
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    if isinstance(a, str) and isinstance(b, str):
+        return a.strip().lower() == b.strip().lower()
+    return a == b
+
+
 def write_namelist(src, dst, result):
-    """Patch `src` with the result's settings into `dst`, keeping comments and layout, and
-    drop the old names of renamed switches."""
+    """Write `src` with the result's settings into `dst`, keeping comments and layout, with
+    renamed switches under their new names. Returns the problems found when reading `dst`
+    back: a setting that did not come out as converted, or an old name left behind."""
     try:
         import f90nml
     except ImportError:
         sys.exit("convert_cppdefs.py needs the Python package f90nml (conda install -c conda-forge f90nml)")
-    f90nml.patch(str(src), result.settings, str(dst))
-    if result.remove:
-        text = dst.read_text()
-        for group, names in result.remove.items():
-            for name in names:
-                pat = re.compile(r"(?ims)(^\s*&" + re.escape(group) + r"\b.*?)(^\s*" + re.escape(name)
-                                 + r"\s*=[^\n]*\n)(.*?^\s*/)")
-                text = pat.sub(lambda m: m.group(1) + m.group(3), text, count=1)
-        dst.write_text(text)
+    import io
+    text, patch = _edit_text(src.read_text(), result)
+    out = io.StringIO()
+    f90nml.patch(io.StringIO(text), patch, out)
+    dst.write_text(out.getvalue())
+    try:
+        new = f90nml.read(str(dst))
+    except Exception as e:   # f90nml raises assertion and value errors on bad input
+        return [f"{dst} cannot be read back as a namelist ({type(e).__name__}: {e})"]
+    problems = []
+    for group, values in result.settings.items():
+        for name, value in values.items():
+            got = _nml_get(new, group, name)
+            if not _same(got, value):
+                problems.append(f"{dst}: {group.upper()} {name} came out as {got!r}, not {_fmt(value)}")
+    for group, renames in result.rename.items():
+        for old in renames:
+            if _nml_get(new, group, old) is not None:
+                problems.append(f"{dst}: {group.upper()} {old} is still there, and ROMS no longer reads it")
+    return problems
 
 
 # ---------------------------------------------------------------------------------------
@@ -911,6 +1106,10 @@ def check_case(case_dir):
     mk = case_dir / "Makedefs.inc"
     if mk.is_file():
         for n, line in enumerate(mk.read_text(errors="replace").splitlines(), 1):
+            if "cppdefs.opt" in re.split(r"(?<!\\)#", line)[0]:   # make comments; \# is no comment
+                problems.append(f"Makedefs.inc:{n}: the case's Makedefs.inc reads cppdefs.opt, so it is from "
+                                "an older ROMS (the build options are make MARBL=yes and PIO=yes now): start "
+                                "again from $(ROMS_ROOT)/src/Makedefs.inc and make your changes there")
             for name in re.findall(r"-D\s*([A-Za-z_]\w*)", line.split("#")[0]):
                 if name in FORMER_KEYS:
                     problems.append(f"Makedefs.inc:{n}: -D{name}: {name} is not a cpp key now: "
@@ -983,12 +1182,18 @@ def main(argv=None):
     if result.errors and not a.force:
         print("No namelist written: fix the errors above, or give --force.", file=sys.stderr)
         return 1
-    if not result.settings and not result.remove and not result.errors:
+    if not result.settings and not result.rename and not result.errors:
         print(f"Nothing to convert: no key of {a.cppdefs} still decided anything on {since.label if since else 'release 0.16.0'}, so the "
               "namelist needs no change. Delete cppdefs.opt from the case directory.")
         return 0
-    write_namelist(a.namelist, out, result)
+    problems = write_namelist(a.namelist, out, result)
     print(f"Wrote {out}.")
+    for p in problems:
+        print(f"ERROR: {p}", file=sys.stderr)
+    if problems:
+        print("The new namelist did not come out as converted: please report this, with the case's "
+              "cppdefs.opt and namelist, at https://github.com/CWorthy-ocean/ucla-roms/issues", file=sys.stderr)
+        return 1
     opts = " ".join(result.build_options)
     print(f"Build with: make{(' ' + opts) if opts else ''}   (and delete cppdefs.opt from the case directory)")
     return 1 if result.errors else 0
