@@ -541,7 +541,9 @@ contains
     use step2d_mod, only: step2d
     use step3d_t_mod, only: step3d_t
     use bgc_subcycle_mod, only: bgc_physics_subcycle, bgcsub_accumulate, bgcsub_step
-    use sl_adv_mod, only: sl_adv, sl_adv_weights, sl_ts_prep, sl_uv_carry_in, sl_cfallback
+    use sl_adv_mod, only: sl_adv, sl_adv_weights, sl_ts_prep, sl_uv_carry_in, sl_cfallback, sl_filter
+    use sl_adv_mod, only: sl_box_hook   ! (SL_VSTEP) box dump
+    use sl_adv_mod, only: sl_ctr, sl_ctr_keep, sl_ctr_swap, sl_ctr_guard   ! (SL_FIXA) fix A
     use step3d_uv_mod, only: step3d_uv1, step3d_uv2
     use visc3d_mod, only: visc3d => visc3d_s
     use scalars, only: visc_on, diff_on
@@ -579,6 +581,7 @@ contains
     call reg_tic(rg_hkeep)
     if (imex_on) call imex_begin_step   ! IMEX weights of this step; n-1 stores on the first
     call reg_toc(rg_hkeep)
+    call sl_box_hook(1)           ! (SL_VSTEP) box dump: u, v (nstp)
 
     ! Interpolate forcing data to model time n+1/2
     ! get_frc (both versions work with tdays, adding 0.5*dt)
@@ -636,6 +639,7 @@ contains
     call reg_tic(rg_pre_step3d)
     call pre_step3d(0)  ! u is m/s here
     call reg_toc(rg_pre_step3d)
+    call sl_box_hook(8)           ! (SL_OBC) box dump: the predictor's u, v, T, S (nnew = n+1/2)
 
     !! nnew ==n+1/2
 
@@ -651,6 +655,7 @@ contains
     !! nnew = n+1
     !! nrhs = n+1/2
     if (sl_adv) call sl_cfallback   ! swept-volume advection: near-degenerate cells with the corrector transport
+    call sl_box_hook(9)             ! (SL_OBC) box dump: the predictor-stage transports and weights
     call omega
     call reg_toc(rg_huv1_omega)
 
@@ -707,7 +712,10 @@ contains
     call reg_toc(rg_prsgrd)
     call reg_tic(rg_uv1_visc)
     if (sl_adv) call sl_ts_prep   ! swept-volume advection: T, S increments, X's swept change
+    if (sl_adv .and. sl_ctr /= 0) call sl_ctr_keep   ! (SL_FIXA) keep the transports the solve reads
+    call sl_box_hook(2)           ! (SL_VSTEP) box dump: the key's cz, Hz
     call step3d_uv1(0)  ! update u/v(nnew) with dt*ru/rv
+    call sl_box_hook(10)          ! (SL_OBC) box dump: u, v (nnew) and ru, rv after step3d_uv1
 
     if (visc_on) call visc3d
     if (imex_on .and. imex_corr_bt == 3) then
@@ -739,9 +747,12 @@ contains
       call reg_toc(rg_step2d)
       if (fs_srcdiag) call fs_src_diag
       call reg_tic(rg_uv1_visc)
+      call sl_box_hook(3)                          ! (SL_VSTEP) box dump: keep u, v (nnew)
       call reg_tic(rg_imex_p1)
       call imex_solve_stage(imex_stage_corr)       ! pass 1
       call reg_toc(rg_imex_p1)
+      call sl_box_hook(4)                          ! (SL_VSTEP) box dump: before, after, the correction
+      call sl_box_hook(5)                          ! (SL_VSTEP) box dump: after the solve
       call reg_toc(rg_uv1_visc)
     else
     ! imex_mix_split = 2: the corrector's elliptic correction after visc3d, so
@@ -749,7 +760,12 @@ contains
     ! viscous increment (visc3d's split Laplacian of the explicit state);
     ! otherwise step3d_uv1 has made it (no-op when the solver is off)
     if (imex_on) then
-      if (imex_mix_split == 2) call imex_solve_stage(imex_stage_corr)
+      if (imex_mix_split == 2) then
+        call sl_box_hook(3)                        ! (SL_VSTEP) box dump: keep u, v (nnew)
+        call imex_solve_stage(imex_stage_corr)
+        call sl_box_hook(4)                        ! (SL_VSTEP) box dump: before, after, the correction
+        call sl_box_hook(5)                        ! (SL_VSTEP) box dump: after the solve
+      end if
     end if
     call reg_toc(rg_uv1_visc)
 
@@ -784,13 +800,22 @@ contains
     call reg_tic(rg_uv2_omega)
     call step3d_uv2(0)
 
-    if (sl_adv) call sl_cfallback   ! swept-volume advection: near-degenerate cells with the transport T, S sweep
+    if (sl_adv) then
+      if (sl_ctr == 11) then         ! (SL_KEY11)
+        call sl_ctr_guard            ! (SL_FIXA) weights frozen at the first call's; only its sl_cmax guard
+      else
+        call sl_cfallback   ! swept-volume advection: near-degenerate cells with the transport T, S sweep
+      end if
+    end if
+    call sl_box_hook(6)             ! (SL_VSTEP) box dump: weights, c2d, flags, transports
     call omega
     call reg_toc(rg_uv2_omega)
 
     call reg_tic(rg_step3d_t)
     if (bgc_physics_subcycle) call bgcsub_accumulate   ! window sums of the corrector transports
+    if (sl_adv .and. sl_ctr /= 0) call sl_ctr_swap(1)   ! (SL_FIXA) the kept transports in, dF, dW, SL_CTR line
     call step3d_t(0, tstep=iic)
+    if (sl_adv .and. sl_ctr /= 0) call sl_ctr_swap(2)   ! (SL_FIXA) the final transports back
     if (bgc_physics_subcycle) call bgcsub_step(iic)    ! BGC tracers: window update + MARBL
     call reg_toc(rg_step3d_t)
 !GOOD
@@ -811,6 +836,7 @@ contains
       nrhs = nrhs_sv
       call reg_toc(rg_t3dmix)
     endif
+
     ! After t3dmix, so the boundary rates hold this step's advective flux
     ! (stored by step3d_t) plus its horizontal mixing flux (added by t3dmix)
     if (do_upscale) call wrt_upscale
@@ -829,6 +855,13 @@ contains
     ! follow the normal rule, as in the continuous run.
     frc_restart_exact = .false.
 
+    ! swept-volume advection, test key sl_filt = 1: grid-scale filter of u, v, T, S (nnew) across the step's hot
+    ! faces (no-op otherwise). After the IMEX corrector, step3d_uv2 and the tracer corrector, which use the solve's
+    ! u, v and transports; before rho_eos(nnew), so rho, the outputs and the next step see the filtered state
+    call reg_tic(rg_filter)       ! (SL_PBB, T1) the filter, a region of the step sum
+    if (sl_adv) call sl_filter
+    call reg_toc(rg_filter)
+    call sl_box_hook(7)           ! (SL_VSTEP) box dump: u, v (nnew) after F
     ! at this point, u,v,w and tracers are up to n+1
     ! rho, omega, and fluxes are at n+1/2
 

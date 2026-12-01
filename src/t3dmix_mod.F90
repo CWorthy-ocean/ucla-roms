@@ -5,26 +5,101 @@ module t3dmix_mod
   private
 
   public :: t3dmix_s, t3dmix_gp
+  ! (SL_OBC, sl_adv_mod's sl_tmix_dcap > 0) the largest diffusion number (set once), and with sl_diag the T content
+  ! before t3dmix and the open-edge diffusive flux sum over the passes
+  real(kind=8) :: tm_dn = -1._8, tm_c0 = 0._8, tm_bf = 0._8
 contains
 
   subroutine t3dmix_s
     use param, only: ieast, iwest, jnorth, jsouth, nt, nsub_e, nsub_x
     use tracers, only: exchange_tracers, nt_step
-    use scalars, only: nnew
+    use scalars, only: nnew, nrhs
     use private_scratch, only: a2d
+    use sl_adv_mod, only: sl_tmix_dcap, sl_diag
     implicit none
     integer(kind=4),save:: tile=0
-    integer(kind=4) itrc
+    integer(kind=4) itrc, ip, np
 
 # include "compute_tile_bounds.h"
-    do itrc=1,nt_step
-      call t3dmix_s_tile (istr,iend,jstr,jend, itrc, A2d(1,1),&
-      &A2d(1,2), A2d(1,3))
+    ! (SL_OBC, sl_tmix_dcap > 0) the largest diffusion number once; np passes of dt/np, each from the previous
+    ! pass's tracers (t3dmix mixes t(nrhs) into t(nnew): in place only when nrhs = nnew)
+    np = 1
+    if (sl_tmix_dcap > 0._8) then
+      if (tm_dn < 0._8) call tmix_dnmax(istr, iend, jstr, jend)
+      if (nrhs == nnew) np = max(1, ceiling(tm_dn/sl_tmix_dcap - 1.d-12))
+      if (sl_diag > 0) call tmix_diag(istr, iend, jstr, jend, 0, np)
+    end if
+    do ip = 1, np
+      do itrc=1,nt_step
+        call t3dmix_s_tile (istr,iend,jstr,jend, itrc, A2d(1,1),&
+        &A2d(1,2), A2d(1,3), 1._8/dble(np))
+      enddo
+      call exchange_tracers(nnew, nt_step)   ! four tracers per MPI exchange
     enddo
-    call exchange_tracers(nnew, nt_step)   ! four tracers per MPI exchange
+    if (sl_tmix_dcap > 0._8 .and. sl_diag > 0) call tmix_diag(istr, iend, jstr, jend, 1, np)
   end subroutine t3dmix_s
 
-  subroutine t3dmix_s_tile (istr,iend,jstr,jend, itrc, FX,FE,LapT)
+  subroutine tmix_dnmax(istr, iend, jstr, jend)
+    ! (SL_OBC) tm_dn = the global largest diff2 dt max(pm, pn)^2 over the wet cells and the tracers
+    use grid, only: pm, pn, rmask
+    use mixing, only: diff2
+    use scalars, only: dt
+    use tracers, only: nt_step
+    use param, only: ocean_grid_comm, mynode
+    use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_max
+    implicit none
+    integer(kind=4), intent(in) :: istr, iend, jstr, jend
+    integer(kind=4) :: i, j, itrc, ierr
+    real(kind=8) :: loc
+    loc = 0._8
+    do itrc = 1, nt_step
+      do j = jstr, jend
+        do i = istr, iend
+          if (rmask(i,j) > 0.5_8) loc = max(loc, diff2(i,j,itrc)*dt*max(pm(i,j), pn(i,j))**2)
+        enddo
+      enddo
+    enddo
+    call mpi_allreduce(loc, tm_dn, 1, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
+    if (mynode == 0) write(*,'(1x,A,ES12.5)') 'SL_TMIX: largest lateral tracer diffusion number'&
+    &//' diff2 dt max(pm, pn)^2 =', tm_dn
+  end subroutine tmix_dnmax
+
+  subroutine tmix_diag(istr, iend, jstr, jend, stage, np)
+    ! (SL_OBC, sl_diag > 0) stage 0: the T content sum V t(nnew) before t3dmix, the open-edge flux sum reset;
+    ! stage 1: SL_TMIX line = step, passes, the largest diffusion number, the content change, the open-edge
+    ! diffusive flux sum over the passes (both [K m3]), and (change - flux) / sum V |T| (flux form: rounding)
+    use grid, only: pm, pn, rmask
+    use ocean_vars, only: hz
+    use tracers, only: t
+    use scalars, only: nnew, iic
+    use param, only: ocean_grid_comm, mynode, itemp
+    use dimensions, only: nz
+    use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_sum
+    implicit none
+    integer(kind=4), intent(in) :: istr, iend, jstr, jend, stage, np
+    integer(kind=4) :: i, j, k, ierr
+    real(kind=8) :: loc(3), glob(3), v
+    loc = 0._8
+    do k = 1, nz
+      do j = jstr, jend
+        do i = istr, iend
+          v = rmask(i,j)*hz(i,j,k)/(pm(i,j)*pn(i,j))
+          loc(1) = loc(1) + v*t(i,j,k,nnew,itemp)
+          loc(3) = loc(3) + v*abs(t(i,j,k,nnew,itemp))
+        enddo
+      enddo
+    enddo
+    if (stage == 0) then
+      tm_c0 = loc(1) ; tm_bf = 0._8
+      return
+    end if
+    loc(1) = loc(1) - tm_c0 ; loc(2) = tm_bf
+    call mpi_allreduce(loc, glob, 3, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
+    if (mynode == 0) write(*,'(1x,A,I8,I4,ES11.4,3ES12.4)') 'SL_TMIX', iic, np, tm_dn, glob(1), glob(2),&
+    &  (glob(1) - glob(2))/max(glob(3), 1.d-300)
+  end subroutine tmix_diag
+
+  subroutine t3dmix_s_tile (istr,iend,jstr,jend, itrc, FX,FE,LapT, fac)
 
 ! Computes horizontal mixing of tracers along S-surfaces.
     use grid, only: nz, umask, pmon_u, vmask, pnom_v, pn, pm
@@ -40,10 +115,13 @@ contains
     &tdiag, diag_trc
     use roms_mpi, only: exchange_xxx
     use upscale_output, only: add_mixing_rates, do_upscale
+    use sl_adv_mod, only: sl_tmix_dcap, sl_diag
+    use param, only: itemp
 
     implicit none
     integer(kind=4) istr,iend,jstr,jend, itrc, i,j,k
     real(kind=8), dimension(PRIVATE_2D_SCRATCH_ARRAY) :: FX,FE, LapT
+    real(kind=8), intent(in) :: fac   ! (SL_OBC) the pass's share of dt (sl_tmix_dcap > 0), else 1
 
 # include "compute_auxiliary_bounds.h"
 
@@ -72,6 +150,25 @@ contains
           &*vmask(i,j)
         enddo
       enddo
+      if (sl_tmix_dcap > 0._8) then        ! (SL_OBC) the diffusion-number limit: a sub-step of dt fac (flux form)
+        do j=jstr,jend
+          do i=istr,iend+1
+            FX(i,j)=fac*FX(i,j)
+          enddo
+        enddo
+        do j=jstr,jend+1
+          do i=istr,iend
+            FE(i,j)=fac*FE(i,j)
+          enddo
+        enddo
+        if (sl_diag > 0 .and. itrc == itemp) then   ! the open-edge diffusive flux of T into the domain [K m3]
+          ! (SL_PORT1: the edge macros test ew_periodic, ns_periodic on dev; were under EW_PERIODIC, NS_PERIODIC)
+          if (WESTERN_EDGE) tm_bf = tm_bf - dt*sum(FX(istr,jstr:jend))
+          if (EASTERN_EDGE) tm_bf = tm_bf + dt*sum(FX(iend+1,jstr:jend))
+          if (SOUTHERN_EDGE) tm_bf = tm_bf - dt*sum(FE(istr:iend,jstr))
+          if (NORTHERN_EDGE) tm_bf = tm_bf + dt*sum(FE(istr:iend,jend+1))
+        end if
+      end if
       if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
         do j=jstr,jend
           do i=istr,iend+1

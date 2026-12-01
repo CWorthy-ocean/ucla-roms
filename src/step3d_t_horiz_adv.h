@@ -10,7 +10,13 @@
 
 # include "compute_horiz_tracer_fluxes.h"
       ! swept-volume advection: the blend on the hot faces of level k
-      if (sl_adv) call sl_hflux(k, itrc, FX, FE, istr, iend, jstr, jend)
+      if (sl_adv) then
+        if (sl_ctr_fct == 2) then   ! (SL_F4) value 2's own entry: the stock fluxes split, then sl_hflux
+          call sl_hflux_f4(k, itrc, FX, FE, istr, iend, jstr, jend)
+        else
+          call sl_hflux(k, itrc, FX, FE, istr, iend, jstr, jend)
+        endif
+      endif
 
 #ifdef UPSTREAM_TS
       if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
