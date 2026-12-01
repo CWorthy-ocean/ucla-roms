@@ -473,6 +473,13 @@ module imex_igw
   ! imex_corr_adv = 1 (imex_advb_save, imex_advb_rhs; allocated at first use): rho_b at level n (copied at
   ! the predictor solve), b* with halos, and the corrector's memory term dps - X
   real(kind=8), allocatable, dimension(:,:,:) :: advb_rn, advb_bs, advb_mem
+  ! (SL_PBB, the imex_verbose fix) advb_lstat: the run-time test of the IMEX_ADVB / IMEX_VIMP statistics inside the
+  ! loops that form X (imex_advb_rhs_b, imex_advb_rhs_eos, imex_advb_rhs_eos_bt). It is never set, so those
+  ! statements never run: with imex_verbose 2 taking them there, the loops' compiled arithmetic changed the results
+  ! at round-off (SL_PERF's p3v, p5v, p6v; SL_PORT1 O1's kind). The test is kept, not deleted, so that the loops
+  ! compile as on imex-sl-dev2 (imex_verbose 0 and 1 bit for bit with roms_dv_c2a); imex_advb_stats forms the
+  ! line's numbers after the loops instead
+  integer(kind=4) :: advb_lstat = 0
   real(kind=8), allocatable, dimension(:,:,:) :: wk_fu, wk_fv, wk_r0, wk_b, wk_dp
   ! Statistics since the last diagnostics line: solves, iterations (sum,
   ! max) per stage, unconverged solves, max |dp| (imex_verbose >= 2) and max |du| (this rank)
@@ -1807,6 +1814,39 @@ contains
   end subroutine imex_stage_increment
 
   !----------------------------------------------------------------------
+  subroutine imex_advb_stats(c1, rhob, loc, xm, xl)
+    ! (SL_PBB, the imex_verbose fix) imex_verbose >= 2, after the loops of imex_advb_rhs_b / _eos / _eos_bt: the
+    ! IMEX_ADVB line's sums over the active cells (NW^2, X^2, dps^2, count) and the largest |X| with its global
+    ! cell, with X = dps - advb_mem (the vimp_col cells' X too) and NW = c1 ga (rho_b - rho_b^n) - dps (c1 = ad_n2c,
+    ! or eos_c1s for the eos routines); in the loops' cell order (j, i, k). Reads only (diagnostics); its own
+    ! routine so that the loops' routines compile as before
+    !DIR$ ATTRIBUTES NOINLINE :: imex_advb_stats
+    use param, only: lm, mm, nz, isw_corn, jsw_corn
+    use scalars, only: g, rho0
+    implicit none
+    real(kind=8), dimension(GLOBAL_2D_ARRAY,nz), intent(in) :: c1, rhob
+    real(kind=8), intent(inout) :: loc(4), xm
+    integer(kind=4), intent(inout) :: xl(3)
+    real(kind=8) :: ga, nw, x
+    integer(kind=4) :: i, j, k
+    ga = -g/rho0
+    do j=jb0,jb1
+      do i=ib0,ib1
+        if (act(i,j) <= 0._8) cycle
+        do k=1,nz
+          nw = c1(i,j,k)*ga*(rhob(i,j,k) - advb_rn(i,j,k)) - dps(i,j,k)
+          x = dps(i,j,k) - advb_mem(i,j,k)
+          loc(1) = loc(1) + nw*nw ; loc(2) = loc(2) + x*x ; loc(3) = loc(3) + dps(i,j,k)**2
+          loc(4) = loc(4) + 1._8
+          if (abs(x) > xm) then
+            xm = abs(x) ; xl = [isw_corn + i, jsw_corn + j, k]
+          end if
+        enddo
+      enddo
+    enddo
+  end subroutine imex_advb_stats
+
+  !----------------------------------------------------------------------
   subroutine imex_advb_save
     ! eos = 'nonlinear': rho_b is rho1; eos = 'linear': rho (imex_advb_save_b)
     use eos_vars, only: rho1, rho
@@ -1978,7 +2018,7 @@ contains
             xc_cnt(2) = xc_cnt(2) + act(i,j)
           end if
           advb_mem(i,j,k) = dps(i,j,k) - x
-          if (imex_verbose >= 2 .and. act(i,j) > 0._8) then
+          if (advb_lstat >= 2 .and. act(i,j) > 0._8) then   ! (SL_PBB) never taken: see advb_lstat
             loc(1) = loc(1) + nw*nw ; loc(2) = loc(2) + x*x ; loc(3) = loc(3) + dps(i,j,k)**2
             loc(4) = loc(4) + 1._8
             if (abs(x) > xm) then
@@ -1991,6 +2031,7 @@ contains
       st = s0 ; s0 = s1 ; s1 = st
     enddo
     if (imex_verbose >= 2) then
+      call imex_advb_stats(ad_n2c, rhob, loc, xm, xl)  ! (SL_PBB) the line's statistics, after the loops that form X
       call mpi_allreduce(loc, glob, 4, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
       call mpi_allreduce(xm, xmg, 1, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
       glob(4) = max(glob(4), 1._8)
@@ -2056,7 +2097,7 @@ contains
         end if
         advb_mem(i,j,kk) = dps(i,j,kk) - xv
         nv = nv + act(i,j)
-        if (imex_verbose >= 2 .and. act(i,j) > 0._8) then
+        if (advb_lstat >= 2 .and. act(i,j) > 0._8) then   ! (SL_PBB) never taken: see advb_lstat
           loc(2) = loc(2) + xv*xv
           if (abs(xv) > xm) then
             xm = abs(xv) ; xl = [isw_corn + i, jsw_corn + j, kk]
