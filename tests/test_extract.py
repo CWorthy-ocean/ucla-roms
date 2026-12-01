@@ -27,6 +27,8 @@ boundary records must equal the parent history at their bry_time,
 interpolated with extract_data's weights; the 3D fields used to be one
 parent step older. The boundary data must not depend on how the parent grid
 angle is written: 2 pi added at every other parent point changes nothing.
+A point that extract_data would interpolate from parent land only stops
+ROMS when extraction starts, instead of writing NaN boundary data.
 """
 import hashlib
 from pathlib import Path
@@ -561,3 +563,93 @@ def test_rejected_settings(tmp_path, extract_conf, input_dir, pio_input_dir, nes
         run_dir.mkdir()
         nml = _nml(conf, input_dir, pio_input_dir, children, scalars)
         assert_run_rejected(conf, nml, run_dir, [message], label=case)
+
+
+# Parent (i, j) of the test grid's land, in the nesting files' absolute
+# indices: on its coast, where only the rho points west of a point are land,
+# and on land
+WEST_LAND = (22.25, 14.75)
+ON_LAND = (20.25, 18.25)
+
+
+def _land_stencils(grid, x: float, y: float) -> set[str]:
+    """The stencils of init_extract_data for a point at parent (x, y) whose
+    weighted cells are all land (compute_coef's weight sum is zero): the
+    rho points around the point, west of it and south of it, and the u and v
+    points around it. The grid file indexes u from i = 1 and v from j = 1."""
+    stencils = {
+        "rho": ("mask_rho", x + 0.5, y + 0.5),
+        "rho_west": ("mask_rho", x - 0.5, y + 0.5),
+        "rho_south": ("mask_rho", x + 0.5, y - 0.5),
+        "u": ("mask_u", x, y + 0.5),
+        "v": ("mask_v", x + 0.5, y),
+    }
+    land = set()
+    for name, (mask, i, j) in stencils.items():
+        m = grid[mask].values
+        i0, j0 = int(np.floor(i)), int(np.floor(j))
+        fx, fy = i - i0, j - j0
+        weights = ((1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy)
+        cells = (m[j0, i0], m[j0, i0 + 1], m[j0 + 1, i0], m[j0 + 1, i0 + 1])
+        if sum(w * c for w, c in zip(weights, cells)) == 0:
+            land.add(name)
+    return land
+
+
+def _moved(child: dict, obj: str, at: tuple[float, float], out: Path) -> dict:
+    """``child`` with a copy of its nesting file in which every point of
+    object ``obj`` is at parent ``at``. One place keeps the object's points
+    together on one rank, as extract_data expects."""
+    with xr.open_dataset(child["file"], decode_cf=False) as ds:
+        ds = ds.load()
+    points = ds[obj].values.copy()
+    points[0], points[1] = at
+    ds[obj].values = points
+    path = out / f"{Path(child['file']).stem}_{obj}.nc"
+    ds.to_netcdf(path, format="NETCDF3_64BIT")
+    return dict(child, file=path)
+
+
+def test_points_on_parent_land(tmp_path, extract_conf, input_dir, pio_input_dir,
+                               nesting_files):
+    """A nesting-file point that extract_data would interpolate from parent
+    land only stops ROMS when extraction starts, with a message naming the
+    object, the stencil and the point, instead of writing NaN boundary data
+    (a coastal child's u_west was NaN this way). Only the
+    stencils that a point's variables use count: the rho points west of a u
+    point are used only to remap u to the child's vertical grid, so the same
+    place is fine for a u point of child A (not remapped) and a v point of
+    child B."""
+    conf = extract_conf
+    with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
+        assert _land_stencils(grid, *WEST_LAND) == {"rho_west"}
+        assert _land_stencils(grid, *ON_LAND) == {"rho", "rho_west", "rho_south", "u", "v"}
+    a, b = _child(conf, nesting_files, "A"), _child(conf, nesting_files, "B")
+    other_stencils = ["rho points around the point", "rho points south of the point",
+                      "u points around the point", "v points around the point"]
+    cases = {
+        "rho": (a, "child_west_r", ON_LAND, "rho points around the point", ()),
+        # child B is remapped
+        "u_remapped": (b, "childb_west_u", WEST_LAND, "rho points west of the point",
+                       other_stencils),
+    }
+    for case, (child, obj, at, stencil, absent) in cases.items():
+        run_dir = tmp_path / case
+        run_dir.mkdir()
+        child = _moved(child, obj, at, run_dir)
+        nml = _nml(conf, input_dir, pio_input_dir, [child])
+        messages = [f"{obj} in {child['file']}:",
+                    "interpolate from parent cells that are all land",
+                    f"(stencil: {stencil}", "The first is point 1 of",
+                    f"at parent (i,j) = ({at[0]:.3f}, {at[1]:.3f})"]
+        assert_run_rejected(conf, nml, run_dir, messages, label=case, absent=absent)
+
+    # No false stop: these objects do not use the land stencil (roms-tools'
+    # u objects request ubar and u, its v objects vbar and v)
+    run_dir = tmp_path / "unused_stencils"
+    run_dir.mkdir()
+    children = [_moved(a, "child_west_u", WEST_LAND, run_dir),
+                _moved(b, "childb_west_v", WEST_LAND, run_dir)]
+    conf.run(_nml(conf, input_dir, pio_input_dir, children), cwd=run_dir)
+    for root in ("childA", "childB") if conf.pio else ("childA",):
+        _assert_all_written(_boundary_values(conf, run_dir, root))
