@@ -4,7 +4,7 @@ module timers
   &llm, mmm, mynode, nnodes, np_eta, np_xi, nsub_e,&
   &nsub_x
   use comm_vars, only: trd_count
-  use scalars, only: cpu_init, nz, numthreads, proc
+  use scalars, only: cpu_init, nz, numthreads, proc, ntimes
 
   implicit none
 
@@ -24,7 +24,22 @@ module timers
   ! exchanges made while an SL row runs, and the SL routines (nested in 27,
   ! 28; the two predictor rows run in pre_step3d); rows 18-39 are printed
   ! only when used.
-  integer(kind=4), parameter :: nreg = 39
+  ! (SL_PBB, timers T1-T7 of SL_PERF sec. 1.5) rows 40-62 are SL rows too (nested): A2's and F4's parts
+  ! (split, factor loop, exchange, apply, lines / census), sl_uv_prep_tile's blocks and sl_filter_tile's
+  ! blocks; 63 sl_filter and 64 the IMEX / SL housekeeping calls of the step (imex_begin_step,
+  ! sl_uv_carry_in, imex_shift_levels) are top-level regions counted in the step sum with 1-15; 65-68 split
+  ! the corrector's two-way pass (pass 0, pass 1, imex_fd_keep + imex_fd_back, imex_bt_feed; nested in
+  ! step3d_uv1+visc3d); 69-70 split the halo exchange (the wait in MPI_Waitall; packing and unpacking).
+  ! Every region counts its calls; an exchange made while an SL row runs is also charged to the innermost
+  ! SL row (time and calls, the second SL table). Rows 16-70 are printed only when used.
+  integer(kind=4), parameter :: nreg = 70
+  integer(kind=4), parameter, public ::&
+  &  rg_sl_a2h=40, rg_sl_a2v=41, rg_sl_a2f=42, rg_sl_a2x=43, rg_sl_a2a=44, rg_sl_a2l=45,&
+  &  rg_sl_f4h=46, rg_sl_f4v=47, rg_sl_f4f=48, rg_sl_f4x=49, rg_sl_f4a=50, rg_sl_f4c=51,&
+  &  rg_sl_mp1=52, rg_sl_mp2=53, rg_sl_mp3=54, rg_sl_mp4=55, rg_sl_mp5=56, rg_sl_mp6=57,&
+  &  rg_sl_fl1=58, rg_sl_fl2=59, rg_sl_fl3=60, rg_sl_fl4=61, rg_sl_fl5=62, rg_sl_last=62,&
+  &  rg_filter=63, rg_hkeep=64, rg_imex_p0=65, rg_imex_p1=66, rg_fd_keep=67, rg_bt_feed=68,&
+  &  rg_xwait=69, rg_xpack=70
   integer(kind=4), parameter, public ::&
   &  rg_set_forces=1,  rg_set_bry=2,     rg_rho_eos=3,    rg_huv_omega=4,&
   &  rg_lmd_vmix=5,    rg_prsgrd=6,      rg_pre_step3d=7, rg_huv1_omega=8,&
@@ -50,9 +65,23 @@ module timers
   &  '    SL halo exchanges',  '    SL wave increments',  '    SL key prep (X)',&
   &  '    SL tracer sweeps',   '    SL tracer vertical',  '    SL mom prep',&
   &  '    SL mom horizontal',  '    SL mom hot columns',  '    SL mom Coriolis',&
-  &  '    SL mom predictor',   '    SL trc predictor']
+  &  '    SL mom predictor',   '    SL trc predictor',&
+  &  '    SL A2 split h',      '    SL A2 split v',      '    SL A2 factor',&
+  &  '    SL A2 exchange',     '    SL A2 apply',        '    SL A2 lines',&
+  &  '    SL F4 split h',      '    SL F4 split v',      '    SL F4 factor',&
+  &  '    SL F4 exchange',     '    SL F4 apply',        '    SL F4 census+lines',&
+  &  '    SL mprep weights',   '    SL mprep volumes',   '    SL mprep fallback',&
+  &  '    SL mprep criterion', '    SL mprep diag',      '    SL mprep departure',&
+  &  '    SL filt setup',      '    SL filt start',      '    SL filt pass 1',&
+  &  '    SL filt pass 2',     '    SL filt lines',&
+  &  'sl_filter',             'IMEX/SL housekeeping',&
+  &  '  IMEX corr pass 0',     '  IMEX corr pass 1',     '  IMEX fd_keep+fd_back',&
+  &  '  IMEX bt_feed',         '  halo exch wait',       '  halo pack+unpack']
   real(kind=8) :: reg_t(nreg) = 0._8, reg_t0(nreg) = 0._8
-  integer(kind=4) :: sl_nest = 0     ! > 0 while an SL row (26-39) runs: exchanges also go to row 29
+  real(kind=8) :: reg_n(nreg) = 0._8                 ! (SL_PBB) calls of each region
+  real(kind=8) :: reg_xt(nreg) = 0._8, reg_xn(nreg) = 0._8   ! (SL_PBB) exchange time and calls in each SL row
+  integer(kind=4) :: sl_stk(32) = 0  ! (SL_PBB) the SL rows running, innermost last
+  integer(kind=4) :: sl_nest = 0     ! > 0 while an SL row (26-62) runs: exchanges also go to row 29
   integer(kind=4) :: reg_ij(2) = -1   ! this rank's (inode, jnode), set by reg_set_node (sl_adv_init)
   public :: reg_tic, reg_toc, print_region_timers, reg_set_node
 #include "set_global_definitions.h"
@@ -85,17 +114,26 @@ contains
     use mpi_f08, only: mpi_wtime
     integer(kind=4), intent(in) :: ir
     reg_t0(ir) = mpi_wtime()
-    if (ir >= rg_sl_adv) sl_nest = sl_nest + 1
+    reg_n(ir) = reg_n(ir) + 1._8
+    if (ir >= rg_sl_adv .and. ir <= rg_sl_last) then
+      sl_nest = sl_nest + 1
+      sl_stk(min(sl_nest, 32)) = ir
+    end if
   end subroutine reg_tic
 
   subroutine reg_toc(ir)
     use mpi_f08, only: mpi_wtime
     integer(kind=4), intent(in) :: ir
     real(kind=8) :: dtw
+    integer(kind=4) :: is
     dtw = mpi_wtime() - reg_t0(ir)
     reg_t(ir) = reg_t(ir) + dtw
-    if (ir >= rg_sl_adv) sl_nest = sl_nest - 1
-    if (ir == rg_exchange .and. sl_nest > 0) reg_t(rg_sl_exch) = reg_t(rg_sl_exch) + dtw
+    if (ir >= rg_sl_adv .and. ir <= rg_sl_last) sl_nest = sl_nest - 1
+    if (ir == rg_exchange .and. sl_nest > 0) then
+      reg_t(rg_sl_exch) = reg_t(rg_sl_exch) + dtw
+      is = sl_stk(min(sl_nest, 32))
+      reg_xt(is) = reg_xt(is) + dtw ; reg_xn(is) = reg_xn(is) + 1._8
+    end if
   end subroutine reg_toc
 
   subroutine print_region_timers(total)
@@ -105,31 +143,60 @@ contains
     use mpi_f08, only: mpi_reduce, mpi_gather, mpi_double_precision, mpi_integer, mpi_max, mpi_min, mpi_sum
     use param, only: ocean_grid_comm
     real(kind=8), intent(in) :: total     ! end-to-end wall time (rank 0)
-    real(kind=8) :: tmax(nreg), tsum(nreg), tmin(nreg), stepsum
+    real(kind=8) :: tmax(nreg), tsum(nreg), tmin(nreg), stepsum, s115, nmax(nreg), xmax(nreg), xsum(nreg),&
+    &               xmin(nreg), xnmx(nreg), rn
     real(kind=8), allocatable :: tall(:,:)
     integer(kind=4), allocatable :: ijall(:,:)
-    integer(kind=4) :: ir, ierr, n, m, top(5)
+    integer(kind=4) :: ir, ierr, n, m, top(5), io, ord(nreg)
     logical, allocatable :: used(:)
     call mpi_reduce(reg_t, tmax, nreg, mpi_double_precision, mpi_max, 0, ocean_grid_comm, ierr)
     call mpi_reduce(reg_t, tsum, nreg, mpi_double_precision, mpi_sum, 0, ocean_grid_comm, ierr)
     call mpi_reduce(reg_t, tmin, nreg, mpi_double_precision, mpi_min, 0, ocean_grid_comm, ierr)
+    call mpi_reduce(reg_n, nmax, nreg, mpi_double_precision, mpi_max, 0, ocean_grid_comm, ierr)       ! (SL_PBB)
+    call mpi_reduce(reg_xt, xmax, nreg, mpi_double_precision, mpi_max, 0, ocean_grid_comm, ierr)
+    call mpi_reduce(reg_xt, xsum, nreg, mpi_double_precision, mpi_sum, 0, ocean_grid_comm, ierr)
+    call mpi_reduce(reg_xt, xmin, nreg, mpi_double_precision, mpi_min, 0, ocean_grid_comm, ierr)
+    call mpi_reduce(reg_xn, xnmx, nreg, mpi_double_precision, mpi_max, 0, ocean_grid_comm, ierr)
     allocate(tall(nreg,0:nnodes-1), ijall(2,0:nnodes-1), used(0:nnodes-1))
     call mpi_gather(reg_t, nreg, mpi_double_precision, tall, nreg, mpi_double_precision, 0, ocean_grid_comm, ierr)
     call mpi_gather(reg_ij, 2, mpi_integer, ijall, 2, mpi_integer, 0, ocean_grid_comm, ierr)
     if (mynode == 0) then
-      stepsum = sum(tmax(1:15))
-      write(*,'(/1x,A)') 'Region timers (wall seconds over the run):'
-      write(*,'(1x,A22,2x,A10,2x,A10,2x,A7,2x,A10)') 'region', 'max rank', 'mean rank', '% step', 'min rank'
-      do ir = 1, nreg
-        if (ir >= rg_bgcsub_acc .and. tmax(ir) <= 0._8) cycle  ! BGC subcycle, imex_igw, SL rows only when used
-        write(*,'(1x,A22,2x,F10.2,2x,F10.2,2x,F6.1,A,2x,F10.2)') reg_name(ir), tmax(ir),&
-        &  tsum(ir)/dble(nnodes), 100._8*tmax(ir)/max(stepsum,1.d-30), '%', tmin(ir)
+      ! (SL_PBB, T1-T3) the step sum takes sl_filter and the housekeeping region too; four decimals; calls (max
+      ! rank, whole run and a step); the order: 1-15, 63, 64, then 16-62 and 65-70
+      s115 = sum(tmax(1:15))
+      stepsum = s115 + tmax(rg_filter) + tmax(rg_hkeep)
+      rn = real(max(ntimes, 1), 8)
+      n = 0
+      do ir = 1, 15
+        n = n + 1 ; ord(n) = ir
       enddo
-      write(*,'(1x,A22,2x,F10.2)') 'sum of regions 1-15', stepsum
-      write(*,'(1x,A22,2x,F10.2,2x,A/)') 'MPI_run_time', total, '(includes init)'
+      n = n + 1 ; ord(n) = rg_filter
+      n = n + 1 ; ord(n) = rg_hkeep
+      do ir = 16, nreg
+        if (ir == rg_filter .or. ir == rg_hkeep) cycle
+        n = n + 1 ; ord(n) = ir
+      enddo
+      write(*,'(/1x,A,I7,A)') 'Region timers (wall seconds over the run;', ntimes, ' steps):'
+      write(*,'(1x,A22,2x,A12,2x,A12,2x,A7,2x,A12,2x,A12,2x,A10)') 'region', 'max rank', 'mean rank', '% step',&
+      &  'min rank', 'calls (max)', 'calls/step'
+      do io = 1, nreg
+        ir = ord(io)
+        if (ir >= rg_exchange .and. tmax(ir) <= 0._8 .and. ir /= rg_filter .and. ir /= rg_hkeep) cycle  ! rows only when used
+        write(*,'(1x,A22,2x,F12.4,2x,F12.4,2x,F6.1,A,2x,F12.4,2x,F12.0,2x,F10.2)') reg_name(ir), tmax(ir),&
+        &  tsum(ir)/dble(nnodes), 100._8*tmax(ir)/max(stepsum,1.d-30), '%', tmin(ir), nmax(ir), nmax(ir)/rn
+      enddo
+      write(*,'(1x,A22,2x,F12.4)') 'sum of regions 1-15', s115
+      write(*,'(1x,A22,2x,F12.4,2x,A)') 'step sum (1-15,63,64)', stepsum, '(with sl_filter and housekeeping)'
+      write(*,'(1x,A22,2x,F12.4,2x,A/)') 'MPI_run_time', total, '(includes init)'
       if (tmax(rg_sl_adv) > 0._8) then
+        write(*,'(1x,A)') 'SL rows, the halo exchanges made while the row is the innermost SL row: seconds over'&
+        &//' the run (max, mean, min rank), calls a step (max rank)'
+        do ir = rg_sl_adv, rg_sl_last
+          if (xnmx(ir) <= 0._8) cycle
+          write(*,'(1x,A22,2x,3F12.4,2x,F10.2)') reg_name(ir), xmax(ir), xsum(ir)/dble(nnodes), xmin(ir), xnmx(ir)/rn
+        end do
         write(*,'(1x,A)') 'SL rows, the five slowest ranks: seconds (inode, jnode)'
-        do ir = rg_sl_adv, nreg
+        do ir = rg_sl_adv, rg_sl_last
           if (tmax(ir) <= 0._8) cycle
           used = .false.
           do m = 1, min(5, nnodes)

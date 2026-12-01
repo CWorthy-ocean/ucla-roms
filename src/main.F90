@@ -549,6 +549,7 @@ contains
     &  rg_set_forces, rg_set_bry, rg_rho_eos, rg_huv_omega, rg_lmd_vmix,&
     &  rg_prsgrd, rg_pre_step3d, rg_huv1_omega, rg_uv1_visc, rg_step2d,&
     &  rg_uv2_omega, rg_step3d_t, rg_t3dmix, rg_avg_diag, rg_output
+    use timers, only: rg_filter, rg_hkeep, rg_imex_p0, rg_imex_p1, rg_fd_keep, rg_bt_feed   ! (SL_PBB, T1, T5)
     use imex_igw, only: imex_on, imex_begin_step, imex_shift_levels, imex_solver_enabled,&
     &  imex_mix_split, imex_solve_stage, imex_stage_corr
     use tracers, only: exchange_tracers, nt_step
@@ -573,7 +574,9 @@ contains
 
     nstp=1+mod(iic-ntstart,2)
     nrhs=nstp ; nnew=3
+    call reg_tic(rg_hkeep)              ! (SL_PBB, T1)
     if (imex_on) call imex_begin_step   ! IMEX weights of this step; n-1 stores on the first
+    call reg_toc(rg_hkeep)
 
     ! Interpolate forcing data to model time n+1/2
     ! get_frc (both versions work with tdays, adding 0.5*dt)
@@ -694,7 +697,9 @@ contains
 
     ! All of this seems to happen with Hz's from time n
     ! Corrector step
+    call reg_tic(rg_hkeep)            ! (SL_PBB, T1)
     if (sl_adv) call sl_uv_carry_in   ! swept-volume advection: the carried n-1 momentum increment into pg_nm1
+    call reg_toc(rg_hkeep)
     call reg_tic(rg_prsgrd)
     call prsgrd
     call reg_toc(rg_prsgrd)
@@ -838,7 +843,9 @@ contains
     if (use_marbl) call wrt_bgc
 #endif
     call reg_toc(rg_output)
+    call reg_tic(rg_hkeep)                ! (SL_PBB, T1)
     if (imex_on) call imex_shift_levels   ! IMEX stores: level n becomes n-1
+    call reg_toc(rg_hkeep)
 
   end subroutine roms_step
 

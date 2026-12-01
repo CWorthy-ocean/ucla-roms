@@ -2735,6 +2735,7 @@ contains
     use swept_flux_mod, only: subpass_crit, subpass_count
     use mpi_f08, only: mpi_allreduce, mpi_double_precision, mpi_max, mpi_sum
     use error_handling_mod, only: error_log
+    use timers, only: reg_tic, reg_toc, rg_sl_mp1, rg_sl_mp2, rg_sl_mp3, rg_sl_mp4, rg_sl_mp5, rg_sl_mp6   ! (SL_PBB)
     implicit none
     integer(kind=4), intent(in) :: istr, iend, jstr, jend
     character(len=160) :: info
@@ -2751,6 +2752,7 @@ contains
       end if
       return
     end if
+    call reg_tic(rg_sl_mp1)                 ! (SL_PBB, T7) the blocks: weights, volumes, fallback, criterion, diag, departure
     call sl_malloc(istr, iend, jstr, jend)
     if (.not. allocated(wtu)) then
       allocate(wtu(GLOBAL_2D_ARRAY,nz), wtv(GLOBAL_2D_ARRAY,nz), degu(GLOBAL_2D_ARRAY,nz), degv(GLOBAL_2D_ARRAY,nz))
@@ -2761,6 +2763,8 @@ contains
     if (sl_mvol == 2) then          ! swept volume dt U* alone (the means below then give dt U*)
       sl_fu0 = FlxU ; sl_fv0 = FlxV
     end if
+    call reg_toc(rg_sl_mp1)
+    call reg_tic(rg_sl_mp2)
     ! swept volumes of the momentum faces and the cell volumes
     do k = 1, nz
       do j = jstr-2, jend+2
@@ -2784,6 +2788,8 @@ contains
     end do
     call exchange_xxx(mvux, mvuy, mvvx, mvvy)
     call exchange_xxx(mvolu, mvolv)
+    call reg_toc(rg_sl_mp2)
+    call reg_tic(rg_sl_mp3)
     ! face weights before the fallback
     mwux = 0._8 ; mwuy = 0._8 ; mwvx = 0._8 ; mwvy = 0._8
     degu = 0._8 ; degv = 0._8
@@ -2919,6 +2925,8 @@ contains
       end do
       lmx(k) = lsm(1) + lsm(2)
     end do
+    call reg_toc(rg_sl_mp3)
+    call reg_tic(rg_sl_mp4)
     ! (e) the levels with a kept momentum face (all ranks), then the sub-pass criterion
     call mpi_allreduce(lkm, gkm, nz, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
     do k = 1, nz
@@ -2945,6 +2953,8 @@ contains
       call error_log%raise_global(context=module_name//"/sl_uv_prep_tile", info=info)
       call error_log%abort_check()
     end if
+    call reg_toc(rg_sl_mp4)
+    call reg_tic(rg_sl_mp5)
     if (sl_diag > 0) then
       call mpi_allreduce(lsm, gsm, 3, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
       dm_hot(1) = max(dm_hot(1), gsm(1)) ; dm_hot(2) = max(dm_hot(2), gsm(2)) ; dm_fb = max(dm_fb, gsm(3))
@@ -2958,7 +2968,9 @@ contains
       endif
     endif
     sl_eun = 0._8 ; sl_evn = 0._8 ; sl_dfu = 0._8 ; sl_dfv = 0._8
+    call reg_toc(rg_sl_mp5)
     if (.not. sl_mon) return
+    call reg_tic(rg_sl_mp6)
     ! departure fields
     sl_uw = u(:,:,:,nstp) ; sl_vw = v(:,:,:,nstp)
     sl_ur = 0._8 ; sl_vr = 0._8 ; sl_ue = 0._8 ; sl_ve = 0._8
@@ -3018,6 +3030,7 @@ contains
       end do
     end if
     call exchange_xxx(sl_ut, sl_vt, sl_ue, sl_ve)
+    call reg_toc(rg_sl_mp6)
   contains
     real(kind=8) function czr(ii, jj, kk)
       ! the key's vertical Courant number dt pm pn |We + Wi| / min Hz of rho cell (ii,jj,kk): the larger of
