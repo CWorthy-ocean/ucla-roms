@@ -81,6 +81,12 @@ def test_read_cppdefs_conditionals(tmp_path):
     assert warnings == []
 
 
+def test_read_cppdefs_continuation(tmp_path):
+    """A directive continued with a backslash on the next line is read as one line."""
+    defined, warnings = _defined("#define A\n#if defined A && \\\n    !defined B\n# define C\n#endif\n", tmp_path)
+    assert set(defined) == {"A", "C"} and not warnings
+
+
 def test_read_cppdefs_include(tmp_path):
     """An include next to the file is read in place."""
     (tmp_path / "cppdefs_UP.h").write_text("#define FROM_INCLUDE\n#undef SPONGE\n")
@@ -181,11 +187,80 @@ def test_gated_switches():
     r = cc.convert({"DIAGNOSTICS": "", "SPONGE_TUNE": ""}, nml)
     assert r.settings["diagnostics_settings"] == {"diag_uv": True, "diag_trc": False}
     assert r.settings["sponge_tune_settings"] == {"apply_sponge_tune": True}
-    assert r.remove == {"sponge_tune_settings": ["ub_tune"]}
+    assert r.rename == {"sponge_tune_settings": {"ub_tune": "apply_sponge_tune"}}
     assert r.settings["tracer_diff2"]["tnu2"] == [0.0, 0.0]
     assert r.settings["lateral_visc_settings"]["visc2"] == 0.0
     r = cc.convert({}, nml)
     assert r.settings["diagnostics_settings"] == {"diag_uv": False, "diag_trc": False}
+
+
+# The surface forcing of a 0.16.0 build (set_forces.F90 there): (keys, surf_frc_type or None
+# for "no setting reproduces it")
+SURFACE_FORCING = [
+    (["BULK_FRC"], "bulk"),
+    (["BULK_FRC", "ANA_SRFLUX", "LMD_KPP"], "bulk"),   # set_bulk_frc overwrote srflx
+    (["BULK_FRC", "ANA_SMFLUX", "ANA_STFLUX", "ANA_SSFLUX", "ANA_SRFLUX"], "bulk"),
+    ([], "flux"),
+    (["ANA_SSFLUX"], "flux"),                 # set_flux_frc left the salt flux at zero anyway
+    (["ANA_SRFLUX"], "flux"),                 # used only with LMD_KPP
+    (["ANA_SMFLUX"], "none"),                 # set_flux_frc was skipped: every flux zero
+    (["ANA_SMFLUX", "ANA_STFLUX", "ANA_SSFLUX", "ANA_SRFLUX"], "none"),
+    (["ANA_STFLUX"], None),                   # file fluxes with the heat flux zeroed
+    (["ANA_SRFLUX", "LMD_KPP"], None),        # file fluxes with the shortwave zeroed
+]
+
+
+@pytest.mark.parametrize("keys, frc", SURFACE_FORCING)
+def test_surface_forcing(keys, frc):
+    """BULK_FRC decides over the ANA_*FLUX keys; without it ANA_SMFLUX means 'none', and a
+    flux build with some file fluxes zeroed is refused."""
+    r = cc.convert({k: "" for k in ["MASKING", "NONLIN_EOS"] + keys}, {})
+    if frc is None:
+        assert any("No surf_frc_type does that" in e for e in r.errors), r.errors
+    else:
+        assert not r.errors and not r.warnings, (r.errors, r.warnings)
+        assert r.settings["surf_frc_settings"]["surf_frc_type"] == frc
+
+
+@pytest.mark.parametrize("keys, expected", [
+    (["UV_VIS2", "TS_DIF2"], {}),
+    (["UV_VIS2"], {"v_sponge_trc": 0.0}),
+    (["TS_DIF2"], {"v_sponge": 0.0, "v_sponge_trc": 2.0}),
+    ([], {"use_boundary_sponge": False}),
+])
+def test_sponge_without_viscosity_or_diffusion(keys, expected):
+    """0.16.0 added the sponge to the viscosity only with UV_VIS2 and to the diffusivity
+    only with TS_DIF2: the conversion keeps it off the other one."""
+    nml = {"v_sponge_settings": {"v_sponge": 2.0, "v_sponge_trc": -1.0}}
+    r = cc.convert({k: "" for k in ["MASKING", "SPONGE"] + keys}, nml)
+    assert not r.errors
+    got = dict(r.settings["v_sponge_settings"])
+    assert got.pop("use_boundary_sponge") is expected.get("use_boundary_sponge", True)
+    assert got.pop("sponge_profile") == "linear"
+    assert got == {k: v for k, v in expected.items() if k != "use_boundary_sponge"}
+    # an explicit tracer sponge is kept as it was
+    nml["v_sponge_settings"]["v_sponge_trc"] = 0.5
+    r = cc.convert({k: "" for k in ["MASKING", "SPONGE", "TS_DIF2"]}, nml)
+    assert r.settings["v_sponge_settings"]["v_sponge_trc"] == 0.5
+
+
+def test_lmd_convec_without_mixing_or_rimix():
+    """LMD_CONVEC had no effect without LMD_MIXING, and an undefined one without LMD_RIMIX:
+    lmd_convec = .false., which ROMS accepts (it stops on lmd_convec without both)."""
+    r = cc.convert({k: "" for k in ["MASKING", "NONLIN_EOS", "LMD_CONVEC"]}, {})
+    assert r.settings["vertical_mixing_settings"]["lmd_convec"] is False and not r.warnings
+    r = cc.convert({k: "" for k in ["MASKING", "NONLIN_EOS", "LMD_MIXING", "LMD_CONVEC"]}, {})
+    assert r.settings["vertical_mixing_settings"]["lmd_convec"] is False
+    assert any(w.startswith("LMD_CONVEC was defined with LMD_MIXING but without LMD_RIMIX") for w in r.warnings)
+    r = cc.convert({k: "" for k in ["MASKING", "NONLIN_EOS", "LMD_MIXING", "LMD_RIMIX", "LMD_CONVEC"]}, {})
+    assert r.settings["vertical_mixing_settings"]["lmd_convec"] is True and not r.warnings
+
+
+def test_obc_rad_normal_and_npo():
+    """OBC_RAD_NORMAL decided over OBC_RAD_NPO in the old code."""
+    r = cc.convert({k: "" for k in ["MASKING", "OBC_WEST", "OBC_RAD_NORMAL", "OBC_RAD_NPO"]}, {})
+    assert not r.errors
+    assert r.settings["open_boundary_settings"]["obc_rad"] == "normal"
 
 
 def test_conflicts_and_unknown_keys():
@@ -232,7 +307,7 @@ def test_imex_igw_group_added(tmp_path):
 def test_table_covers_every_key():
     """Every former key belongs to one pull request of the dev table (or came before 0.16.0, or
     never stopped a build), IMEX_IGW to #512; one commit per pull request; the last entry is
-    dev's twin of #521, not merged yet (no number, no commit), which retired NEUMANN_UV."""
+    #523, dev's twin of #521, which retired NEUMANN_UV."""
     assert cc.BRANCH == "dev"
     table = cc.PRS[cc.BRANCH]
     in_table = [k for _, _, ks in table for k in ks]
@@ -240,10 +315,10 @@ def test_table_covers_every_key():
     assert cc.FORMER_KEYS <= set(in_table) | set(cc.BEFORE_0_16_0) | cc.HARMLESS
     assert set(in_table) <= cc.FORMER_KEYS | {"MARBL", "PARALLEL_IO"}   # build options now
     assert cc.key_pr()["IMEX_IGW"][1] == "#512"
-    assert table[-1] == (None, None, ("NEUMANN_UV",))
-    numbers = [n for n, _, _ in table[:-1]]
-    assert len(set(numbers)) == len(numbers) and numbers[-1] == 520
-    commits = [c for _, c, _ in table[:-1]]
+    assert table[-1][0] == 523 and table[-1][2] == ("NEUMANN_UV",)
+    numbers = [n for n, _, _ in table]
+    assert len(set(numbers)) == len(numbers)
+    commits = [c for _, c, _ in table]
     assert len(set(commits)) == len(commits) and all(len(c) == 40 for c in commits)
     # the twins of main's pull requests, in the same order, with the same keys (plus IMEX_IGW)
     groups = lambda t: [sorted(set(ks) - {"IMEX_IGW"}) for _, _, ks in t if ks]
@@ -253,13 +328,13 @@ def test_table_covers_every_key():
 def test_table_in_dev_merge_order():
     """The dev table follows dev's first-parent history (skipped without the history)."""
     p = subprocess.run(["git", "-C", str(ROMS_ROOT), "rev-parse", "--verify", "--quiet",
-                        "957f0237e9e47a2865c1b633a11daec26c160e93^{commit}"], capture_output=True, text=True)
+                        "cf3bf5917b2f60e5818b3ef7c78c052555bd04c5^{commit}"], capture_output=True, text=True)
     if p.returncode != 0:
         pytest.skip("no ucla-roms history in this checkout")
     log = subprocess.run(["git", "-C", str(ROMS_ROOT), "log", "--first-parent", "--reverse", "--format=%H",
-                          f"{cc.RELEASE_0_16_0[1]}..957f0237e9e47a2865c1b633a11daec26c160e93"],
+                          f"{cc.RELEASE_0_16_0[1]}..cf3bf5917b2f60e5818b3ef7c78c052555bd04c5"],
                          capture_output=True, text=True).stdout.split()
-    assert log == [c for _, c, _ in cc.PRS[cc.BRANCH][:-1]]
+    assert log == [c for _, c, _ in cc.PRS[cc.BRANCH]]
 
 
 def test_resolve_since():
@@ -272,8 +347,8 @@ def test_resolve_since():
     assert cc.resolve_since("516")[0].pos == pos[516]
     assert cc.resolve_since("d8276678756b4724e08af7de175e8769e538a655")[0].pos == pos[514]
     assert cc.resolve_since("24709be0")[0].pos == pos[516]
-    # main's #521 names dev's twin, not merged yet: the last entry
-    assert cc.resolve_since("521")[0].pos == len(cc.PRS[cc.BRANCH]) - 1
+    # main's #521 names dev's twin #523: the last entry
+    assert cc.resolve_since("521")[0].pos == cc.resolve_since("523")[0].pos == len(cc.PRS[cc.BRANCH]) - 1
     for bad in ("xyz", "#999", "#513", "deadbeefcafe"):   # #513 is main's, not a dev pull request
         since, problem = cc.resolve_since(bad)
         assert since is None and problem.startswith(f"--since {bad}")
@@ -291,6 +366,37 @@ def test_resolve_since_by_ancestry():
                             capture_output=True, text=True).stdout.strip()
     pos = {n: i for i, (n, _, _) in enumerate(cc.PRS[cc.BRANCH])}
     assert cc.resolve_since(parent, ROMS_ROOT)[0].pos == pos[516]
+
+
+def test_resolve_since_branch_commit(tmp_path):
+    """A commit from a pull-request branch (here a new commit on #487's merge commit, in a
+    shared clone) is refused: placed after #487, the keys of its own pull request would be
+    taken as still deciding. One after #523 is placed."""
+    pos = {n: i for i, (n, _, _) in enumerate(cc.PRS[cc.BRANCH])}
+    base = dict((n, c) for n, c, _ in cc.PRS[cc.BRANCH])
+    p = subprocess.run(["git", "-C", str(ROMS_ROOT), "rev-parse", "--verify", "--quiet",
+                        base[523] + "^{commit}"], capture_output=True, text=True)
+    if p.returncode != 0:
+        pytest.skip("no ucla-roms history in this checkout")
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "--quiet", "--shared", "--no-checkout", str(ROMS_ROOT), str(clone)], check=True)
+
+    def commit_on(parent):
+        env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t", "PATH": "/usr/bin:/bin"}
+        tree = parent + "^{tree}"
+        return subprocess.run(["git", "-C", str(clone), "commit-tree", tree, "-p", parent, "-m", "x"],
+                              capture_output=True, text=True, env=env, check=True).stdout.strip()
+
+    since, problem = cc.resolve_since(commit_on(base[487]), clone)
+    assert since is None and "pull-request branch" in problem and "#487" in problem
+    since, problem = cc.resolve_since(commit_on(base[523]), clone)
+    assert problem is None and since.pos == pos[523]
+    # the parent of the table's first merge commit, and its own parent, come before the table
+    first = cc.PRS[cc.BRANCH][0][1]
+    older = subprocess.run(["git", "-C", str(clone), "rev-parse", first + "^^"], capture_output=True,
+                           text=True, check=True).stdout.strip()
+    assert cc.resolve_since(older, clone)[0].pos == -1
 
 
 def test_since_mid_step_10():
@@ -423,6 +529,36 @@ def test_cli_writes_a_new_file(tmp_path):
     assert src.read_text() == before
 
 
+def test_cli_arrays_and_renames(tmp_path):
+    """Array settings over a repeat count or continuation lines come out right (f90nml.patch
+    alone wrote 37*0.0 as 0.0*0.0), and the rename of ub_tune keeps the other items of its
+    line and works in a group on one line."""
+    src = tmp_path / "namelist.nml"
+    src.write_text("&GRID_SETTINGS\n  grdname = 'g.nc'\n/\n"
+                   "&SPONGE_TUNE_SETTINGS ub_tune = .true., sponge_timescale = 3600. /\n"
+                   "&TRACER_DIFF2\n  tnu2 = 37*10.0 ! m2/s\n/\n"
+                   "&LATERAL_VISC_SETTINGS\n  visc2 = 5.0\n/\n")
+    cpp = _write_cppdefs(tmp_path / "cppdefs.opt", ["UV_ADV", "SPONGE_TUNE", "MASKING"])
+    p = _cli(cpp, src, cwd=tmp_path)
+    assert p.returncode == 0, p.stdout + p.stderr
+    text = (tmp_path / "namelist_converted.nml").read_text()
+    assert "tnu2 = 37*0.0 ! m2/s" in text
+    new = f90nml.read(tmp_path / "namelist_converted.nml")
+    assert new["tracer_diff2"]["tnu2"] == [0.0] * 37
+    assert new["sponge_tune_settings"]["apply_sponge_tune"] is True
+    assert new["sponge_tune_settings"]["sponge_timescale"] == 3600.0
+    assert "ub_tune" not in new["sponge_tune_settings"]
+
+    src.write_text("&TRACER_DIFF2\n  tnu2 = 3*1.5, 2.0,\n         2.0 ! five\n  other = 1\n/\n"
+                   "&SPONGE_TUNE_SETTINGS\n  apply_sponge_tune = .false.\n  ub_tune = .true. ! old\n/\n")
+    p = _cli(cpp, src, "--overwrite", cwd=tmp_path)
+    assert p.returncode == 0, p.stdout + p.stderr
+    new = f90nml.read(tmp_path / "namelist_converted.nml")
+    assert new["tracer_diff2"]["tnu2"] == [0.0] * 5 and new["tracer_diff2"]["other"] == 1
+    assert new["sponge_tune_settings"]["apply_sponge_tune"] is False
+    assert "ub_tune" not in new["sponge_tune_settings"]
+
+
 def test_cli_retired_key(tmp_path):
     """A retired key stops the conversion, and nothing is written, unless --force."""
     src = tmp_path / "namelist.nml"
@@ -454,9 +590,11 @@ def test_check_case(tmp_path):
     (bad / "cppdefs.opt").write_text("#define LMD_KPP\n")
     (bad / "ana_grid.h").write_text("#ifdef MASKING\n      rmask = 0.\n#endif\n#if defined SALINITY || defined MPI\n#endif\n")
     (bad / "my_mod.F90").write_text('#include "cppdefs.opt"\n')
-    (bad / "Makedefs.inc").write_text("CPPFLAGS += -DLMD_KPP\n")
+    (bad / "Makedefs.inc").write_text("CPPFLAGS += -DLMD_KPP\n"
+                                      "  USEPIO := $(shell grep -q '^[^!]*\\#define PARALLEL_IO' cppdefs.opt)\n")
     problems = cc.check_case(bad)
-    assert len(problems) == 5
+    assert len(problems) == 6
+    assert any("Makedefs.inc:2" in p and "from an older ROMS" in p for p in problems)
     assert problems[0].startswith("cppdefs.opt is no longer used")
     assert any("ana_grid.h:1" in p and "masking is always on" in p for p in problems)
     assert any("ana_grid.h:4" in p and "SALINITY" in p for p in problems)

@@ -27,9 +27,9 @@
         do j=0,ny+1
           do i=0,nx+1
             t(i,j,k,1,itemp)=4.+10.*exp(z_r(i,j,k)/50.)
-            t(i,j,k,1,isalt)=36.
+            if (salinity) t(i,j,k,1,isalt)=36.
             t(i,j,k,2,itemp)=t(i,j,k,1,itemp)
-            t(i,j,k,2,isalt)=t(i,j,k,1,isalt)
+            if (salinity) t(i,j,k,2,isalt)=t(i,j,k,1,isalt)
           enddo
         enddo
       enddo

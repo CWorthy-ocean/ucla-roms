@@ -3,4 +3,4 @@ Every namelist now needs the group ``IMEX_IGW_SETTINGS`` with the required switc
 - With ``imex_igw = .false.`` the group's other keys are ignored (a startup note lists them), so the template's group runs either way.
 - Namelists written by C-Star or Forge need the key too: C-Star needs a namelist tier for this release.
 - An unknown or removed key in the group stops the run, also with ``imex_igw = .false.``.
-- The IMEX step was first selected with a cpp key ``IMEX_IGW`` that ``imex_igw`` had to match; that key is gone, and a ``cppdefs.opt`` that defines it stops the build.
+- The IMEX step was first selected with a cpp key ``IMEX_IGW`` that ``imex_igw`` had to match; that key is gone, and the converter sets ``imex_igw`` from it.

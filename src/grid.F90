@@ -147,8 +147,13 @@ contains
 
     curv_uv_metric = curvgrid .and. uv_adv
 
+    ! angler is read only with curvgrid; without it the grid is not rotated (0), which
+    ! extract_data's parent angle interpolation also uses
+    allocate( angler(GLOBAL_2D_ARRAY) )
     if (curvgrid) then
-      allocate( angler(GLOBAL_2D_ARRAY) ) ; angler=init
+      angler=init
+    else
+      angler=0._8
     endif
 
     ! An analytical grid gets both sets until get_grid has checked that ana_grid.h set
@@ -531,6 +536,11 @@ contains
 #endif
 
     ierr=nf90_open(grdname, nf90_nowrite, ncid)
+#ifdef PARALLEL_IO
+    call error_log%check_netcdf_status(netcdf_status=ierr, context=sr_name,&
+    &info="Cannot open input NetCDF file '"//trim(grdname)//"'.")
+    call check_grid_type(ncid, sr_name)   ! precheck does it without PIO
+#endif
 ! Read in grid arrays.
 !===== == ==== =======
 
@@ -613,12 +623,12 @@ contains
 
     if (spherical) then
       missing = any(lonr(1:nx,1:ny) == ana_unset) .or. any(latr(1:nx,1:ny) == ana_unset)
-      if (missing) call error_log%raise_global(context=sr_name,&
+      if (missing) call error_log%raise_from_rank(context=sr_name,&
       &info="ana_grid.h did not set lon_rho/lat_rho (lonr, latr); set spherical = .false. in"&
       &//" GRID_SETTINGS for a Cartesian analytical grid (xr, yr and f)")
     else
       missing = any(xr(1:nx,1:ny) == ana_unset) .or. any(yr(1:nx,1:ny) == ana_unset)
-      if (missing) call error_log%raise_global(context=sr_name,&
+      if (missing) call error_log%raise_from_rank(context=sr_name,&
       &info="ana_grid.h did not set x_rho/y_rho (xr, yr); set spherical = .true. in"&
       &//" GRID_SETTINGS for a spherical analytical grid (lonr, latr)")
     endif
@@ -636,38 +646,18 @@ contains
   end subroutine check_ana_grid_coords  !]
 
 !----------------------------------------------------------------------
-  subroutine precheck  ![
+  subroutine check_grid_type(ncid, sr_name)  ![
+    ! The grid file's variable spherical ('T' or 'F') must agree with GRID_SETTINGS
+    ! spherical, either way; a Cartesian file also gives the domain size xl, el. Called
+    ! from precheck on each rank's own file, and in a PIO build from get_grid on the
+    ! joined file (precheck's dimension checks are for per-rank files).
     use error_handling_mod, only: error_log
-    use checkdims_mod, only: checkdims
     implicit none
-
+    integer(kind=4), intent(in) :: ncid
+    character(len=*), intent(in) :: sr_name
     character(len=1) char1
-    integer(kind=4) :: ierr, ncid, varid, lstr
-    integer(kind=4),dimension(4) :: start
-    character(len=17) :: sr_name = "get_grid/precheck"
+    integer(kind=4) :: ierr, varid
     character(len=1024) :: error_info = ''
-
-
-! Open grid netCDF file for reading. Check that dimensions in the file
-! are consistent with the model, then read all necessary variables.
-
-    ierr=nf90_open(grdname, nf90_nowrite, ncid)
-    if (ierr == nf90_noerr) then
-      ierr=checkdims (ncid, grdname, varid)
-      if (ierr .ne. nf90_noerr) then
-        call error_log%check_netcdf_status(&
-        &netcdf_status=ierr,&
-        &context=sr_name,&
-        &info="Cause of termination: netCDF input.")
-      end if
-    else
-      write(error_info, *)  'Cannot ',&
-      &'open input NetCDF file ''', trim(grdname), '''.'
-      call error_log%check_netcdf_status(&
-      &netcdf_status=ierr,&
-      &context=sr_name,&
-      &info=error_info)
-    endif
 
 ! Logical switch for spherical grid configuration:
 
@@ -711,6 +701,13 @@ contains
         &context=sr_name,&
         &info=error_info)
       endif
+    else if (spherical) then  ! char1 = t/T
+      write(error_info, '(3A)')&
+      &'The grid file ', trim(grdname), ' is Cartesian (spherical = ''F''), but'&
+      &//' GRID_SETTINGS spherical = .true. (the default): set spherical = .false.'
+      call error_log%raise_global(&
+      &context=sr_name,&
+      &info=error_info)
     else ! char1 = t/T
 
 ! Physical dimensions of the basin in XI- and ETA-directions:
@@ -771,6 +768,42 @@ contains
         &info=error_info)
       endif
     endif                     !char1 = t/T
+    call error_log%abort_check()
+  end subroutine check_grid_type  !]
+!----------------------------------------------------------------------
+  subroutine precheck  ![
+    use error_handling_mod, only: error_log
+    use checkdims_mod, only: checkdims
+    implicit none
+
+    integer(kind=4) :: ierr, ncid, varid, lstr
+    integer(kind=4),dimension(4) :: start
+    character(len=17) :: sr_name = "get_grid/precheck"
+    character(len=1024) :: error_info = ''
+
+
+! Open grid netCDF file for reading. Check that dimensions in the file
+! are consistent with the model, then read all necessary variables.
+
+    ierr=nf90_open(grdname, nf90_nowrite, ncid)
+    if (ierr == nf90_noerr) then
+      ierr=checkdims (ncid, grdname, varid)
+      if (ierr .ne. nf90_noerr) then
+        call error_log%check_netcdf_status(&
+        &netcdf_status=ierr,&
+        &context=sr_name,&
+        &info="Cause of termination: netCDF input.")
+      end if
+    else
+      write(error_info, *)  'Cannot ',&
+      &'open input NetCDF file ''', trim(grdname), '''.'
+      call error_log%check_netcdf_status(&
+      &netcdf_status=ierr,&
+      &context=sr_name,&
+      &info=error_info)
+    endif
+
+    call check_grid_type(ncid, sr_name)
     call error_log%abort_check()
 
     ierr=nf90_close(ncid)

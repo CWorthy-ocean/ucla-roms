@@ -101,7 +101,7 @@ class ROMSConfiguration:
         """``marbl`` builds with MARBL (``make MARBL=yes``); runs switch it on with
         ``use_marbl`` in ``MARBL_BIOGEOCHEMISTRY_SETTINGS``. ``pio`` builds with
         ParallelIO (``make PIO=yes``); runs then set ``parallel_io = .true.`` in
-        ``PIO_SETTINGS`` (the template has ``.false.``). ROMS has no cpp keys: a case
+        ``PIO_SETTINGS`` (its default is the build's). ROMS has no cpp keys: a case
         directory holds no ``cppdefs.opt``."""
         self.location = location
         self.marbl = marbl

@@ -44,9 +44,9 @@ module pio_roms
   ! PIO's values).
   character(len=8), public :: pio_direct_read = 'on'
 
-  ! parallel_io must be .true. (the default) in a make PIO=yes build and
-  ! .false. without PIO: it says which files the run reads and writes (joined
-  ! or one per rank) and does not choose the I/O path, which the build fixes.
+  ! parallel_io says which files the run reads and writes (joined or one per
+  ! rank) and does not choose the I/O path, which the build fixes: its default is
+  ! the build's, .true. here (make PIO=yes), and an explicit .false. stops.
   logical, public :: parallel_io = .true.
 
   namelist /PIO_SETTINGS/ parallel_io, pio_stride, pio_direct_read
@@ -773,7 +773,7 @@ contains
       call error_log%raise_global(&
       &context=module_name//'/'//sr_name,&
       &info='PIO_SETTINGS parallel_io = .false. in a build made with make PIO=yes, which reads and'//&
-      &' writes joined files: set parallel_io = .true. (the default), or build without PIO'//&
+      &' writes joined files: set parallel_io = .true. (or leave it out), or build without PIO'//&
       &' (make PIO=no) for files with one piece per rank')
     end if
 
@@ -3082,10 +3082,10 @@ contains
 
   logical, parameter, public  :: use_pio = .false.
 
-  ! Read in every build: without PIO, parallel_io must be .false. (its default
-  ! is .true., for make PIO=yes builds); pio_stride and pio_direct_read are
-  ! parsed and not used.
-  logical, public :: parallel_io = .true.
+  ! Read in every build: without PIO, parallel_io defaults to .false., the build's
+  ! value, and an explicit .true. stops; pio_stride and pio_direct_read are parsed
+  ! and not used.
+  logical, public :: parallel_io = .false.
   integer(kind=4) :: pio_stride = 1
   character(len=8) :: pio_direct_read = 'on'
   namelist /PIO_SETTINGS/ parallel_io, pio_stride, pio_direct_read
@@ -3110,13 +3110,13 @@ contains
       &context=module_name//'/'//sr_name,&
       &info='could not read PIO_SETTINGS section of namelist file: '//trim(msg))
     end if
-    close(namelist_unit)   ! a missing group keeps the default, .true.
+    close(namelist_unit)   ! a missing group keeps the default, .false.
 
     if (parallel_io) then
       call error_log%raise_global(&
       &context=module_name//'/'//sr_name,&
-      &info='PIO_SETTINGS parallel_io = .true. (the default) needs a build made with make PIO=yes;'//&
-      &' set parallel_io = .false. for files with one piece per rank')
+      &info='PIO_SETTINGS parallel_io = .true. needs a build made with make PIO=yes; set'//&
+      &' parallel_io = .false. (or leave it out) for files with one piece per rank')
     else if (mpi_masking) then   ! here, before ROMS looks for the per-rank grid file
       call error_log%raise_global(&
       &context=module_name//'/'//sr_name,&
