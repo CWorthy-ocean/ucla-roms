@@ -1164,7 +1164,7 @@ contains
     &'  imex_allow_explicit =', imex_allow_explicit, '  imex_selftest =', imex_selftest
     write(*,'(3x,A,I2,A,I2,A,I2)') 'imex_verbose =', imex_verbose, '  imex_warm =', imex_warm,&
     &'  imex_mix_split =', imex_mix_split
-    if (imex_diag_level >= 0) write(*,'(3x,A,I2,A)') 'imex_diag_level =', imex_diag_level, ' (SL_PORT1: the'&
+    if (imex_diag_level >= 0) write(*,'(3x,A,I2,A)') 'imex_diag_level =', imex_diag_level, ' (the'&
     &//' diagnostics level of IMEX, SL and the free surface; imex_verbose, sl_diag, fs_verbose follow it)'
     write(*,'(3x,A,ES10.2)') "unknown eta = db/N2, operator N2 + c D_b D_b^T;  imex_n2_taper =", imex_n2_taper
     if (imex_corr_adv == 1) write(*,'(3x,A)') 'imex_corr_adv = 1: corrector rhs with the step''s advective'&

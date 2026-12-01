@@ -66,10 +66,10 @@ module timers
   &  '    SL tracer sweeps',   '    SL tracer vertical',  '    SL mom prep',&
   &  '    SL mom horizontal',  '    SL mom hot columns',  '    SL mom Coriolis',&
   &  '    SL mom predictor',   '    SL trc predictor',&
-  &  '    SL A2 split h',      '    SL A2 split v',      '    SL A2 factor',&
-  &  '    SL A2 exchange',     '    SL A2 apply',        '    SL A2 lines',&
-  &  '    SL F4 split h',      '    SL F4 split v',      '    SL F4 factor',&
-  &  '    SL F4 exchange',     '    SL F4 apply',        '    SL F4 census+lines',&
+  &  '    SL plim split h',    '    SL plim split v',    '    SL plim factor',&
+  &  '    SL plim exch',       '    SL plim apply',      '    SL plim lines',&
+  &  '    SL ctr_fct split h', '    SL ctr_fct split v', '    SL ctr_fct factor',&
+  &  '    SL ctr_fct exch',    '    SL ctr_fct apply',   '    SL ctr_fct census',&
   &  '    SL mprep weights',   '    SL mprep volumes',   '    SL mprep fallback',&
   &  '    SL mprep criterion', '    SL mprep diag',      '    SL mprep departure',&
   &  '    SL filt setup',      '    SL filt start',      '    SL filt pass 1',&
