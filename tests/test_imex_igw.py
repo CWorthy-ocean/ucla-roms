@@ -228,20 +228,26 @@ SL_LOW = {"sl_adv": True, "sl_c_lo": 0.0, "sl_c_hi": 1.0e-5}
 SL_HIGH = {"sl_adv": True, "sl_c_lo": 2.0, "sl_c_hi": 2.5}
 # the IMEX key sl_adv requires with imex_corr_adv = 1, the default (it stops at start-up otherwise)
 SL_IMEX = {"imex_corr_adv_vimp": 1}
+# the pieces of the default setting that act on every face, not only on hot ones: the transport
+# difference (key 11), the two limiters, the advective-form vertical momentum advection and the
+# tracer-mixing sub-steps, off
+SL_EVERY_FACE_OFF = {"sl_ctr": 0, "sl_ctr_fct": 0, "sl_plim": 0, "sl_madv": 0, "sl_tmix_dcap": 0.0}
 
 
 def test_sl_adv_below_threshold_changes_nothing(imex_configuration, input_dir, tmp_path):
     """Swept-volume advection (SL_ADV_SETTINGS) with thresholds above every face's 2-D
-    Courant number: no face is hot, so the output is that of sl_adv off bit for bit, and
-    an SL line is printed every step (ninfo = 1) with no hot face. Both runs set
-    imex_corr_adv_vimp = 1, which sl_adv requires."""
+    Courant number and the setting's every-face pieces off (SL_EVERY_FACE_OFF): no face is
+    hot, so the output is that of sl_adv off bit for bit, and an SL line is printed every
+    step (ninfo = 1) with no hot face. Both runs set imex_corr_adv_vimp = 1, which sl_adv
+    requires. (The default setting's every-face pieces change the solution also where no
+    face is hot.)"""
     conf = imex_configuration
     nml = imex_namelist(input_dir, "modal", **SL_IMEX)
     off = tmp_path / "off"
     off.mkdir()
     conf.run(nml, cwd=off)
 
-    nml["SL_ADV_SETTINGS"].update(SL_HIGH)
+    nml["SL_ADV_SETTINGS"].update({**SL_HIGH, **SL_EVERY_FACE_OFF})
     on = tmp_path / "on"
     on.mkdir()
     log = conf.run(nml, cwd=on, capture_output=True)
