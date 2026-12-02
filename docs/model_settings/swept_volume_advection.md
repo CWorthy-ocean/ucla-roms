@@ -1,34 +1,25 @@
-# Swept-volume advection (experimental, in development)
+# Swept-volume advection (experimental)
 
 With the IMEX step (`imex_igw = .true.`) the internal waves no longer limit the baroclinic time step; horizontal advection does (keep the horizontal Courant number below about 0.8, see [Implicit internal waves](implicit_internal_waves.md)). Swept-volume advection is meant to lift that limit where it binds: on faces where the 2-D Courant number is large, u, v, T and S take the flux of the volume swept through the face over the step (a flux-form semi-Lagrangian flux, the Lin-Rood scheme that [BGC tracer subcycling](bgc_subcycling.md) uses for its window transport) instead of the stock third-order flux, blended smoothly between the two.
 
-**Status: tracers and momentum (stage 3 of the plan), experimental.** T, S, the passive tracers stepped with the dynamics, u and v take the swept flux on hot faces. Not yet validated for longer steps. With `sl_adv = .false.` (the default, also when the group is absent) the model is bit-for-bit the same as without this feature, and a run with `sl_adv = .true.` in which no face is hot (the largest `c2d` below `sl_c_lo` on every step) is bit-for-bit the same as `sl_adv = .false.` with the same `IMEX_IGW_SETTINGS` (with `imex_corr_adv = 1`, the default, `imex_corr_adv_vimp = 1`, which `sl_adv` then requires).
+**Status: tracers and momentum, experimental; the defaults are the setting validated at a 3600 s step.** T, S, the passive tracers stepped with the dynamics, u and v take the swept flux on hot faces. With `sl_adv = .false.` (the default, also when the group is absent) the model is bit-for-bit the same as without this feature: no key of the group acts then.
 
-## 1. Settings
-
-Namelist group `SL_ADV_SETTINGS` (optional; requires, in `IMEX_IGW_SETTINGS`, `imex_igw = .true.` and, with `imex_corr_adv = 1` (the default), `imex_corr_adv_vimp = 1`):
-
-| Setting | Default | Description |
-|--------|---------|-------------|
-| `sl_adv` | `.false.` | Swept-volume advection on the faces whose 2-D Courant number `c2d` exceeds `sl_c_lo` |
-| `sl_c_lo` | `0.6` | `c2d` where the blend starts (weight 0) |
-| `sl_c_hi` | `0.9` | `c2d` from which a face is fully swept (weight 1); `0 <= sl_c_lo < sl_c_hi` |
-| `sl_cmax` | `5.0` | ROMS stops when the largest `c2d` of the faces that stay swept after the near-degenerate fallbacks exceeds it (faces put back to stock are advanced by the stock scheme and not tested); must exceed `sl_c_hi` |
-| `sl_diag` | `0` | 1: the `SL_DIAG` and `SL_TRC` lines (section 4) |
-| `sl_mvol` | `1` | Momentum swept volumes: 1 = the 2-point means of `dt (U^n + U*)/2`, with the closure of the momentum cells' volume budget; 2 = of `dt U*`, the transport the rho cells' volumes are stepped with (no closure) |
-| `sl_defmax` | `0.0` | With `sl_mvol = 1`: the closure defect `def` is clipped to `+-sl_defmax` (0: no limit) |
-| `sl_c2pass` | `0.8` | T, S and the key's X take at least two sub-passes on a level where a face that stays swept has `c2d` above it (0: off): one pass at `c2d` 0.8-1 keeps most of a two-cell pattern, two passes damp it |
-| `sl_pred` | `2` | Predictor on fully swept faces: 0 = the stock Eulerian flux everywhere (results before the key was added); 1 = semi-Lagrangian for u and v (the predictor's start field taken at the departure point); 2 = also for the tracers of the dynamics step |
-
-**The long-step keys.** Further keys of the group, all off by default, make up with the IMEX keys `imex_eos`, `imex_corr_bt` and `imex_pc_direct` the setting that runs at a 3600 s step (see the table of [runtime settings](runtime_settings.md#sl_adv_settings) for their values):
+**The setting (the defaults).** With these `SL_ADV_SETTINGS` defaults and the IMEX settings below, the model ran at 3600 s, from a cold start and spun up, on five regional domains (from 3 to 12 km, steep shelves and open boundaries on up to four sides) and on a 12 km Pacific basin, with the per-step temperature and salinity inside the range of a short-step reference run, and with exact restarts. Besides the swept fluxes it has pieces that act on every face, not only the hot ones, so a run with `sl_adv = .true.` differs from one with `.false.` even where no face is hot:
 - `sl_ctr = 11`: the tracer step takes the transports of the corrector's solve and the frozen weights, and adds the difference to the final transports, scaled per face column (`sl_ctr_ch`, `sl_ctr_eb`) and with its vertical part capped (`sl_ctr_cv`);
 - two Zalesak limiters: on the corrector's explicit tracer flux (`sl_ctr_fct = 2`) and on the tracer predictor's (`sl_plim = 2`);
 - the momentum's implicit vertical advection in advective form (`sl_madv = 1`);
-- the lateral tracer mixing in sub-steps (`sl_tmix_dcap > 0`);
-- a grid-scale filter across the swept faces (`sl_filt = 1`), whose coefficient depends on the grid and the step only and is zero below the step `cstar dx/uref`;
-- guards and limits: `sl_tfloor`, `sl_edge_fix`, `sl_cor_mask`, `sl_ckeep_t`, `sl_msubmax`; and a box dump for diagnosis (`sl_box`).
+- the lateral tracer mixing in sub-steps (`sl_tmix_dcap = 0.1`);
+- a grid-scale filter across the swept faces (`sl_filt = 1`), whose coefficient depends on the grid and the step only and is zero below the step `cstar dx/uref` (on a 12 km grid at 3600 s it does no work).
 
-`sl_ctr`, `sl_ctr_fct`, `sl_plim`, `sl_madv` and `sl_tmix_dcap` act on every face, not only the hot ones. All of them act only with `sl_adv = .true.`; with their defaults a run is unchanged.
+It also sets guards and limits (`sl_tfloor`, `sl_edge_fix`, `sl_cor_mask`, `sl_ckeep_t`, `sl_msubmax`, `sl_cmax`) to the values it was validated with.
+
+The IMEX settings it was validated with (`IMEX_IGW_SETTINGS`): `imex_theta_c = 0.65`, `imex_nu = 0.2`, `imex_rho = 0.15`, `imex_tol_pred = imex_tol_corr = 1.0e-4`, `imex_corr_adv_vimp = 1`, `imex_obc_mode = 'modal'`, `imex_bref_trigger = 0.01`, `imex_eos = 2`, `imex_corr_bt = 3`, `imex_pc_direct = 1`; and in `IMPLICIT_FS` `fs_mode = 'implicit'`, `fs_rho_inf = 0.0`. These are not the IMEX defaults (they would change every IMEX run); at start-up a note lists the ones a run with `sl_adv = .true.` does not use. For production, `imex_diag_level = 0` gives the same results with less output and work.
+
+## 1. Settings
+
+Namelist group `SL_ADV_SETTINGS` (optional; requires, in `IMEX_IGW_SETTINGS`, `imex_igw = .true.` and, with `imex_corr_adv = 1` (the default), `imex_corr_adv_vimp = 1`). The keys and their defaults are listed in [Runtime settings](runtime_settings.md#sl_adv_settings). With `sl_ctr`, `sl_ctr_fct`, `sl_plim`, `sl_madv` and `sl_tmix_dcap` set to 0, a run in which no face is hot (the largest `c2d` below `sl_c_lo` on every step) is bit-for-bit the same as `sl_adv = .false.` with the same `IMEX_IGW_SETTINGS`.
+
+The keys act only with `sl_adv = .true.`. `sl_box = 1` writes a box dump for diagnosis (off by default).
 
 `sl_adv` needs the default tracer corrector (UP3 horizontally, thickness-aware U3 vertically): it stops with a message under `ADV_ISONEUTRAL` or `PARABOLIC_SPLINES`. With `imex_corr_adv = 1` (the default) it also stops at start-up unless `imex_corr_adv_vimp = 1` in `IMEX_IGW_SETTINGS` (section 3, IMEX corrector; [vertical Courant number above 1](implicit_internal_waves.md#vertical-courant-number-above-1-and-imex_corr_adv_vimp)).
 

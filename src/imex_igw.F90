@@ -114,6 +114,7 @@ module imex_igw
   public :: imex_obc_faces
   public :: imex_nbref
   public :: imex_fd_keep, imex_bt_feed, imex_fd_back   ! imex_corr_bt = 3 (main)
+  public :: imex_sl_setting_diffs                      ! sl_adv_mod's start-up note
   public :: imex_pg_nm1_add
 
   ! SL_ADV (sl_adv_mod, sl_x_prep): with advb_sl, imex_advb_rhs adds advb_slrt to the advective
@@ -13166,5 +13167,36 @@ contains
     s = sin(12.9898_8*ig + 78.233_8*jg + 37.719_8*k + 4.581_8*seed)*43758.5453_8
     h = s - floor(s) - 0.5_8
   end function imex_hash01
+
+  !----------------------------------------------------------------------
+  subroutine imex_sl_setting_diffs(found)
+    ! for read_nml_sl_adv's start-up note: the IMEX_IGW_SETTINGS keys in which this run differs from the
+    ! IMEX setting that swept-volume advection was validated with at long steps (3600 s on five regional domains and
+    ! a Pacific basin, docs/model_settings/swept_volume_advection.md), as a comma-separated list of the validated
+    ! values (empty if none). Reads the keys only; nothing else changes
+    implicit none
+    character(len=*), intent(out) :: found
+    real(kind=8), parameter :: rt = 1.e-12_8
+    found = ''
+    if (imex_corr_bt /= 3) call add('imex_corr_bt = 3')
+    if (imex_eos /= 2) call add('imex_eos = 2')
+    if (abs(imex_theta_c - 0.65_8) > rt .or. abs(imex_nu - 0.2_8) > rt .or. abs(imex_rho - 0.15_8) > rt)&
+    &  call add('imex_theta_c = 0.65, imex_nu = 0.2, imex_rho = 0.15')
+    if (abs(imex_tol_pred - 1.e-4_8) > rt .or. abs(imex_tol_corr - 1.e-4_8) > rt)&
+    &  call add('imex_tol_pred = imex_tol_corr = 1e-4')
+    if (abs(imex_bref_trigger - 0.01_8) > rt) call add('imex_bref_trigger = 0.01')
+    if (trim(imex_obc_mode) /= 'modal') call add("imex_obc_mode = 'modal'")
+    if (imex_pc_direct /= 1) call add('imex_pc_direct = 1')
+  contains
+    subroutine add(s)
+      character(len=*), intent(in) :: s
+      if (len_trim(found) + len(s) + 2 > len(found)) return
+      if (len_trim(found) > 0) then
+        found = trim(found)//', '//s
+      else
+        found = s
+      end if
+    end subroutine add
+  end subroutine imex_sl_setting_diffs
 
 end module imex_igw

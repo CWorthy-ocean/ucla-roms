@@ -784,14 +784,21 @@ imex_pc_direct = 0                   ! 1: the preconditioner's mode operators as
 /
 
 !================================================================================
-!                SWEPT-VOLUME ADVECTION (EXPERIMENTAL, IN DEVELOPMENT)
+!                SWEPT-VOLUME ADVECTION (EXPERIMENTAL)
 !================================================================================
 ! Requires, in IMEX_IGW_SETTINGS, imex_igw = .true. and, with
 ! imex_corr_adv = 1 (the default), imex_corr_adv_vimp = 1 (sl_adv stops at
 ! start-up otherwise). Optional group:
 ! absent means sl_adv = .false. With sl_adv on, u, v, T, S and the passive
 ! tracers of the dynamics step take swept-volume fluxes on faces whose 2-D
-! Courant number exceeds sl_c_lo.
+! Courant number exceeds sl_c_lo; the defaults below are the setting validated
+! at 3600 s, whose pieces (sl_ctr, sl_ctr_fct, sl_plim, sl_madv, sl_tmix_dcap)
+! act on every face, not only the swept ones. It was validated with these IMEX
+! keys (a start-up note lists the ones a run does not use):
+!   imex_theta_c = 0.65, imex_nu = 0.2, imex_rho = 0.15, imex_tol_pred = 1.0e-4,
+!   imex_tol_corr = 1.0e-4, imex_corr_adv_vimp = 1, imex_obc_mode = 'modal',
+!   imex_bref_trigger = 0.01, imex_eos = 2, imex_corr_bt = 3, imex_pc_direct = 1
+! and, in IMPLICIT_FS, fs_mode = 'implicit', fs_rho_inf = 0.0.
 ! See docs/model_settings/swept_volume_advection.md.
 !================================================================================
 &SL_ADV_SETTINGS                                                  !sl_adv_mod.F90
@@ -799,22 +806,22 @@ sl_adv = .false.                     ! Swept-volume advection (T, S, passive tra
                                      ! faces whose 2-D Courant number c2d exceeds sl_c_lo
 sl_c_lo = 0.6                        ! c2d where the blend with the swept flux starts
 sl_c_hi = 0.9                        ! c2d from which a face is fully swept
-sl_cmax = 5.0                        ! Stop when the largest c2d of a face that stays swept exceeds it
-sl_ckeep_t = 3.5                     ! Near-degenerate fallback: a flagged face above this c2d stays swept (<= sl_cmax)
-sl_msubmax = 16                      ! Stop when a level needs more swept sub-passes than this
-sl_tfloor = 0                        ! 1: every level takes the pseudo-volume floor in the T, S sweeps (sl_ctr 11)
-sl_edge_fix = 0                      ! 1: the vertical carry's pseudo-density guarded (pseudo-volume >= half the cell)
-sl_cor_mask = 0                      ! 1: the swept Coriolis term reads u, v with land faces masked
-sl_madv = 0                          ! 1: the momentum's implicit vertical advection in advective form (both stages)
-sl_ctr = 0                           ! 11: the tracer step with the corrector's solve transports and the scaled
+sl_cmax = 8.0                        ! Stop when the largest c2d of a face that stays swept exceeds it
+sl_ckeep_t = 8.0                     ! Near-degenerate fallback: a flagged face above this c2d stays swept (<= sl_cmax)
+sl_msubmax = 128                     ! Stop when a level needs more swept sub-passes than this
+sl_tfloor = 1                        ! 1: every level takes the pseudo-volume floor in the T, S sweeps (sl_ctr 11)
+sl_edge_fix = 1                      ! 1: the vertical carry's pseudo-density guarded (pseudo-volume >= half the cell)
+sl_cor_mask = 1                      ! 1: the swept Coriolis term reads u, v with land faces masked
+sl_madv = 1                          ! 1: the momentum's implicit vertical advection in advective form (both stages)
+sl_ctr = 11                          ! 11: the tracer step with the corrector's solve transports and the scaled
                                      ! transport difference; 0: off
 sl_ctr_ch = 0.5                      ! sl_ctr 11: the difference scaled to this Courant number per face column
 sl_ctr_eb = 2                        ! sl_ctr 11: no difference within this many cells of an open edge
-sl_ctr_cv = 1.0e30                   ! sl_ctr 11: its explicit vertical difference flux capped at this Courant number
-sl_ctr_fct = 0                       ! 2: Zalesak limiter on the corrector's explicit tracer flux (needs sl_ctr = 11)
-sl_plim = 0                          ! 2: Zalesak limiter on the tracer predictor's explicit fluxes; 0: off
-sl_tmix_dcap = 0.0                   ! Lateral tracer mixing sub-stepped so its diffusion number stays <= this (0: off)
-sl_filt = 0                          ! 1: grid-scale filter across the swept faces at the end of the step
+sl_ctr_cv = 1.0                      ! sl_ctr 11: its explicit vertical difference flux capped at this Courant number
+sl_ctr_fct = 2                       ! 2: Zalesak limiter on the corrector's explicit tracer flux (needs sl_ctr = 11)
+sl_plim = 2                          ! 2: Zalesak limiter on the tracer predictor's explicit fluxes; 0: off
+sl_tmix_dcap = 0.1                   ! Lateral tracer mixing sub-stepped so its diffusion number stays <= this (0: off)
+sl_filt = 1                          ! 1: grid-scale filter across the swept faces at the end of the step
 sl_filt_uref = 1.512                 ! Filter: reference speed [m/s]; k_f = min(kmax, beta max(0, uref dt/dx - cstar))
 sl_filt_beta = 0.058                 ! Filter: slope beta of the law
 sl_filt_cstar = 2.18                 ! Filter: threshold Courant number cstar of the law

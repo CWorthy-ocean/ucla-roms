@@ -60,7 +60,7 @@ module sl_adv_mod
   logical, public, protected :: sl_adv = .false.     ! swept-volume advection (needs imex_igw)
   real(kind=8), public, protected :: sl_c_lo = 0.6_8   ! c2d where the blend starts (weight 0)
   real(kind=8), public, protected :: sl_c_hi = 0.9_8   ! c2d from which faces are fully swept
-  real(kind=8), public, protected :: sl_cmax = 5._8    ! stop when the largest c2d exceeds it
+  real(kind=8), public, protected :: sl_cmax = 8._8    ! stop when the largest c2d exceeds it (was 5)
   integer(kind=4), public, protected :: sl_diag = 0    ! 1: SL_DIAG line (shadow tracer constancy, budgets)
   ! imex_igw's imex_diag_level (read_nml_sl_adv; -1 not set): sl_diag = 1 from level 2 on; the lines
   ! without a switch of their own print from level 2 on (the SL line and SL_TRC from level 1 on)
@@ -94,7 +94,7 @@ module sl_adv_mod
   ! weights make theirs, as mwux .. mwvy do): uniform on a uniform grid and constant in time, i.e. a law in dt and dx
   ! only: nu4_f = 2 k_f dx^4 / dt = 2 beta (uref dx^3 - cstar dx^4 / dt) above dt* = cstar dx/uref, 0 below.
   ! sl_filt_uref: the speed of the flow whose swept step needs F (1.512 m/s on our steepest test domain).
-  integer(kind=4), public, protected :: sl_filt = 0
+  integer(kind=4), public, protected :: sl_filt = 1
   real(kind=8), public, protected :: sl_filt_uref = 1.512_8
   real(kind=8), public, protected :: sl_filt_beta = 0.058_8
   real(kind=8), public, protected :: sl_filt_cstar = 2.18_8
@@ -104,10 +104,10 @@ module sl_adv_mod
   ! sl_v1min of the cell, as the scheme's other pseudo-densities do; elsewhere v1 = Hz^n (the plain e^n + Gd_h/Hz^n).
   ! With partial weights (a stock inflow face, a swept outflow face) v1 can vanish (3e-5 Hz^n was seen in a test run).
   ! 0: unguarded (as before)
-  integer(kind=4), public, protected :: sl_edge_fix = 0
+  integer(kind=4), public, protected :: sl_edge_fix = 1
   ! the near-degenerate fallback's upper constant (c2d above it: a flagged face goes back to
-  ! stock); default the parameter's former value 3.5
-  real(kind=8), public, protected :: sl_ckeep_t = 3.5_8
+  ! stock); default 8 (the parameter it replaced was 3.5)
+  real(kind=8), public, protected :: sl_ckeep_t = 8._8
   ! (diagnosis) sl_box = 1: a box dump (stream files slbox_r<rank>.bin in the run directory) of global
   ! columns sl_box_i +- sl_box_hw, sl_box_j +- sl_box_hw, levels sl_box_k0..sl_box_k1, steps sl_box_s0..sl_box_s1
   ! (format: int32 header 7341, step, fid, box 1, gi0, gi1, gj0, gj1, k0, k1, then float64 a(i,j,k))
@@ -121,25 +121,25 @@ module sl_adv_mod
   ! imex_mix_split = 2; otherwise one pass).
   ! dn_max is the global largest diff2 dt max(pm, pn)^2 over the wet cells and tracers (set once). Flux form
   ! (content kept, a uniform field stays uniform). With sl_diag > 0 an SL_TMIX line per step.
-  real(kind=8), public, protected :: sl_tmix_dcap = 0._8
+  real(kind=8), public, protected :: sl_tmix_dcap = 0.1_8
   ! sl_cor_mask = 1: sl_uv_cor multiplies its working copies sl_zu, sl_zv of u, v(nnew)/Hz by umask, vmask, so the
   !   Coriolis averages coru, corv of the hot (wet) faces do not read the land faces' unmasked step3d_uv1 values
   !   (up to 1.08 m/s at a domain corner in a test run). 0: as before.
   ! With sl_diag > 0 an SL_VPASS line per step (sl_x_prep): fully swept cells (all four face weights 1) with the key's
   !   cz above 0.5, 1, 2, 4, the sum over those above 0.5 of ceil(cz / 0.5), the same sum on the busiest rank, hot
   !   columns, hot columns with such a cell; a cell's cz is the larger of its two interfaces'.
-  integer(kind=4), public, protected :: sl_cor_mask = 0
+  integer(kind=4), public, protected :: sl_cor_mask = 1
   ! sl_msubmax: the most swept sub-passes a level may take (tracers or
   ! momentum); a level that needs more stops the run, naming the cell (sl_subpasses, sl_uv_prep_tile). Was a
-  ! parameter (16); now a key of SL_ADV_SETTINGS, default 16, at least 1. What a correct count can reach: see the
+  ! parameter (16); now a key of SL_ADV_SETTINGS, default 128, at least 1. What a correct count can reach: see the
   ! comment above sl_cstock.
-  integer(kind=4), public, protected :: sl_msubmax = 16
+  integer(kind=4), public, protected :: sl_msubmax = 128      ! the setting's value (was 16)
   namelist /SL_ADV_SETTINGS/ sl_msubmax
   ! sl_tfloor = 1: with the weights frozen (sl_ctr 11, which calls sl_ctr_guard in place of the second
   ! sl_cfallback) every level takes
   ! the floor sl_vfloor in the T, S call (sl_t_prep: sl_keept true before its sl_subpasses; the criterion and the
   ! sweeps of step3d_t), in place of 1e-3 on levels without a kept face. 0: off.
-  integer(kind=4), public, protected :: sl_tfloor = 0
+  integer(kind=4), public, protected :: sl_tfloor = 1
   namelist /SL_ADV_SETTINGS/ sl_tfloor
   ! sl_madv: the momentum's implicit vertical advection
   ! in advective form. In each tridiagonal of the momentum step (pre_step3d's u, v and step3d_uv1's u, v) row k's
@@ -149,7 +149,7 @@ module sl_adv_mod
   ! the drag at k = 1): a depth-uniform acceleration has gain 1. 0: off (the old statements, untouched); 1: both
   ! stages. With sl_diag > 0 an SL_MADV line
   ! per step and stage where it is on (sl_madv_line).
-  integer(kind=4), public, protected :: sl_madv = 0
+  integer(kind=4), public, protected :: sl_madv = 1           ! the setting's value (was 0)
   namelist /SL_ADV_SETTINGS/ sl_madv
   namelist /SL_ADV_SETTINGS/ sl_cor_mask
   ! sl_ctr: the tracer step takes the transports of the
@@ -161,7 +161,7 @@ module sl_adv_mod
   ! transports are swapped in around step3d_t and the final ones put back after it (sl_ctr_swap). Face values: the
   ! operator's (imex_bcoef: centred 4th-order cu, cv and the thickness-aware C4 interface value cz of t_vadv_c4).
   ! Values: 11 (below); 0: off. An SL_CTR line every step (sl_ctr_stats).
-  integer(kind=4), public, protected :: sl_ctr = 0
+  integer(kind=4), public, protected :: sl_ctr = 11
   namelist /SL_ADV_SETTINGS/ sl_ctr
   ! the kept transports (ctr_f*, ctr_w*), the final ones during step3d_t (ctr_s*), the difference
   ! dF, dW = (We + Wi) final less kept (ctr_du, ctr_dv, ctr_dw; with halos as FlxU, We)
@@ -192,7 +192,7 @@ module sl_adv_mod
   ! 1e30: off (the call and the extended SL_CTR line are under sl_ctr_cv < 1e29). The cap's counts of the step
   ! (cv_n interfaces capped, cv_pre the largest c before the cap and its cell code, cv_post the largest after it)
   ! are appended to the SL_CTR line
-  real(kind=8), public, protected :: sl_ctr_cv = 1.d30
+  real(kind=8), public, protected :: sl_ctr_cv = 1._8         ! the setting's value (was 1e30, off)
   namelist /SL_ADV_SETTINGS/ sl_ctr_cv
   real(kind=8) :: cv_n = 0._8, cv_pre(2) = 0._8, cv_post = 0._8
   ! sl_ctr_fct: the flux-corrected (Zalesak) limiter of sl_ctr 11's added tracer fluxes, the
@@ -205,7 +205,7 @@ module sl_adv_mod
   ! tL = content / Ve, Ve = Hz^n+1 + dt pm pn (Wi(k) - Wi(k-1)) (the implicit step's row sum with the kept Wi), is
   ! moved above the max or below the min of S^n and T* = t(nrhs) over its wet 3 x 3 x 3 neighbourhood (a cell with
   ! Ve <= 0 takes no A). R+- are exchanged (halos); flux form, so content is conserved. 0: off.
-  integer(kind=4), public, protected :: sl_ctr_fct = 0
+  integer(kind=4), public, protected :: sl_ctr_fct = 2        ! the setting's value (was 0)
   namelist /SL_ADV_SETTINGS/ sl_ctr_fct
   real(kind=8), allocatable, dimension(:,:,:,:) :: fct_ax, fct_ay, fct_az
   real(kind=8), allocatable, dimension(:,:,:) :: fct_rp, fct_rm
@@ -237,7 +237,7 @@ module sl_adv_mod
   ! tmin Ve)+, R+- = min(1, Q / P) (0 where Ve <= 0), exchanged; per face C = min(R+ of the cell A enters, R- of the
   ! cell it leaves); the content takes -dtau pm pn ((1 - w) div_h(C A) + d_z(C A)). An SL_PFCT line per tracer and
   ! step (diagnostics level 2). Nothing is kept across steps. Momentum is not touched.
-  integer(kind=4), public, protected :: sl_plim = 0
+  integer(kind=4), public, protected :: sl_plim = 2           ! the setting's value (was 0)
   namelist /SL_ADV_SETTINGS/ sl_plim
   ! the keys that act outside this module (pre_step3d: sl_plim; step3d_t: sl_ctr_fct; t3dmix: sl_tmix_dcap)
   ! take effect only with sl_adv: the call sites test these flags, set once by read_nml_sl_adv (all .false. when
@@ -277,7 +277,7 @@ module sl_adv_mod
   ! as near-degenerate; <= 0 off (the default: with the pseudo-density guard of the hot columns it is not needed)
   real(kind=8), parameter :: sl_czmom = 0._8
   ! the run stops when a level needs more than sl_msubmax swept sub-passes (the key, declared above the
-  ! namelist; default 16). What a correct count can reach: on a level without a kept face the near-degenerate
+  ! namelist; default 128). What a correct count can reach: on a level without a kept face the near-degenerate
   ! fallback keeps the pseudo-volumes of swept cells above half the cell (sl_v1min) and sl_cmax bounds c2d, so the
   ! count stays within about 2 sl_cmax / 0.95 (11 at sl_cmax 5, 17 at 8); on a level with a kept face the criterion's
   ! pseudo-volume is floored at sl_vfloor instead, so a kept face of c2d up to sl_ckeep can need up to
@@ -436,10 +436,12 @@ contains
     use param, only: mynode
     use imex_igw, only: imex_on, imex_corr_adv, imex_corr_adv_vimp
     use imex_igw, only: imex_diag_level
+    use imex_igw, only: imex_sl_setting_diffs   ! the start-up note
     implicit none
     integer(kind=4) :: namelist_unit, ios
     character(len=15) :: sr_name = "read_nml_sl_adv"
     character(len=256) :: msg
+    character(len=512) :: diffs
 
     call open_namelist_file(namelist_unit)
     rewind(namelist_unit)
@@ -492,7 +494,7 @@ contains
     &context=module_name//"/"//sr_name, info="sl_adv: sl_cor_mask must be 0 or 1")
     if (mynode == 0 .and. sl_cor_mask /= 0) write(*,'(1x,A,I2)') 'SL_ADV: trajectory Coriolis sweeps read'&
     &//' u, v(nnew) masked (land faces 0) sl_cor_mask =', sl_cor_mask
-    if (mynode == 0 .and. sl_diag > 0) write(*,'(1x,A)') 'SL_ADV: SL_VPASS line (every step, SL_LAW5) = step,'&
+    if (mynode == 0 .and. sl_diag > 0) write(*,'(1x,A)') 'SL_ADV: SL_VPASS line (every step) = step,'&
     &//' fully swept cells with the key''s cz above 0.5, 1, 2, 4; sum of ceil(cz/0.5) over those above 0.5; the'&
     &//' same sum on the busiest rank; hot columns; % of them with such a cell'
     ! the fallback constant, the box dump
@@ -606,7 +608,7 @@ contains
     ! lines only when the keys are set away from their defaults
     if (mynode == 0 .and. sl_ckeep_t /= 3.5_8) write(*,'(1x,A,ES10.3)') 'SL_ADV: near-degenerate fallback'&
     &//' constant sl_ckeep_t =', sl_ckeep_t
-    if (mynode == 0 .and. sl_diag > 0) write(*,'(1x,A)') 'SL_ADV: SL_CKEEP line (every step, SL_VSTEP) = step,'&
+    if (mynode == 0 .and. sl_diag > 0) write(*,'(1x,A)') 'SL_ADV: SL_CKEEP line (every step) = step,'&
     &//' faces put to stock above sl_ckeep (tracer level-n test, tracer corrector tests, momentum), the largest c2d'&
     &//' among them and its cell (i, j, k)'
     if (mynode == 0 .and. sl_box > 0) write(*,'(1x,A,7I8)') 'SL_ADV: box dump sl_box_i, _j, _hw, _k0, _k1, _s0,'&
@@ -622,6 +624,11 @@ contains
     sl_plim_on = (sl_plim == 2)
     sl_fct_on = (sl_ctr_fct == 2)
     sl_tmix_on = (sl_tmix_dcap > 0._8)
+    ! a note (no stop) when the IMEX keys differ from the setting SL was validated with at long steps
+    call imex_sl_setting_diffs(diffs)
+    if (mynode == 0 .and. len_trim(diffs) > 0) write(*,'(1x,A)') 'SL_ADV: note: swept-volume advection was'&
+    &//' validated at long steps with these IMEX_IGW_SETTINGS, which this run does not use: '//trim(diffs)&
+    &//' (see docs/model_settings/swept_volume_advection.md)'
   end subroutine read_nml_sl_adv
 
 ! ----------------------------------------------------------------------
