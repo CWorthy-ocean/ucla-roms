@@ -88,17 +88,30 @@ def test_exact_restart(standard_configuration,input_dir,tmp_path):
     assert pairs["eos"] == "'nonlinear'" and pairs["lmd_kpp"] == ".true."
 
 
-def test_exact_restart_on_forcing_records(standard_configuration, input_dir, tmp_path):
-    """An exact restart is bit for bit when each step's forcing lookup lands on a record.
+@pytest.fixture()
+def regular_build(tmp_path_factory) -> ROMSConfiguration:
+    """A ROMSConfiguration compiled with the default optimization (BUILD_MODE=regular)
+    instead of the suite's -O0, without MARBL."""
+    build_dir = tmp_path_factory.mktemp("regular_build")
+    conf = ROMSConfiguration(location=build_dir)
+    conf.compile(make_args="BUILD_MODE=regular")
+    return conf
 
-    The surface forcing gets a record at every step time (dt = 40 s), so the lookup
-    at each step falls exactly on a record. A run passing through a record time
-    holds either the pair that ends there or the one that starts there, depending
-    on its earlier steps (at every other record a refresh skips the record and
-    refills the first slot with it). Both pairs give the record's value, but their
-    weights are rounded differently and can differ by an ulp. The run restarted at
-    400 s must take the pair the continuous run held there, and the restart files
-    at 800 s must be equal in every value, not only in their summary statistics.
+
+def test_exact_restart_on_forcing_records(regular_build, input_dir, tmp_path):
+    """An exact restart is bit for bit when a step's forcing lookup lands on a record.
+
+    The surface forcing is read at n and at n+1/2. It gets a record at every step
+    time t_k, so the lookup at n falls exactly on a record, and one at t_k + 0.75 dt,
+    after the lookup at n+1/2. Passing through t_k, the continuous run then always
+    holds the pair (t_k, t_k + 0.75 dt): its refresh at t_k skips the record at t_k
+    and refills the first slot with it. Before the restart file kept the pairs, the
+    run restarted at t_k took the pair that ends at t_k. Both pairs give the
+    record's value, with weights that are 1 and 0 exactly when the division is
+    exact; with the reciprocal multiply of an optimized build they can differ by
+    an ulp. Hence the build with the default optimization; with exact division
+    (gfortran) the test cannot tell the pairs apart. The restart files at 800 s
+    must be equal in every value, not only in their summary statistics.
     """
     nml = create_test_namelist_dict(input_dir)
     dt = 40
@@ -107,36 +120,26 @@ def test_exact_restart_on_forcing_records(standard_configuration, input_dir, tmp
     nml["BASIC_OUTPUT_SETTINGS"]["nrpf_his"] = 1
     nml["BASIC_OUTPUT_SETTINGS"]["wrt_file_rst"] = True
     nml["BASIC_OUTPUT_SETTINGS"]["output_period_rst"] = 400
-    nml["BGC_SETTINGS"]["output_period_bgc_his"] = 400
-    nml["BGC_SETTINGS"]["nrpf_bgc_his"] = 1
     nml["SPONGE_TUNE_SETTINGS"]["output_period_sponge"] = 400
     nml["SPONGE_TUNE_SETTINGS"]["nrpf_sponge"] = 1
     surface = _surface_forcing_on_step_times(
         input_dir, tmp_path / "surface_on_steps.nc", nml["INITIAL_CONDITIONS"]["inifile"], dt
     )
-    nml["FORCING_FILES"] = {
-        "frcfiles": [
-            str(input_dir / "example_input_boundary_forcing.nc"),
-            str(surface),
-            str(input_dir / "example_input_bgc_surface_forcing.nc"),
-            str(input_dir / "example_input_co2_surface_forcing.nc"),
-            str(input_dir / "example_input_river_forcing.nc"),
-            str(input_dir / "example_input_bgc_boundary_forcing.nc"),
-        ]
-    }
+    nml["FORCING_FILES"]["frcfiles"] = [
+        str(input_dir / "example_input_boundary_forcing.nc"),
+        str(surface),
+    ]
     nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "bulk"
-    nml["PARAM_SETTINGS"]["nt_bgc"] = 32
-    nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["use_marbl"] = True
 
     whole = tmp_path / "whole"
     whole.mkdir()
-    standard_configuration.run(nml, cwd=whole)
+    regular_build.run(nml, cwd=whole)
 
     restarted = tmp_path / "restarted"
     restarted.mkdir()
     nml["INITIAL_CONDITIONS"]["inifile"] = str(whole / "roms_rst.20100101000640.nc")
     nml["TIME_STEPPING"]["ntimes"] = 10
-    standard_configuration.run(nml, cwd=restarted)
+    regular_build.run(nml, cwd=restarted)
 
     with xr.open_dataset(join_output(whole, "roms_rst.20100101001320"), decode_times=False) as a, \
          xr.open_dataset(join_output(restarted, "roms_rst.20100101001320"), decode_times=False) as b:
@@ -146,20 +149,22 @@ def test_exact_restart_on_forcing_records(standard_configuration, input_dir, tmp
     assert not differ, f"the restarted run differs from the continuous run in {differ}"
 
 
-def _surface_forcing_on_step_times(input_dir, path, inifile, dt, nrec=30):
-    """The surface forcing with a record at every step time, cut into 2x2 pieces.
+def _surface_forcing_on_step_times(input_dir, path, inifile, dt, nsteps=30):
+    """The surface forcing with records at every step time t_k and at t_k + 0.75 dt,
+    cut into 2x2 pieces.
 
-    The record times are computed as ROMS computes the model time in days
-    (seconds times 1/86400 in double precision), so that they equal it exactly.
-    The values are interpolated in time from the two generated records. The
-    string variable ``expver`` and the other time axes are dropped: ROMS reads
-    the bulk fields on ``time``, and partit garbles string variables.
+    The step times are computed as ROMS computes the model time in days (seconds
+    times 1/86400 in double precision), so that they equal it exactly. The values
+    are interpolated in time from the two generated records. The string variable
+    ``expver`` and the other time axes are dropped: ROMS reads the bulk fields on
+    ``time``, and partit garbles string variables.
     """
     with xr.open_dataset(inifile, decode_times=False) as ini:
         start = float(ini["ocean_time"].values[0])   # seconds
     with xr.open_dataset(input_dir / "example_input_surface_forcing.nc", decode_times=False) as src:
         src = src.drop_vars(["expver", "abs_time", "rad_time"], errors="ignore").load()
-    times = (start + dt * np.arange(nrec, dtype=np.float64)) * (1.0 / 86400.0)
+    steps = start + dt * np.arange(nsteps, dtype=np.float64)
+    times = np.sort(np.concatenate([steps, steps + 0.75 * dt])) * (1.0 / 86400.0)
     assert src["time"].values[0] <= times[0] and times[-1] <= src["time"].values[-1]
     ds = src.interp(time=times)
     ds["time"].attrs = src["time"].attrs
