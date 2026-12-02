@@ -494,7 +494,7 @@ contains
     &context=module_name//"/"//sr_name, info="sl_adv: sl_cor_mask must be 0 or 1")
     if (mynode == 0 .and. sl_cor_mask /= 0) write(*,'(1x,A,I2)') 'SL_ADV: trajectory Coriolis sweeps read'&
     &//' u, v(nnew) masked (land faces 0) sl_cor_mask =', sl_cor_mask
-    if (mynode == 0 .and. sl_diag > 0) write(*,'(1x,A)') 'SL_ADV: SL_VPASS line (every step, SL_LAW5) = step,'&
+    if (mynode == 0 .and. sl_diag > 0) write(*,'(1x,A)') 'SL_ADV: SL_VPASS line (every step) = step,'&
     &//' fully swept cells with the key''s cz above 0.5, 1, 2, 4; sum of ceil(cz/0.5) over those above 0.5; the'&
     &//' same sum on the busiest rank; hot columns; % of them with such a cell'
     ! the fallback constant, the box dump
@@ -608,7 +608,7 @@ contains
     ! lines only when the keys are set away from their defaults
     if (mynode == 0 .and. sl_ckeep_t /= 3.5_8) write(*,'(1x,A,ES10.3)') 'SL_ADV: near-degenerate fallback'&
     &//' constant sl_ckeep_t =', sl_ckeep_t
-    if (mynode == 0 .and. sl_diag > 0) write(*,'(1x,A)') 'SL_ADV: SL_CKEEP line (every step, SL_VSTEP) = step,'&
+    if (mynode == 0 .and. sl_diag > 0) write(*,'(1x,A)') 'SL_ADV: SL_CKEEP line (every step) = step,'&
     &//' faces put to stock above sl_ckeep (tracer level-n test, tracer corrector tests, momentum), the largest c2d'&
     &//' among them and its cell (i, j, k)'
     if (mynode == 0 .and. sl_box > 0) write(*,'(1x,A,7I8)') 'SL_ADV: box dump sl_box_i, _j, _hw, _k0, _k1, _s0,'&
