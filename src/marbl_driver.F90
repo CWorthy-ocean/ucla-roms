@@ -41,9 +41,11 @@ module marbl_driver
   use surf_flux                   , only: srflx
   use scalars                     , only: nstp,nnew,dt,iic,ntstart,&
   &Cp, rho0
-  use grid                        , only : rmask
+  use grid                        , only : rmask, pm, pn
+  use tracer_groomer              , only : groom_column
 #ifdef MPI
-  use mpi_f08                     , only: MPI_CHARACTER, MPI_INTEGER, mpi_bcast
+  use mpi_f08                     , only: MPI_CHARACTER, MPI_INTEGER, mpi_bcast,&
+  &MPI_DOUBLE_PRECISION, MPI_SUM, MPI_Reduce
 !      use dimensions
 #endif
   use bgc_forces                  , only: nox
@@ -75,11 +77,44 @@ module marbl_driver
 !     sources and sinks (see marbldrv_impose_constant_fe)
   logical, public :: use_constant_Fe = .false.
   real(kind=8), public :: constant_Fe_value = 3.0e-3_8
+!     Negative-tracer grooming: with groom_negative_tracers, the MARBL
+!     tracers named in groom_tracers (groom_tracers_default if it is empty)
+!     lose their negative values at the start of every MARBL step, keeping
+!     each column's inventory (see marbldrv_groom_column, tracer_groomer)
+  logical, public :: groom_negative_tracers = .false.
+  character(len=32), public :: groom_tracers(40) = ""
+!     Only the part of the column shallower than groom_depth (m) is
+!     groomed and pays for it (0: the whole column); deeper negatives are
+!     left alone. One call takes at most groom_max_debit of the groomed
+!     part's positive mass, so a legacy backlog of negatives is paid off
+!     over many calls instead of zeroing the surface biomass at once.
+  real(kind=8), public :: groom_depth = 250._8
+  real(kind=8), public :: groom_max_debit = 0.1_8
 
   namelist /MARBL_BIOGEOCHEMISTRY_SETTINGS/ use_marbl, marbl_config_file,&
   &marbl_timestep, marbl_tracers_to_write,&
   &use_constant_Fe, constant_Fe_value&
-  &, marbl_diagnostics_to_write
+  &, marbl_diagnostics_to_write&
+  &, groom_negative_tracers, groom_tracers, groom_depth, groom_max_debit
+
+!     The tracers groomed by default: the chlorophylls with their
+!     autotrophs' biomass (so MARBL's Chl:C ratios stay consistent), the
+!     nutrients and O2. The carbonate system tracers are never groomed.
+  character(len=32), parameter :: groom_tracers_default(20) =&
+  &[character(len=32) :: 'spChl', 'spC', 'spP', 'spFe', 'spCaCO3',&
+  &'diatChl', 'diatC', 'diatP', 'diatFe', 'diatSi',&
+  &'diazChl', 'diazC', 'diazP', 'diazFe',&
+  &'NO3', 'NH4', 'PO4', 'SiO3', 'Fe', 'O2']
+  character(len=32), parameter :: groom_tracers_refused(4) =&
+  &[character(len=32) :: 'DIC', 'ALK', 'DIC_ALT_CO2', 'ALK_ALT_CO2']
+!     Groomed tracers, set by marbldrv_configure_groomer
+  integer(kind=4) :: n_groom = 0
+  integer(kind=4), allocatable :: groom_idx(:)        ! index in the ROMS tracer array
+  real(kind=8), allocatable :: groom_t(:), groom_hz(:) ! column work arrays (nz)
+!     This rank's negative mass removed and mass added (tracer units * m3)
+!     per groomed tracer since the last report, and the reduction buffers
+  real(kind=8), allocatable :: groom_removed(:), groom_added(:)
+  real(kind=8), allocatable :: groom_sendbuf(:), groom_recvbuf(:)
 
 !     Surface flux forcing variable indices (-1 means unused,default)
   integer(kind=4),public ::    u10_sqr_ind=-1,       sss_ind=-1,      sst_ind=-1,&
@@ -154,6 +189,7 @@ module marbl_driver
   public :: marbldrv_column_physics
   public :: marbldrv_impose_constant_fe
   public :: marbldrv_impose_constant_fe_all
+  public :: marbldrv_report_groomed_tracers
 
   public :: read_nml_marbl
   public :: is_marbl_step
@@ -488,6 +524,8 @@ contains
       &context=module_name//"/"//sr_name,&
       &info='use_constant_Fe: MARBL has no tracer named Fe')
     end if
+!     ... and the groomed tracers', for groom_negative_tracers
+    call marbldrv_configure_groomer
 
 !     6. Set MARBL update frequency
 !     ---------------------------------------------------------
@@ -592,6 +630,99 @@ contains
 
 
   end subroutine marbldrv_read_tracer_output_list
+
+
+  subroutine marbldrv_configure_groomer
+!-----------------------------------------------------------------------
+!     SUBROUTINE: marbldrv_configure_groomer
+!     DESCRIPTION:
+!     With groom_negative_tracers, resolve the names in groom_tracers
+!     (groom_tracers_default if it is empty) to ROMS tracer indices
+!     through the MARBL tracer metadata, and allocate the groomer's work
+!     and diagnostic arrays. Does nothing otherwise.
+!
+!     NOTES:
+!     - Names of tracers this MARBL configuration lacks are skipped with
+!       a message, since the default set names tracers that some MARBL
+!       configurations do not carry. DIC, ALK and their ALT_CO2 twins are
+!       refused, as is a list that matches no tracer.
+!     - The list ends at its first empty entry, as marbl_tracers_to_write.
+!-----------------------------------------------------------------------
+    character(len=26) :: sr_name = "marbldrv_configure_groomer"
+    character(len=32) :: names(size(groom_tracers))
+    integer(kind=4) :: found(size(groom_tracers))
+    integer(kind=4) :: lidx, tidx, m
+
+    if (.not. groom_negative_tracers) return
+
+    names(:) = ""
+    if (len_trim(groom_tracers(1)) == 0) then
+      names(1:size(groom_tracers_default)) = groom_tracers_default
+    else
+      names(:) = groom_tracers
+    end if
+
+    n_groom = 0
+    do lidx=1,size(names)
+      if (len_trim(names(lidx)) == 0) exit
+      if (any(groom_tracers_refused == names(lidx))) then
+        call error_log%raise_global(&
+        &context=module_name//"/"//sr_name,&
+        &info='groom_tracers: '//trim(names(lidx))//&
+        &' is a carbonate system tracer and must not be groomed')
+        cycle
+      end if
+      m = 0
+      do tidx=1,nt_marbl
+        if (trim(MARBL_instance%tracer_metadata(tidx)%short_name)&
+        &== trim(names(lidx))) then
+          m = tidx+(NT-nt_marbl)
+          exit
+        end if
+      end do
+      if (m == 0) then
+        if (mynode==printnode) then
+          write(*,'(3A)') 'groom_tracers: MARBL has no tracer named ',&
+          &trim(names(lidx)),'; not groomed'
+        end if
+        cycle
+      end if
+      if (any(found(1:n_groom) == m)) cycle ! listed twice
+      n_groom = n_groom+1
+      found(n_groom) = m
+    end do
+    if (n_groom == 0) then
+      call error_log%raise_global(&
+      &context=module_name//"/"//sr_name,&
+      &info='groom_negative_tracers: groom_tracers names no MARBL tracer')
+    end if
+    if (groom_max_debit <= 0._8 .or. groom_max_debit > 1._8) then
+      call error_log%raise_global(&
+      &context=module_name//"/"//sr_name,&
+      &info='groom_max_debit must be in (0, 1]')
+    end if
+    if (groom_depth < 0._8) then
+      call error_log%raise_global(&
+      &context=module_name//"/"//sr_name,&
+      &info='groom_depth must be >= 0 (0 grooms the whole column)')
+    end if
+
+    allocate(groom_idx(n_groom))
+    groom_idx(:) = found(1:n_groom)
+    allocate(groom_t(nz), groom_hz(nz))
+    allocate(groom_removed(n_groom), groom_added(n_groom))
+    allocate(groom_sendbuf(2*n_groom), groom_recvbuf(2*n_groom))
+    groom_removed(:) = 0._8
+    groom_added(:) = 0._8
+
+    if (mynode==printnode) then
+      write(*,'(A)') 'groom_negative_tracers: grooming negative values of'
+      write(*,'(10(1x,A))') (trim(MARBL_instance%tracer_metadata(&
+      &groom_idx(lidx)-(NT-nt_marbl))%short_name), lidx=1,n_groom)
+      write(*,'(A,F8.1,A,F6.3)') '  groom_depth (m, 0 = whole column) =',&
+      &groom_depth, ', groom_max_debit =', groom_max_debit
+    end if
+  end subroutine marbldrv_configure_groomer
 
 
   subroutine marbldrv_configure_saved_state
@@ -1333,6 +1464,11 @@ contains
       do i=istr,iend
         if (rmask(i,j)==0._8) cycle
 
+!     0. Remove negative values of the groomed tracers, keeping the column
+!        inventory, so that both ROMS' state and MARBL's input are repaired
+!     ----------------------------------------------------------------------
+        if (groom_negative_tracers) call marbldrv_groom_column(i,j,tracer_array)
+
         call marbldrv_set_marbl_surface_flux_forcing_values(&
         &i,j,tracer_array)
         call marbldrv_set_marbl_surface_tracer_values(&
@@ -1382,6 +1518,103 @@ contains
     end do                    ! i=istr,iend
     call error_log%abort_check()
   end subroutine marbldrv_column_physics
+!-----------------------------------------------------------------------
+
+  subroutine marbldrv_groom_column(i,j,tracer_array)
+!-----------------------------------------------------------------------
+!     SUBROUTINE: marbldrv_groom_column
+!     DESCRIPTION:
+!     With groom_negative_tracers, remove the negative values of each
+!     groomed tracer in column (i,j) of time level nnew, keeping the
+!     column inventory where the column holds enough positive mass (see
+!     groom_column in tracer_groomer), and add the mass removed and added
+!     to this rank's totals (marbldrv_report_groomed_tracers).
+!
+!     NOTES:
+!     - Columns without negative values are skipped after one scan.
+!-----------------------------------------------------------------------
+    integer(kind=4), intent(in) :: i,j
+    real(kind=8), dimension(GLOBAL_2D_ARRAY,nz,3,nt) ,&
+    &intent(inout)     :: tracer_array
+    real(kind=8)    :: removed, added, area
+    integer(kind=4) :: n, m, k, kmin, ng
+    logical :: have_hz
+
+!     The groomed part of the column: the levels whose lower interface
+!     lies above groom_depth (all levels when groom_depth is 0)
+    kmin = 1
+    if (groom_depth > 0._8) then
+      kmin = nz
+      do k=nz,1,-1
+        if (z_w(i,j,k-1) < -groom_depth) exit
+        kmin = k
+      end do
+    end if
+    ng = nz-kmin+1
+    have_hz = .false.
+    do n=1,n_groom
+      m = groom_idx(n)
+      if (minval(tracer_array(i,j,kmin:nz,nnew,m)) >= 0._8) cycle
+      if (.not. have_hz) then
+        groom_hz(1:ng) = Hz(i,j,kmin:nz)
+        have_hz = .true.
+      end if
+      groom_t(1:ng) = tracer_array(i,j,kmin:nz,nnew,m)
+      call groom_column(ng, groom_t(1:ng), groom_hz(1:ng), groom_max_debit,&
+      &removed, added)
+      tracer_array(i,j,kmin:nz,nnew,m) = groom_t(1:ng)
+      area = 1._8/(pm(i,j)*pn(i,j))
+      groom_removed(n) = groom_removed(n) + removed*area
+      groom_added(n) = groom_added(n) + added*area
+    end do
+  end subroutine marbldrv_groom_column
+!-----------------------------------------------------------------------
+
+  subroutine marbldrv_report_groomed_tracers
+!-----------------------------------------------------------------------
+!     SUBROUTINE: marbldrv_report_groomed_tracers
+!     DESCRIPTION:
+!     With groom_negative_tracers, sum over all ranks the mass each
+!     groomed tracer has had removed (its negative values) and added (by
+!     columns with too little positive mass) since the last report, print
+!     one line for each tracer with nonzero totals, and reset the totals.
+!     Does nothing otherwise.
+!
+!     NOTES:
+!     - Called on every rank after each step's diagnostics line (diag in
+!       main.F90), so it reports at the same steps.
+!     - Masses are in the tracer's units times m3 (e.g. mmol for
+!       mmol/m3); "added" is the only departure from conservation.
+!-----------------------------------------------------------------------
+    integer(kind=4) :: n, m
+#ifdef MPI
+    integer(kind=4) :: ierr
+#endif
+
+    if (.not. groom_negative_tracers) return
+
+    groom_sendbuf(1:n_groom) = groom_removed(:)
+    groom_sendbuf(n_groom+1:2*n_groom) = groom_added(:)
+#ifdef MPI
+    call MPI_Reduce(groom_sendbuf, groom_recvbuf, 2*n_groom,&
+    &MPI_DOUBLE_PRECISION, MPI_SUM, 0, ocean_grid_comm, ierr)
+#else
+    groom_recvbuf(:) = groom_sendbuf(:)
+#endif
+    if (mynode==0) then
+      do n=1,n_groom
+        if (groom_recvbuf(n) == 0._8 .and. groom_recvbuf(n_groom+n) == 0._8) cycle
+        m = groom_idx(n)-(NT-nt_marbl)
+        write(*,'(1x,A,I10,1x,A10,A,ES12.5,A,ES12.5,3A)') 'GROOM', iic,&
+        &trim(MARBL_instance%tracer_metadata(m)%short_name),&
+        &' removed ', groom_recvbuf(n), ' added ', groom_recvbuf(n_groom+n),&
+        &' [', trim(MARBL_instance%tracer_metadata(m)%units), ' * m3]'
+      end do
+      call flush(6)
+    end if
+    groom_removed(:) = 0._8
+    groom_added(:) = 0._8
+  end subroutine marbldrv_report_groomed_tracers
 !-----------------------------------------------------------------------
 
   subroutine marbldrv_impose_constant_fe(istr,iend,jstr,jend,tracer_array,itime)
