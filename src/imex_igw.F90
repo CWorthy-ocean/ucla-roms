@@ -13170,7 +13170,7 @@ contains
 
   !----------------------------------------------------------------------
   subroutine imex_sl_setting_diffs(found)
-    ! (SL_CONS) for read_nml_sl_adv's start-up note: the IMEX_IGW_SETTINGS keys in which this run differs from the
+    ! for read_nml_sl_adv's start-up note: the IMEX_IGW_SETTINGS keys in which this run differs from the
     ! IMEX setting that swept-volume advection was validated with at long steps (3600 s on five regional domains and
     ! a Pacific basin, docs/model_settings/swept_volume_advection.md), as a comma-separated list of the validated
     ! values (empty if none). Reads the keys only; nothing else changes

@@ -229,7 +229,7 @@ SL_HIGH = {"sl_adv": True, "sl_c_lo": 2.0, "sl_c_hi": 2.5}
 # the IMEX key sl_adv requires with imex_corr_adv = 1, the default (it stops at start-up otherwise)
 SL_IMEX = {"imex_corr_adv_vimp": 1}
 # the pieces of the default setting that act on every face, not only on hot ones: the transport
-# difference (key 11), the two limiters, the advective-form vertical momentum advection and the
+# difference (sl_ctr 11), the two limiters, the advective-form vertical momentum advection and the
 # tracer-mixing sub-steps, off
 SL_EVERY_FACE_OFF = {"sl_ctr": 0, "sl_ctr_fct": 0, "sl_plim": 0, "sl_madv": 0, "sl_tmix_dcap": 0.0}
 
