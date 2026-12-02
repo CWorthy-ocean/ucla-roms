@@ -780,6 +780,21 @@ Optional: if the group is absent, `sl_adv = .false.`. Experimental and in develo
 | `sl_c_lo` | `0.6` | `c2d` where the blend of the stock and the swept flux starts (weight 0) |
 | `sl_c_hi` | `0.9` | `c2d` from which a face is fully swept (weight 1); `0 <= sl_c_lo < sl_c_hi` |
 | `sl_cmax` | `5.0` | ROMS stops when the largest `c2d` of the faces that stay swept after the near-degenerate fallbacks exceeds it (faces put back to stock are advanced by the stock scheme and not tested); must exceed `sl_c_hi` |
+| `sl_ckeep_t` | `3.5` | Near-degenerate fallback: a flagged face stays swept (with floored sub-passes) where `c2d` exceeds it; `0.9 < sl_ckeep_t <= sl_cmax` |
+| `sl_msubmax` | `16` | ROMS stops when a level needs more swept sub-passes than this (tracers or momentum), naming the cell |
+| `sl_tfloor` | `0` | 1: with `sl_ctr = 11`'s frozen weights every level takes the pseudo-volume floor in the T, S sweeps; 0: only levels with a kept face |
+| `sl_edge_fix` | `0` | 1: the vertical carry's pseudo-density only where its pseudo-volume is at least half the cell; 0: unguarded |
+| `sl_cor_mask` | `0` | 1: the swept Coriolis term reads u, v with the land faces masked; 0: unmasked |
+| `sl_madv` | `0` | 1: the momentum's implicit vertical advection in advective form in both stages' tridiagonals (a depth-uniform acceleration has gain 1); 0: off |
+| `sl_ctr` | `0` | 11: the tracer step takes the corrector's solve transports and frozen weights, and adds the transport difference, scaled per face column, with centred face values; 0: off. Needs `imex_corr_adv = 1` |
+| `sl_ctr_ch`, `sl_ctr_eb` | `0.5`, `2` | `sl_ctr = 11`: the difference scaled to this Courant number per face column; none within this many cells of an open edge |
+| `sl_ctr_cv` | `1.0e30` | `sl_ctr = 11`: its explicit vertical difference flux capped at this Courant number per interface, the excess carried by the implicit vertical transport (`1.0e30`: no cap) |
+| `sl_ctr_fct` | `0` | 2: one Zalesak limiter on the corrector's explicit tracer flux (the antidiffusive parts of the stock fluxes and of `sl_ctr = 11`); needs `sl_ctr = 11` and `diag_trc` off; 0: off |
+| `sl_plim` | `0` | 2: a Zalesak limiter on the tracer predictor's explicit fluxes; 0: off |
+| `sl_tmix_dcap` | `0.0` | The lateral tracer mixing (`t3dmix`, the sponge) in sub-steps so that its largest diffusion number stays at or below this (with `imex_mix_split = 2`); 0: off |
+| `sl_filt` | `0` | 1: a grid-scale filter across the swept faces at the end of the step (two passes; u, v keep their depth integrals); 0: off |
+| `sl_filt_uref`, `sl_filt_beta`, `sl_filt_cstar`, `sl_filt_kmax` | `1.512`, `0.058`, `2.18`, `1/32` | The filter's per-face coefficient `k_f = min(kmax, beta max(0, uref dt/dx - cstar))`: 0 below the step `cstar dx/uref` (the filter then does no work) |
+| `sl_box`, `sl_box_i`, `sl_box_j`, `sl_box_hw`, `sl_box_k0`, `sl_box_k1`, `sl_box_s0`, `sl_box_s1` | `0`, ... | 1: a box dump (`slbox_r<rank>.bin`) of global columns `sl_box_i +- sl_box_hw`, `sl_box_j +- sl_box_hw`, levels `sl_box_k0`..`sl_box_k1`, steps `sl_box_s0`..`sl_box_s1` (diagnostic) |
 | `sl_diag` | `0` | 1: the `SL_DIAG` and `SL_TRC` diagnostic lines (constancy, budgets, per-tracer content) |
 | `sl_mvol` | `1` | Momentum swept volumes: 1 = the 2-point means of `dt (U^n + U*)/2`, with the closure of the momentum cells' volume budget; 2 = of `dt U*`, the transport the rho cells' volumes are stepped with (no closure) |
 | `sl_defmax` | `0.0` | With `sl_mvol = 1`: the closure defect `def` is clipped to `+-sl_defmax` (0: no limit) |

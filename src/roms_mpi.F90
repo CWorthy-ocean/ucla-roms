@@ -73,7 +73,8 @@ module roms_mpi
     module procedure &
     &exchange_2,exchange_22,exchange_222,exchange_2222&
     &,exchange_3,exchange_33,exchange_333,exchange_3333&
-    &,exchange_32,exchange_332
+    &,exchange_32,exchange_332&
+    &,exchange_3x10
     ! etc, etc
   end interface exchange_xxx
 
@@ -904,6 +905,31 @@ contains
     call unpack_3dvar(D)
 
   end subroutine exchange_3333 !]
+!--------------------------------------------------------
+  subroutine exchange_3x10(A1,A2,A3,A4,A5,A6,A7,A8,A9,A10) ![
+    ! ten 3D variables in one exchange (full buffers, corners), as exchange_3333 does four; the buffers
+    ! grow as needed (pack_buffers)
+    implicit none
+    real(kind=8),intent(inout),dimension(:,:,:) :: A1,A2,A3,A4,A5,A6,A7,A8,A9,A10
+
+    if (.not.init_buffer_done) call init_mpi_buffers
+
+    bl = bf
+    hl = bf
+    do_corners = .true.
+
+    call reset_buffer_sizes
+    call pack_3dvar(A1) ; call pack_3dvar(A2) ; call pack_3dvar(A3) ; call pack_3dvar(A4) ; call pack_3dvar(A5)
+    call pack_3dvar(A6) ; call pack_3dvar(A7) ; call pack_3dvar(A8) ; call pack_3dvar(A9) ; call pack_3dvar(A10)
+
+    call mpi_buffer_exchange
+
+    call reset_buffer_sizes
+    call unpack_3dvar(A1) ; call unpack_3dvar(A2) ; call unpack_3dvar(A3) ; call unpack_3dvar(A4)
+    call unpack_3dvar(A5) ; call unpack_3dvar(A6) ; call unpack_3dvar(A7) ; call unpack_3dvar(A8)
+    call unpack_3dvar(A9) ; call unpack_3dvar(A10)
+
+  end subroutine exchange_3x10 !]
 !--------------------------------------------------------
   subroutine exchange_32(A,B,exch_bf,do_corn,skip) ![
     ! 3D variable, 1 at the time

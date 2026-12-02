@@ -58,6 +58,9 @@ contains
   use bgc_subcycle_mod, only: bgc_physics_subcycle
   use advection, only: t_vadv_pre, t_vadv_cor
   use sl_adv_mod, only: sl_adv, sl_t_prep, sl_hflux, sl_vflux, sl_t_finish
+  use sl_adv_mod, only: sl_fct_on                      ! the limiter, sl_ctr_fct 2 with sl_adv
+  use sl_adv_mod, only: sl_hflux_f4, sl_vflux_f4, sl_ctr_fct2_apply   ! sl_ctr_fct = 2
+  use error_handling_mod, only: error_log             ! the limiter's diag_trc check
 #ifdef MARBL
   use marbl_driver, only: marbldrv_column_physics, iALK, iDIC,&
   &is_marbl_step, marbldrv_impose_constant_fe
@@ -710,8 +713,40 @@ enddo     !<-- itrc (horizontal advection and sources)
 ! loop sits inside the row loop so the row's Hz, Akt, Wi and We stay in cache
 ! across tracers, and the per-row vertical-advection coefficients and
 ! implicit-solve factors are computed once and reused by later tracers.
+  if (sl_fct_on) then
+    ! The explicit vertical stage of every row first (as below; without the tracer diagnostics,
+    ! whose VFlxD is per row), then the limiter of the corrector's antidiffusive fluxes (the stock fluxes' and sl_ctr 11's)
+    ! over the whole tile (it needs the neighbours' low-order state), then the rows' surface fluxes and implicit steps
+    ! in the loop below
+    if (diag_trc) then
+      call error_log%raise_global(context="step3d_t_mod", info="sl_ctr_fct = 2 needs diag_trc off")
+      call error_log%abort_check()
+    endif
+    do j=jstr,jend
+    do itrc=1,nt_step
+# include "compute_vert_tracer_fluxes.h"
+      if (sl_adv) call sl_vflux_f4(j, itrc, FC, istr, iend)   ! value 2's own entry
+      do k=1,nz
+        do i=istr,iend
+          t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc) -dt*pm(i,j)*pn(i,j)&
+          &*(FC(i,k)-FC(i,k-1))
+          if (pipe_source) then
+            if (pipe_idx(i,j)>0._8) then
+              pidx = pipe_idx(i,j)
+              t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc)&
+              &+dt*pm(i,j)*pn(i,j)*&
+              &pipe_flx(i,j)*pipe_prf(pidx,k)*pipe_trc(pidx,itrc)
+            endif
+          endif
+        enddo
+      enddo
+    enddo
+    enddo
+    call sl_ctr_fct2_apply(istr, iend, jstr, jend)   ! the limiter
+  endif
   do j=jstr,jend
   do itrc=1,nt_step
+  if (.not. sl_fct_on) then   ! with the limiter the explicit vertical stage ran above
 
 # include "compute_vert_tracer_fluxes.h"
     ! swept-volume advection: hot columns' explicit vertical flux, carry, arrival term
@@ -744,6 +779,7 @@ enddo     !<-- itrc (horizontal advection and sources)
 
       enddo
     enddo
+  endif                       ! .not. sl_fct_on
 
     ! Add in the heat of rain water: with bulk forcing at the 2 m air temperature,
     ! otherwise at the local water temperature

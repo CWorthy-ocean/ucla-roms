@@ -20,6 +20,16 @@ Namelist group `SL_ADV_SETTINGS` (optional; requires, in `IMEX_IGW_SETTINGS`, `i
 | `sl_c2pass` | `0.8` | T, S and the key's X take at least two sub-passes on a level where a face that stays swept has `c2d` above it (0: off): one pass at `c2d` 0.8-1 keeps most of a two-cell pattern, two passes damp it |
 | `sl_pred` | `2` | Predictor on fully swept faces: 0 = the stock Eulerian flux everywhere (results before the key was added); 1 = semi-Lagrangian for u and v (the predictor's start field taken at the departure point); 2 = also for the tracers of the dynamics step |
 
+**The long-step keys.** Further keys of the group, all off by default, make up with the IMEX keys `imex_eos`, `imex_corr_bt` and `imex_pc_direct` the setting that runs at a 3600 s step (see the table of [runtime settings](runtime_settings.md#sl_adv_settings) for their values):
+- `sl_ctr = 11`: the tracer step takes the transports of the corrector's solve and the frozen weights, and adds the difference to the final transports, scaled per face column (`sl_ctr_ch`, `sl_ctr_eb`) and with its vertical part capped (`sl_ctr_cv`);
+- two Zalesak limiters: on the corrector's explicit tracer flux (`sl_ctr_fct = 2`) and on the tracer predictor's (`sl_plim = 2`);
+- the momentum's implicit vertical advection in advective form (`sl_madv = 1`);
+- the lateral tracer mixing in sub-steps (`sl_tmix_dcap > 0`);
+- a grid-scale filter across the swept faces (`sl_filt = 1`), whose coefficient depends on the grid and the step only and is zero below the step `cstar dx/uref`;
+- guards and limits: `sl_tfloor`, `sl_edge_fix`, `sl_cor_mask`, `sl_ckeep_t`, `sl_msubmax`; and a box dump for diagnosis (`sl_box`).
+
+`sl_ctr`, `sl_ctr_fct`, `sl_plim`, `sl_madv` and `sl_tmix_dcap` act on every face, not only the hot ones. All of them act only with `sl_adv = .true.`; with their defaults a run is unchanged.
+
 `sl_adv` needs the default tracer corrector (UP3 horizontally, thickness-aware U3 vertically): it stops with a message under `ADV_ISONEUTRAL` or `PARABOLIC_SPLINES`. With `imex_corr_adv = 1` (the default) it also stops at start-up unless `imex_corr_adv_vimp = 1` in `IMEX_IGW_SETTINGS` (section 3, IMEX corrector; [vertical Courant number above 1](implicit_internal_waves.md#vertical-courant-number-above-1-and-imex_corr_adv_vimp)).
 
 ## 2. Blend weights

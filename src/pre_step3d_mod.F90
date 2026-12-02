@@ -51,7 +51,7 @@ contains
     use mixing, only: akt, akv
     use param, only:&
     &ieast, iwest, jnorth, jsouth, lm, mm, padd_e, padd_x,&
-    &np_eta, np_xi
+    &np_eta, np_xi, iSW_corn, jSW_corn
     use ocean_vars, only: wi, we, flxv, flxu, hz, z_w, u, v
     use scalars, only:&
     &nz, dt, forw_start, iic, nnew, nrhs, nstp, nt,&
@@ -59,7 +59,9 @@ contains
     use diagnostics, only: calc_diag, udiag, vdiag, icori,&
     &dxdyi_u, dxdyi_v
     use ext_copy_prv2shr_mod, only: ext_copy_prv2shr_2d_tile
-    use sl_adv_mod, only: sl_adv, sl_uv_pred, sl_t_pred, sl_t_pred_add
+    use sl_adv_mod, only: sl_adv, sl_uv_pred, sl_t_pred, sl_t_pred_add,&
+    &sl_madv, sl_diag, sl_madv_stat, sl_madv_line,&   ! key sl_madv
+    &sl_plim_on, sl_pfct_h, sl_pfct_v, sl_pfct_apply   ! the bounded tracer predictor, sl_plim 2 (with sl_adv)
     use t3dbc_mod, only: t3dbc_tile
     use u3dbc_mod, only: u3dbc_tile
     use v3dbc_mod, only: v3dbc_tile
@@ -93,8 +95,17 @@ contains
     integer(kind=4) indx, itrc, iAkt
     integer(kind=4) ipass, npass
     logical do_t, do_uv   ! this pass advances the tracers, the momentum
+    ! key sl_madv 1: the momentum's implicit vertical advection in
+    ! advective form (mpo); mE = WC(k-1) - WC(k) of the row; the SL_MADV line's statistics with sl_diag > 0 (mdg):
+    ! mdx/mdc the largest Dm, the largest non-flux-form increment, the largest row-sum error (and the row's
+    ! diagonal / Hz_f at it), mdn the face-levels with |Dm| > 0.5
+    logical :: mpo, mdg
+    real(kind=8) :: mE, mhf, mwu, mwd, mfu, mfd, mdx(3), mdc(3), mdn
 
 # include "compute_auxiliary_bounds.h"
+    mpo = sl_adv .and. sl_madv == 1
+    mdg = mpo .and. sl_diag > 0
+    mdx = (/ -huge(1._8), 0._8, 0._8 /) ; mdc = 0._8 ; mdn = 0._8
 
 ! Preliminary step: initialize computations of the new time step
 ! 3D primitive variables.
@@ -172,6 +183,8 @@ contains
         ! horizontal fluxes. Also
 # include "compute_horiz_tracer_fluxes.h"
 !! river included in above include file
+        ! (sl_plim 2) the low-order fluxes in FX, FE, the antidiffusive rest kept; bounds before t(indx) is overwritten
+        if (sl_plim_on) call sl_pfct_h(k, itrc, FX, FE, cf_stp, cf_bak, istr, iend, jstr, jend)
         ! swept-volume advection: the tracer predictor's change in the swept cells (added after the update)
         if (sl_adv) call sl_t_pred(k, itrc, FX, FE, Hz_bak, dtau, cf_stp, cf_bak, istr, iend, jstr, jend)
         ! INITIALIZE CORRECTOR
@@ -225,10 +238,30 @@ contains
 ! monotonicity constraint; linear interpolation is considered obsolete,
 ! but the code is retained for reference].
 
+    ! (sl_plim = 2) the explicit vertical stage of every row first, with the low-order fluxes (the rest
+    ! kept); then the limiter, which needs the neighbouring rows and one exchange; the row loop below then skips
+    ! that stage (the pattern of sl_ctr_fct in step3d_t)
+    if (do_t .and. sl_plim_on) then
+      do j=jstr,jend
+        do itrc=1,nt_step
+# include "compute_vert_tracer_fluxes.h"
+          call sl_pfct_v(j, itrc, FC, istr, iend)
+          do k=1,nz
+            do i=istr,iend   !! t(..) is Hz*T
+              t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc)&
+              &-dtau*pm(i,j)*pn(i,j)*(FC(i,k)-FC(i,k-1))
+            enddo
+          enddo
+        enddo
+      enddo
+      call sl_pfct_apply(Hz_fwd, dtau, istr, iend, jstr, jend)
+    endif
+
     do j=jstr,jend  !! Start of the giant j-loop
       if (do_t) then
 
       do itrc=1,nt_step
+        if (.not. sl_plim_on) then   ! (sl_plim 2: done above)
 # include "compute_vert_tracer_fluxes.h"
 
         do k=1,nz
@@ -237,6 +270,7 @@ contains
             &-dtau*pm(i,j)*pn(i,j)*(FC(i,k)-FC(i,k-1))
           enddo
         enddo            !--> discard FC
+        endif  ! .not. sl_plim_on
 
         iAkt=min(itrc,iTandS)
 
@@ -438,6 +472,7 @@ contains
         enddo
       enddo
 
+      if (.not. mpo) then
       do i=istrU,iend
         FC(i,nz-1)= 2._8*dtau*(Akv(i,j,nz-1)+Akv(i-1,j,nz-1))&
         &/( Hz_fwd(i,j,nz  )+Hz_fwd(i-1,j,nz  )&
@@ -479,11 +514,76 @@ contains
         &-CF(i,1)*(FC(i,1)-min(WC(i,1),0._8))&
         &)
       enddo
+      else   ! advective form: row k's diagonal + mE, right-hand side + mE u(nstp), mE = WC(k-1) - WC(k)
+      do i=istrU,iend
+        FC(i,nz-1)= 2._8*dtau*(Akv(i,j,nz-1)+Akv(i-1,j,nz-1))&
+        &/( Hz_fwd(i,j,nz  )+Hz_fwd(i-1,j,nz  )&
+        &+Hz_fwd(i,j,nz-1)+Hz_fwd(i-1,j,nz-1))
+
+        WC(i,nz-1)= DC(i,0)*0.5_8*(Wi(i,j,nz-1)+Wi(i-1,j,nz-1))
+
+        mE=WC(i,nz-1)
+        cff=1._8/( 0.5_8*(Hz_fwd(i,j,nz)+Hz_fwd(i-1,j,nz))&
+        &+FC(i,nz-1)-min(WC(i,nz-1),0._8) +mE )
+
+        CF(i,nz-1)=cff*(  FC(i,nz-1)+max(WC(i,nz-1),0._8) )
+
+        DC(i,nz)=cff*( DC(i,nz)&
+        &+dtau*sustr(i,j) +mE*u(i,j,nz,nstp))
+      enddo
+      do k=nz-1,2,-1      !--> forward elimination
+        do i=istrU,iend
+          FC(i,k-1)= 2._8*dtau*(Akv(i,j,k-1)+Akv(i-1,j,k-1))&
+          &/( Hz_fwd(i,j,k  )+Hz_fwd(i-1,j,k  )&
+          &+Hz_fwd(i,j,k-1)+Hz_fwd(i-1,j,k-1))
+
+          WC(i,k-1)= DC(i,0)*0.5_8*(Wi(i,j,k-1)+Wi(i-1,j,k-1))
+
+          mE=WC(i,k-1)-WC(i,k)
+          cff=1._8/( 0.5_8*(Hz_fwd(i,j,k)+Hz_fwd(i-1,j,k))&
+          &+FC(i,k-1)-min(WC(i,k-1),0._8)&
+          &+FC(i,k)+max(WC(i,k),0._8)&
+          &-CF(i,k)*(FC(i,k)-min(WC(i,k),0._8))&
+          &+mE )
+          CF(i,k-1)=cff*( FC(i,k-1)+max(WC(i,k-1),0._8) )
+
+          DC(i,k)=cff*(DC(i,k) +mE*u(i,j,k,nstp)&
+          &+DC(i,k+1)*(FC(i,k)-min(WC(i,k),0._8)))
+        enddo
+      enddo
+      do i=istrU,iend
+        mE=-WC(i,1)
+        u(i,j,1,nnew)=( DC(i,1) +mE*u(i,j,1,nstp)&
+        &+DC(i,2)*(FC(i,1)-min(WC(i,1),0._8))&
+        &)/( 0.5_8*(Hz_fwd(i,j,1)+Hz_fwd(i-1,j,1))&
+        &+0.5_8*dtau*(rd(i,j)+rd(i-1,j))&
+        &+FC(i,1)+max(WC(i,1),0._8)&
+        &-CF(i,1)*(FC(i,1)-min(WC(i,1),0._8))&
+        &+mE )
+      enddo
+      endif  ! key sl_madv
       do k=2,nz,+1          !--> backsubstitution
         do i=istrU,iend
           u(i,j,k,nnew)=DC(i,k) +CF(i,k-1)*u(i,j,k-1,nnew)
         enddo
       enddo
+      if (mdg) then   ! the SL_MADV line's statistics of the u rows (reads only)
+        do k=1,nz
+          do i=istrU,iend
+            if (umask(i,j) < 0.5_8) cycle
+            mhf=0.5_8*(Hz_fwd(i,j,k)+Hz_fwd(i-1,j,k))
+            mwu=0._8 ; mfu=0._8 ; mwd=0._8 ; mfd=0._8
+            if (k < nz) then
+              mwu=WC(i,k) ; mfu=FC(i,k)
+            endif
+            if (k > 1) then
+              mwd=WC(i,k-1) ; mfd=FC(i,k-1)
+            endif
+            call sl_madv_stat(mdx, mdc, mdn, mhf, mwu, mfu, mwd, mfd, u(i,j,k,nstp), u(i,j,k,nnew),&
+            &                 real(((i+iSW_corn)*1000+(j+jSW_corn))*100+k, 8), k)
+          enddo
+        enddo
+      endif
       !------- end computing of u(:,:,:,nnew) -----
 
       if (j >= jstrV) then
@@ -499,6 +599,7 @@ contains
             v(i,j,k,indx)=0.5_8*(Hz(i,j,k)+Hz(i,j-1,k))*v(i,j,k,nstp)
           enddo
         enddo
+        if (.not. mpo) then
         do i=istr,iend
           FC(i,nz-1)= 2._8*dtau*(Akv(i,j,nz-1)+Akv(i,j-1,nz-1))&
           &/( Hz_fwd(i,j,nz  )+Hz_fwd(i,j-1,nz  )&
@@ -540,11 +641,76 @@ contains
           &-CF(i,1)*(FC(i,1)-min(WC(i,1),0._8))&
           &)
         enddo
+        else   ! advective form, as for u
+        do i=istr,iend
+          FC(i,nz-1)= 2._8*dtau*(Akv(i,j,nz-1)+Akv(i,j-1,nz-1))&
+          &/( Hz_fwd(i,j,nz  )+Hz_fwd(i,j-1,nz  )&
+          &+Hz_fwd(i,j,nz-1)+Hz_fwd(i,j-1,nz-1))
+
+          WC(i,nz-1)= DC(i,0)*0.5_8*(Wi(i,j,nz-1)+Wi(i,j-1,nz-1))
+
+          mE=WC(i,nz-1)
+          cff=1._8/( 0.5_8*(Hz_fwd(i,j,nz)+Hz_fwd(i,j-1,nz))&
+          &+FC(i,nz-1)-min(WC(i,nz-1),0._8) +mE )
+
+          CF(i,nz-1)=cff*(  FC(i,nz-1)+max(WC(i,nz-1),0._8) )
+
+          DC(i,nz)=cff*( DC(i,nz)&
+          &+dtau*svstr(i,j) +mE*v(i,j,nz,nstp))
+        enddo
+        do k=nz-1,2,-1      !--> forward elimination
+          do i=istr,iend
+            FC(i,k-1)= 2._8*dtau*(Akv(i,j,k-1)+Akv(i,j-1,k-1))&
+            &/( Hz_fwd(i,j,k  )+Hz_fwd(i,j-1,k  )&
+            &+Hz_fwd(i,j,k-1)+Hz_fwd(i,j-1,k-1))
+
+            WC(i,k-1)= DC(i,0)*0.5_8*(Wi(i,j,k-1)+Wi(i,j-1,k-1))
+
+            mE=WC(i,k-1)-WC(i,k)
+            cff=1._8/( 0.5_8*(Hz_fwd(i,j,k)+Hz_fwd(i,j-1,k))&
+            &+FC(i,k-1)-min(WC(i,k-1),0._8)&
+            &+FC(i,k)+max(WC(i,k),0._8)&
+            &-CF(i,k)*(FC(i,k)-min(WC(i,k),0._8))&
+            &+mE )
+            CF(i,k-1)=cff*( FC(i,k-1)+max(WC(i,k-1),0._8) )
+
+            DC(i,k)=cff*(DC(i,k) +mE*v(i,j,k,nstp)&
+            &+DC(i,k+1)*(FC(i,k)-min(WC(i,k),0._8)))
+          enddo
+        enddo
+        do i=istr,iend
+          mE=-WC(i,1)
+          v(i,j,1,nnew)=( DC(i,1) +mE*v(i,j,1,nstp)&
+          &+DC(i,2)*(FC(i,1)-min(WC(i,1),0._8))&
+          &)/( 0.5_8*(Hz_fwd(i,j,1)+Hz_fwd(i,j-1,1))&
+          &+0.5_8*dtau*(rd(i,j)+rd(i,j-1))&
+          &+FC(i,1)+max(WC(i,1),0._8)&
+          &-CF(i,1)*(FC(i,1)-min(WC(i,1),0._8))&
+          &+mE )
+        enddo
+        endif  ! key sl_madv
         do k=2,nz,+1          !--> backsubstitution
           do i=istr,iend
             v(i,j,k,nnew)=DC(i,k) +CF(i,k-1)*v(i,j,k-1,nnew)
           enddo
         enddo
+        if (mdg) then   ! the SL_MADV line's statistics of the v rows (reads only)
+          do k=1,nz
+            do i=istr,iend
+              if (vmask(i,j) < 0.5_8) cycle
+              mhf=0.5_8*(Hz_fwd(i,j,k)+Hz_fwd(i,j-1,k))
+              mwu=0._8 ; mfu=0._8 ; mwd=0._8 ; mfd=0._8
+              if (k < nz) then
+                mwu=WC(i,k) ; mfu=FC(i,k)
+              endif
+              if (k > 1) then
+                mwd=WC(i,k-1) ; mfd=FC(i,k-1)
+              endif
+              call sl_madv_stat(mdx, mdc, mdn, mhf, mwu, mfu, mwd, mfd, v(i,j,k,nstp), v(i,j,k,nnew),&
+              &                 1.e8_8+real(((i+iSW_corn)*1000+(j+jSW_corn))*100+k, 8), k)
+            enddo
+          enddo
+        endif
       endif  !<-- j>=jstrV
       endif  !<-- do_uv
     enddo     !<-- j
@@ -552,6 +718,7 @@ contains
     !! velocities are now in m/s
 
     if (do_uv) then
+    if (imex_on .and. mdg) call sl_madv_line(1, mdx, mdc, mdn)   ! the predictor's SL_MADV line
     if (imex_on) call imex_solve_stage(imex_stage_pred, dtau, cf_bak)   ! elliptic correction of u*, v*
     if (river_source) then
       do iface=1,nriv_u
