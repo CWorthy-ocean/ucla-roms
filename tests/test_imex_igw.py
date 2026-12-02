@@ -361,6 +361,8 @@ def test_sl_adv_exact_restart_no_hot_face(imex_configuration, input_dir, tmp_pat
     )
 
     nml["IMEX_IGW_SETTINGS"]["imex_corr_adv"] = 0
+    # the default sl_ctr = 11 needs imex_corr_adv = 1, and sl_ctr_fct = 2 needs sl_ctr = 11
+    nml["SL_ADV_SETTINGS"].update({"sl_ctr": 0, "sl_ctr_fct": 0})
     run3 = tmp_path / "adv_0_vimp_0"
     run3.mkdir()
     log3 = conf.run(nml, cwd=run3, capture_output=True)
