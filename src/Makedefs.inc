@@ -131,12 +131,16 @@ endif
 #	a pre-defined, so there is no need to include it into CPPFLAGS, but
 #	the standard CPP is not aware of this.
 
+#   Other compilers use /usr/bin/cpp, or cpp from PATH where it is missing
+#   (e.g. compute nodes where only a GCC module provides cpp). /usr/bin/cpp
+#   comes first because the cpp on PATH can be clang (e.g. in a conda env on
+#   macOS), which rejects .F and .F90 files without -x c.
 #   The CPP line below needs to have 'spaces' not 'tabs' unlike the rest.
 ifeq ($(COMPILER),intel)
 	CPP = fpp
 	CPPFLAGS = -D__IFC -free -I${MPIHOME}/include -I${NETCDFHOME}/include -I${NETCDFFHOME}/include
 else
-        CPP = /usr/bin/cpp
+        CPP = $(firstword $(wildcard /usr/bin/cpp) cpp)
 	CPPFLAGS =  -traditional -D__IFC -Wno-invalid-pp-token -I${MPIHOME}/include -I${NETCDFHOME}/include -I${NETCDFFHOME}/include
 endif
 # MARBL=yes: set_global_definitions.h defines MARBL from ROMS_BUILD_MARBL
@@ -293,7 +297,15 @@ ifneq ($(BUILD_MODE),$(filter debug test, $(BUILD_MODE)))
 endif
 
 # Options to link to libraries & modules (NetCDF, etc):
-        LCDF =  $(NETCDFF_LIB) $(NETCDFC_LIB)
+# Libraries go in link order: each comes before the libraries it calls, or a
+# static library among them (e.g. a PnetCDF built without --enable-shared)
+# leaves undefined references. The PIO archives call netCDF (nc_*) and PnetCDF
+# (ncmpi_*), so they come first. PnetCDF comes after netCDF, which can call it.
+        LCDF =
+ifeq ($(USEPIO),true)
+        LCDF += $(PIO_LIB)
+endif
+        LCDF += $(NETCDFF_LIB) $(NETCDFC_LIB)
 ifeq ($(USEPIO),true)
         LCDF +=  $(PNETCDF_LIB)
 endif
@@ -312,10 +324,6 @@ ifeq ($(USEPIO),true)
 endif
 ifeq ($(USEMARBL),true)
 	LCDF += $(MARBL_INC)
-endif
-
-ifeq ($(USEPIO),true)
-        LCDF += $(PIO_LIB)
 endif
 
 FFLAGS+=$(USER_FFLAGS)
