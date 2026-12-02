@@ -1,6 +1,9 @@
+import subprocess
+
+import numpy as np
 import pytest
 import xarray as xr
-from ._helpers import create_test_namelist_dict, ROMSConfiguration, ROMS_ROOT, get_summary_value
+from ._helpers import create_test_namelist_dict, ROMSConfiguration, ROMS_ROOT, get_summary_value, join_output
 
 
 @pytest.fixture()
@@ -83,4 +86,87 @@ def test_exact_restart(standard_configuration,input_dir,tmp_path):
     pairs = dict(p.split("=", 1) for p in attrs["settings"].split())
     assert pairs["MARBL"] == "yes" and pairs["use_marbl"] == ".true."
     assert pairs["eos"] == "'nonlinear'" and pairs["lmd_kpp"] == ".true."
+
+
+def test_exact_restart_on_forcing_records(standard_configuration, input_dir, tmp_path):
+    """An exact restart is bit for bit when each step's forcing lookup lands on a record.
+
+    The surface forcing gets a record at every step time (dt = 40 s), so the lookup
+    at each step falls exactly on a record. A run passing through a record time
+    holds either the pair that ends there or the one that starts there, depending
+    on its earlier steps (at every other record a refresh skips the record and
+    refills the first slot with it). Both pairs give the record's value, but their
+    weights are rounded differently and can differ by an ulp. The run restarted at
+    400 s must take the pair the continuous run held there, and the restart files
+    at 800 s must be equal in every value, not only in their summary statistics.
+    """
+    nml = create_test_namelist_dict(input_dir)
+    dt = 40
+    nml["TIME_STEPPING"]["dt"] = dt
+    nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 400
+    nml["BASIC_OUTPUT_SETTINGS"]["nrpf_his"] = 1
+    nml["BASIC_OUTPUT_SETTINGS"]["wrt_file_rst"] = True
+    nml["BASIC_OUTPUT_SETTINGS"]["output_period_rst"] = 400
+    nml["BGC_SETTINGS"]["output_period_bgc_his"] = 400
+    nml["BGC_SETTINGS"]["nrpf_bgc_his"] = 1
+    nml["SPONGE_TUNE_SETTINGS"]["output_period_sponge"] = 400
+    nml["SPONGE_TUNE_SETTINGS"]["nrpf_sponge"] = 1
+    surface = _surface_forcing_on_step_times(
+        input_dir, tmp_path / "surface_on_steps.nc", nml["INITIAL_CONDITIONS"]["inifile"], dt
+    )
+    nml["FORCING_FILES"] = {
+        "frcfiles": [
+            str(input_dir / "example_input_boundary_forcing.nc"),
+            str(surface),
+            str(input_dir / "example_input_bgc_surface_forcing.nc"),
+            str(input_dir / "example_input_co2_surface_forcing.nc"),
+            str(input_dir / "example_input_river_forcing.nc"),
+            str(input_dir / "example_input_bgc_boundary_forcing.nc"),
+        ]
+    }
+    nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "bulk"
+    nml["PARAM_SETTINGS"]["nt_bgc"] = 32
+    nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["use_marbl"] = True
+
+    whole = tmp_path / "whole"
+    whole.mkdir()
+    standard_configuration.run(nml, cwd=whole)
+
+    restarted = tmp_path / "restarted"
+    restarted.mkdir()
+    nml["INITIAL_CONDITIONS"]["inifile"] = str(whole / "roms_rst.20100101000640.nc")
+    nml["TIME_STEPPING"]["ntimes"] = 10
+    standard_configuration.run(nml, cwd=restarted)
+
+    with xr.open_dataset(join_output(whole, "roms_rst.20100101001320"), decode_times=False) as a, \
+         xr.open_dataset(join_output(restarted, "roms_rst.20100101001320"), decode_times=False) as b:
+        names = sorted(v for v in a.data_vars if v != "time_step")
+        assert names == sorted(v for v in b.data_vars if v != "time_step")
+        differ = [v for v in names if not np.array_equal(a[v].values, b[v].values, equal_nan=True)]
+    assert not differ, f"the restarted run differs from the continuous run in {differ}"
+
+
+def _surface_forcing_on_step_times(input_dir, path, inifile, dt, nrec=30):
+    """The surface forcing with a record at every step time, cut into 2x2 pieces.
+
+    The record times are computed as ROMS computes the model time in days
+    (seconds times 1/86400 in double precision), so that they equal it exactly.
+    The values are interpolated in time from the two generated records. The
+    string variable ``expver`` and the other time axes are dropped: ROMS reads
+    the bulk fields on ``time``, and partit garbles string variables.
+    """
+    with xr.open_dataset(inifile, decode_times=False) as ini:
+        start = float(ini["ocean_time"].values[0])   # seconds
+    with xr.open_dataset(input_dir / "example_input_surface_forcing.nc", decode_times=False) as src:
+        src = src.drop_vars(["expver", "abs_time", "rad_time"], errors="ignore").load()
+    times = (start + dt * np.arange(nrec, dtype=np.float64)) * (1.0 / 86400.0)
+    assert src["time"].values[0] <= times[0] and times[-1] <= src["time"].values[-1]
+    ds = src.interp(time=times)
+    ds["time"].attrs = src["time"].attrs
+    for v in ds.data_vars:
+        ds[v] = ds[v].astype(src[v].dtype)
+        ds[v].attrs = src[v].attrs
+    ds.to_netcdf(path, format="NETCDF3_64BIT_DATA", engine="netcdf4")
+    subprocess.run(["partit", "2", "2", path.name], cwd=path.parent, check=True)
+    return path
 
