@@ -5145,13 +5145,16 @@ contains
     real(kind=8) :: bs(nz), hs(nz), bc(nz), rem, acc, need, take, t0, z0, ztol, wsum, ssum, w, bi
     real(kind=8) :: loc(6), glob(6), c(1), cg(1), inf(3), infg(3)
     integer(kind=4) :: i, j, k, m, n, ip, ii, jj, kk, ierr, i0, i1, j0, j1, ord(nz), ix(3), kn(-1:1,-1:1)
-    logical :: mono
+    logical :: mono, nodg
     logical, save :: first = .true.
+    real(kind=8), allocatable :: tq3(:,:,:)
     t0 = mpi_wtime()
     if (.not. allocated(b0)) then
       allocate( b0(GLOBAL_2D_ARRAY,nz), bn(GLOBAL_2D_ARRAY,nz) ) ; b0 = 0._8 ; bn = 0._8
     end if
-    b0 = ad_bb
+    ! b0 is read only by the diagnostics at the end: no copy when they are not made
+    nodg = (imex_verbose == 0 .or. imex_dlev < 2) .and. .not. first
+    if (.not. nodg) b0 = ad_bb
     wet = 1._8
     wet = rmask
     i0 = ib0 ; i1 = ib1 ; j0 = jb0 ; j1 = jb1
@@ -5232,7 +5235,9 @@ contains
           enddo
         enddo
       enddo
-      ad_bb = bn
+      ! the smoothed bn becomes ad_bb by changing places with it (the same shape; bn was copied whole from ad_bb
+      ! above, so the points the filter did not set are equal, and the next pass copies ad_bb to bn whole again)
+      call move_alloc(ad_bb, tq3) ; call move_alloc(bn, ad_bb) ; call move_alloc(tq3, bn)
       call bref_ghosts
       call exchange_xxx(ad_bb)
     enddo
@@ -5255,7 +5260,8 @@ contains
       if (.not. allocated(bsm)) allocate( bsm(GLOBAL_2D_ARRAY,nz) )
       bsm = ad_bb
     end if
-    call exchange_xxx(ad_bb)
+    ! no exchange of ad_bb here: nothing has written it since its last one (after the sort, or after the last
+    ! smoothing pass)
     call tq_mark(6)
     tmr(3) = tmr(3) + (mpi_wtime() - t0)
     if ((imex_verbose == 0 .or. imex_dlev < 2) .and. .not. first) return     ! no diagnostics (reductions)
@@ -5556,10 +5562,10 @@ contains
     if (.not. allocated(rr)) then
       allocate( rr(GLOBAL_2D_ARRAY,nz) ) ; rr = 1._8
     end if
-    do j=jb0-1,jb1+1
-      do i=ib0-1,ib1+1
-        do k=1,nz
-          kp = min(k+1,nz) ; km = max(k-1,1)
+    do k=1,nz                               ! each cell on its own: the first index innermost
+      kp = min(k+1,nz) ; km = max(k-1,1)
+      do j=jb0-1,jb1+1
+        do i=ib0-1,ib1+1
           n1 = max(max(dza(i,j,k)*(ad_bb(i,j,kp)-ad_bb(i,j,km)), imex_n2_reg), imex_n2_ref)
           kap = max(eos_ns(i,j,k), imex_n2_ref)/max(eos_n1(i,j,k), imex_n2_ref)
           eos_c1r(i,j,k) = 1._8/n1
@@ -5627,9 +5633,9 @@ contains
       &' neither floored', nint(gcnt(9)), ' of them kappa<1', nint(gcnt(10)), ' (coupled', nint(gcnt(12)),&
       &') smallest kappa there', -gmx(3)
     end if
-    do j=jb0-1,jb1+1
-      do i=ib0-1,ib1+1
-        do k=1,nz
+    do k=1,nz
+      do j=jb0-1,jb1+1
+        do i=ib0-1,ib1+1
           eos_sq(i,j,k) = ad_act(i,j)/ad_n2k(i,j,k)
           ad_en2(i,j,k) = ad_en2(i,j,k)*rr(i,j,k)
           ad_n2k(i,j,k) = ad_n2k(i,j,k)/rr(i,j,k)
