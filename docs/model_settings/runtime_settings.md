@@ -10,7 +10,7 @@ mpirun -n 64 ./roms my_namelist.nml
 
 With the standard tiling (no tiles skipped over land, as `mpi_masking` does), the number of MPI processes must equal `NP_XI * NP_ETA` from `PARAM_SETTINGS`.
 
-Start from `$ROMS_ROOT/src/namelist.nml`, which contains every group below with a default for each setting. ROMS reads a group only when the feature it belongs to is compiled in (noted below as "Read only with ..."), and ignores the others. A group that ROMS reads must be present, except where noted, and a misspelled or unknown setting in it stops ROMS at startup.
+Start from `$ROMS_ROOT/src/namelist.nml`, which contains every group below. ROMS reads most groups in every build; a few are read only when a setting they depend on is on (noted below as "Read only with ..."), and are ignored otherwise. Most `IMPLICIT_FS` solver settings are described below but left out of the template, so their defaults apply. A group that ROMS reads must be present, except where noted, and a misspelled or unknown setting in it stops ROMS at startup.
 
 This page describes every setting in `src/namelist.nml`, one section per group.
 
@@ -80,7 +80,7 @@ These settings specify the grid size, MPI decomposition, and number of tracers.
 | `MMm` | Number of grid points in ETA direction |
 | `nz` | Number of vertical levels |
 | `nt_passive` | Number of passive tracers (`passive_tracer<n>`). They are in the history file unless `wrt_passive` is `.false.` |
-| `nt_cdr_oae` | Number of OAE `CDR_LITE` tracer pairs. Each pair is an ALK-mimicking and a DIC-mimicking passive tracer (`CDR_OAE_ALK<n>`, `CDR_OAE_DIC<n>`), so it adds two tracers. The `CDR_LITE` CPP key adds their air-sea CO2 exchange. |
+| `nt_cdr_oae` | Number of OAE `CDR_LITE` tracer pairs. Each pair is an ALK-mimicking and a DIC-mimicking passive tracer (`CDR_OAE_ALK<n>`, `CDR_OAE_DIC<n>`), so it adds two tracers. Their air-sea CO2 exchange is computed whenever there are `CDR_LITE` tracers. |
 | `nt_cdr_dor` | Number of DOR (DIC-mimicking) `CDR_LITE` tracers (`CDR_DOR_DIC<n>`). The `CDR_LITE` tracers are in the history file unless `wrt_passive` is `.false.` |
 | `nt_bgc` | Number of biogeochemical tracers: MARBL's tracer count (32 with its defaults) with `use_marbl = .true.`, else 0. ROMS stops on any other value |
 | `salinity` | `.true.` (default): the model carries salinity, the second tracer. `.false.`: temperature is the only active tracer (passive and CDR_LITE tracers then start at the second tracer), the linear equation of state has no salt term, the nonlinear one uses a salinity of 34.5, and no salt, `AKs` or forcing-output `ssflx` is written. Replaces the cpp key `SALINITY`. ROMS stops with `salinity = .false.` and `sflx_corr`, or with `use_marbl = .true.` (MARBL and its CDR outputs read salinity) |
@@ -190,7 +190,7 @@ Each record of the `_avg` files averages the model state at the end of every ste
 |--------|-------------|
 | `wrt_file_rst` | Enable restart file output (capturing full model state to be used as initial conditions for subsequent runs) if `.true.` |
 | `monthly_restarts` | Output restarts at the beginning of each calendar month if `.true.`. Like a periodic restart, the file holds two steps, here the last step of the month and the month start, and is named by the month start, where a run continued from it begins |
-| `output_period_rst` | Restart interval (s) (if not `monthly_restarts`)|
+| `output_period_rst` | Restart interval (s) (if not `monthly_restarts`). With restarts on, each output's `nrpf` times its period must divide it, so no file is cut short at a restart; with `monthly_restarts` this is not checked |
 
 
 ### `TS_OUTPUT_SETTINGS`
@@ -232,7 +232,7 @@ Every point of a nesting file needs parent water around it to interpolate from. 
 | Setting | Description |
 |--------|-------------|
 | `do_extract` | Enable nested boundary extraction if `.true.` |
-| `output_period_extract` | Frequency of file creation (s) |
+| `output_period_extract` | Output period (s) |
 | `nrpf_extract` | Records per extraction file |
 | `extract_file` | Nesting configuration file, one per child |
 | `N_chd` | Vertical levels in child grid, one per child |
@@ -254,7 +254,7 @@ Optional: without the group there is no tuning. Sponge tuning tunes the sponge v
 | `wrt_sponge` | Output sponge tuning fields if `.true.` (default `.false.`) |
 | `sponge_avg` | Sponge tuning output averaged if `.true.` or instantaneous if `.false.` (default `.true.`) |
 | `nrpf_sponge` | Number of records per sponge file |
-| `output_period_sponge` | Output frequency of sponge tuning file (s) |
+| `output_period_sponge` | Output period of the sponge tuning file (s) |
 
 
 ### `CALC_PFLX_SETTINGS`
@@ -282,10 +282,10 @@ These settings control "Z-slice" output, i.e. the output of certain fields verti
 | `wrt_V_zslice` | Output meridional velocity |
 | `output_period_zslice` | Z-slice output interval (s) |
 | `nrpf_zslice` | Number of time records per file  |
-| `ndep` | Number of depth levels on which to remap outputs |
+| `ndep` | Number of depth levels on which to remap outputs (1 to 20) |
 | `vecdep` | Depth values for slices (`ndep` comma separated values) |
-| `nt_zslice` | Number of tracers to write to output |
-| `trc2zsc` | Indices of tracers to include |
+| `nt_zslice` | Number of tracers to write to output (1 to 10) |
+| `trc2zsc` | Indices of tracers to include (1 to the number of tracers) |
 
 ### `BGC_SETTINGS`
 (read by module `bgc_shared_vars.F90`)
@@ -296,16 +296,16 @@ Read only with `use_marbl = .true.`.
 |--------|-------------|
 | `interp_bgc_frc` | Interpolate forcing from coarser input grid if .true. |
 | `wrt_bgc_his` | Write instantaneous BGC tracers to output |
-| `output_period_bgc_his` | Frequency of instantaneous BGC output (s) |
+| `output_period_bgc_his` | Period of instantaneous BGC output (s) |
 | `nrpf_bgc_his` | Number of time records per BGC output file |
 | `wrt_bgc_avg` | Write averaged BGC tracers to output |
-| `output_period_bgc_avg` | Output frequency/averaging period (s). Each record averages the model steps of the period ending at its `ocean_time`, which is also its `avg_end_time`; `avg_begin_time` is the period's start |
+| `output_period_bgc_avg` | Averaging and output period (s). Each record averages the model steps of the period ending at its `ocean_time`, which is also its `avg_end_time`; `avg_begin_time` is the period's start |
 | `nrpf_bgc_avg` | Number of time records per BGC average file |
 | `wrt_bgc_dia_his` | Write instantaneous BGC diagnostics to output |
-| `output_period_bgc_his_dia` | Frequency of diagnostics output (s) |
+| `output_period_bgc_his_dia` | Period of diagnostics output (s) |
 | `nrpf_bgc_his_dia` | Number of time records per BGC diagnostics file |
 | `wrt_bgc_dia_avg` | Write averaged BGC diagnostics to output |
-| `output_period_bgc_avg_dia` | Frequency/period of averaged diagnostic output (s). Each record averages the model steps of the period ending at its `ocean_time`, which is also its `avg_end_time`; `avg_begin_time` is the period's start. With MARBL it must be a whole multiple of the MARBL timestep ROMS uses (`marbl_timestep` rounded down to a multiple of `dt`), or ROMS stops at startup: each window then ends on a MARBL step, averages the diagnostics of the MARBL steps within it, and a restarted run's records match an uninterrupted run's bit for bit |
+| `output_period_bgc_avg_dia` | Averaging and output period of diagnostics (s). Each record averages the model steps of the period ending at its `ocean_time`, which is also its `avg_end_time`; `avg_begin_time` is the period's start. With MARBL it must be a whole multiple of the MARBL timestep ROMS uses (`marbl_timestep` rounded down to a multiple of `dt`), or ROMS stops at startup: each window then ends on a MARBL step, averages the diagnostics of the MARBL steps within it, and a restarted run's records match an uninterrupted run's bit for bit |
 | `nrpf_bgc_avg_dia` | Number of time records per BGC diagnostics file |
 | `use_xco2air_forcing` | Read the atmospheric xCO2 (`xco2_air` and `xco2_air_alt`) from the forcing files. Default `.true.`: ROMS stops if one is in no file. If `.false.`, MARBL uses `xco2air_default` for both and does not read them |
 | `xco2air_default` | Atmospheric xCO2 (ppm) that MARBL uses with `use_xco2air_forcing = .false.`. Default `284.7` (pre-industrial) |
@@ -361,7 +361,7 @@ Write an output file containing CDR-relevant fields.
 | `do_cdr_output` | Write output file for CDR-relevant fields if `.true.`|
 | `wrt_cdr_avg` | Write averaged (if `.true.`) or instantaneous (if `.false.`) output |
 | `cdr_monthly_averages` | Write averaged outputs per calendar month if `.true.`: each window ends with the step that ends at the month start, the last record of a monthly restart (`monthly_restarts`) |
-| `output_period_cdr` | Frequency of CDR-relevant output. With averaging on (and `cdr_monthly_averages` off) it must be a whole multiple of the MARBL timestep ROMS uses (`marbl_timestep` rounded down to a multiple of `dt`), or ROMS stops at startup: each window then ends on a MARBL step, averages the MARBL fields (`FG_CO2`, `pCO2SURF`, carbonate) MARBL applied within it, and a restarted run's records match an uninterrupted run's bit for bit |
+| `output_period_cdr` | Period of CDR-relevant output (s). With averaging on (and `cdr_monthly_averages` off) it must be a whole multiple of the MARBL timestep ROMS uses (`marbl_timestep` rounded down to a multiple of `dt`), or ROMS stops at startup: each window then ends on a MARBL step, averages the MARBL fields (`FG_CO2`, `pCO2SURF`, carbonate) MARBL applied within it, and a restarted run's records match an uninterrupted run's bit for bit |
 | `nrpf_cdr` | Time records per output file |
 
 ### `CDR_LITE_SETTINGS`
@@ -388,7 +388,7 @@ Output of the `CDR_LITE` tracers (`CDR_OAE_ALK<n>`, `CDR_OAE_DIC<n>`, `CDR_DOR_D
 | `do_cdr_lite_output` | Write the `CDR_LITE` output file if `.true.` |
 | `wrt_cdr_lite_avg` | Write averaged (if `.true.`) or instantaneous (if `.false.`) output |
 | `cdr_lite_monthly_averages` | Write averaged outputs per calendar month if `.true.`: each window ends with the step that ends at the month start, the last record of a monthly restart (`monthly_restarts`) |
-| `output_period_cdr_lite` | Output frequency (s) |
+| `output_period_cdr_lite` | Output period (s) |
 | `nrpf_cdr_lite` | Time records per output file |
 | `wrt_tracers` | Write the tracer concentrations |
 | `wrt_vertical_integrals` | Write vertical integrals (`int_z_*` fields) |
@@ -410,7 +410,7 @@ Output of the carbonate sensitivities `ddic_dco2` (beta) and `ddic_dalk` (eta), 
 | `do_cdr_gas_exch_output` | Write the gas-exchange sensitivity file if `.true.` |
 | `wrt_cdr_gas_avg` | Write averaged (if `.true.`) or instantaneous (if `.false.`) output |
 | `cdr_gas_monthly_averages` | Write averaged outputs per calendar month if `.true.`: each window ends with the step that ends at the month start, the last record of a monthly restart (`monthly_restarts`) |
-| `output_period_cdr_gas` | Output frequency (s) |
+| `output_period_cdr_gas` | Output period (s) |
 | `nrpf_cdr_gas` | Time records per output file |
 
 ### `UPSCALE_SETTINGS`
@@ -437,7 +437,7 @@ Linear equation of state parameters: rho = Tcoef (T0 - T) + Scoef (S - S0), the 
 
 | Setting | Description |
 |--------|-------------|
-| `Tcoef` | Thermal expansion coefficient    (kg/m2/K) |
+| `Tcoef` | Thermal expansion coefficient (kg/m3/K) |
 | `T0` | Reference temperature            (*C) |
 | `Scoef` | Saline contraction coefficient   (kg/m3/psu); used only with `salinity` |
 | `S0` | Reference salinity               (psu); used only with `salinity` |
@@ -472,8 +472,8 @@ Optional: without the group `tnu2` is 0.
 
 | Setting | Description |
 |--------|-------------|
-| `rdrg` | Linear bottom drag co-efficient (m/s) |
-| `rdrg2` | Quadratic bottom drag co-efficient (dimensionless) |
+| `rdrg` | Linear bottom drag coefficient (m/s) |
+| `rdrg2` | Quadratic bottom drag coefficient (dimensionless) |
 | `zob` | Bottom roughness height (m) |
 | `linear_drag` | `.true.`: the linear drag `rdrg` only, with no quadratic or log-layer drag (default `.false.`) |
 
@@ -482,8 +482,8 @@ Optional: without the group `tnu2` is 0.
 
 | Setting | Description |
 |--------|-------------|
-| `akv_bak` | Vertical viscosity (m2/s) |
-| `akt_bak` | List of vertical mixing coefficients (m2/s) for each tracer. Values beyond the number of tracers are ignored |
+| `akv_bak` | Background vertical viscosity (m2/s) |
+| `akt_bak` | List of background vertical diffusivities (m2/s), one for each tracer. Values beyond the number of tracers are ignored |
 | `ana_vmix` | `.true.`: the vertical viscosity and diffusivities from the case's `ana_vmix.h`, set once at start-up (default `.false.`). Needs `lmd_mixing = .false.`: the run stops otherwise |
 | `lmd_mixing` | The vertical mixing of Large, McWilliams and Doney (1994) (default `.true.`): interior mixing by internal waves, plus the parts below. With `.false.`, `Akv` and `Akt` are `akv_bak` and `akt_bak` (or from `ana_vmix.h`), and the other `lmd_*` settings are not used. Replaces the cpp key `LMD_MIXING`: a case built without it must set `lmd_mixing = .false.` |
 | `lmd_kpp` | With `lmd_mixing`, the KPP surface boundary layer, with shortwave radiation absorbed below the surface (default `.true.`). Replaces the cpp key `LMD_KPP` |
@@ -574,7 +574,7 @@ Required, and read, only if `sflx_corr = .true.` (`SURF_FRC_SETTINGS`).
 
 | Setting | Description |
 |--------|-------------|
-| `dSSSdt` | Sea surface salinity correction co-efficient as piston velocity (cm/day) |
+| `dSSSdt` | Sea surface salinity correction coefficient as piston velocity (cm/day) |
 
 ### `SST_CORRECTION`
 (read by module `surf_flux.F90`)
@@ -583,7 +583,7 @@ Required, and read, only if `qcorrection = .true.` (`SURF_FRC_SETTINGS`).
 
 | Setting | Description |
 |--------|-------------|
-| `dSSTdt` | Sea surface temperature correction co-efficient as piston velocity (cm/day) |
+| `dSSTdt` | Sea surface temperature correction coefficient as piston velocity (cm/day) |
 
 ### `DIC_ALK_CORRECTION`
 (read by module `surf_flux.F90`)
@@ -606,7 +606,7 @@ Controls output of diagnostics concerning the physical ocean state.
 | `diag_avg` | Output physics diagnostics as averages if `.true.` or snapshots if `.false.` |
 | `diag_uv` | Output momentum diagnostics |
 | `diag_trc` | Output tracer diagnostics |
-| `output_period_diag` | Output frequency (s) |
+| `output_period_diag` | Output period (s) |
 | `nrpf_diag` | Number of records per output file |
 
 
@@ -627,7 +627,7 @@ Controls output of user-specified custom fields defined in `random_output.F90`
 | Setting | Description |
 |--------|-------------|
 | `do_random` | Output user-specified custom output fields if `.true.` |
-| `output_period_random` | Frequency of custom output (s) |
+| `output_period_random` | Period of custom output (s) |
 | `nrpf_random` | Number of records per output file |
 
 ### `SURF_FLX_OUTPUT_SETTINGS`
@@ -642,7 +642,7 @@ Controls the output of model surface fluxes.
 | `wrt_rstflx` | Output the surface restoring fluxes of the restoring terms that are on if `.true.` (`shflx_rst` with `qcorrection`, `ssflx_rst` with `sflx_corr`, `dicflx_rst` and `alkflx_rst` with `cflx_corr`). ROMS stops at startup if none is on |
 | `wrt_swflx` | Output surface water flux (P-E) if `.true.` |
 | `sflx_avg` | Output average (if `.true`) or instantaneous (if `.false`) fields |
-| `output_period_sflx` | Frequency of surface flux output (s) |
+| `output_period_sflx` | Period of surface flux output (s) |
 | `nrpf_sflx` | Number of records per surface flux file |
 
 ### `PIPE_FRC_SETTINGS`
@@ -722,9 +722,10 @@ With `nhmg = .true.`, the solver's own settings (tolerance, iterations, relaxati
 | `exchange_facx` | Maximum number of particles for transfer in N-S |
 | `exchange_facy` | Maximum number of particles for transfer in E-W |
 | `exchange_facc` | Maximum number of particles for transfer in corners |
-| `output_period_particles` | Frequency of outputs |
+| `output_period_particles` | Output period (s) |
 | `nrpf_particles` | Number of records per file |
 | `ppm3` | Target particles per cubic meter |
+| `full_seed` | `.true.`: seed particles at the constant density `ppm3`; `.false.` (default): `np` particles at random |
 | `pmin` | Minimum of allocated space for particle array |
 
 

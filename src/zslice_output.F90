@@ -5,7 +5,7 @@ module zslice_output
   use namelist_open_mod, only: open_namelist_file
   use grid, only: rmask
   use param, only: max_name_size
-  use param, only: lm, mm, mynode, ocean_grid_comm
+  use param, only: lm, mm, mynode, ocean_grid_comm, nt
   use roms_mpi, only: exchange_xxx
   use dimensions, only: nx, ny, nz, i0, i1, j0, j1, eta_rho, eta_v, xi_rho, xi_u&
 &, ds_xr, ds_yr, ds_xu, ds_yv
@@ -95,6 +95,26 @@ contains
       &)
     end if
     close(namelist_unit)
+
+    ! ndep and nt_zslice size arrays of fixed length (max_ndep, max_nt_z), and
+    ! trc2zsc indexes the model's tracers
+    if (do_zslice) then
+      if (ndep < 1 .or. ndep > max_ndep) then
+        write(msg,'(A,I0,A,I0)') 'ndep must be between 1 and ', max_ndep, '; it is ', ndep
+        call error_log%raise_global(context=module_name//'/'//sr_name, info=trim(msg))
+      end if
+      if (wrt_T_zslice) then
+        if (nt_zslice < 1 .or. nt_zslice > max_nt_z) then
+          write(msg,'(A,I0,A,I0)') 'nt_zslice must be between 1 and ', max_nt_z, '; it is ', nt_zslice
+          call error_log%raise_global(context=module_name//'/'//sr_name, info=trim(msg))
+        else if (any(trc2zsc(1:nt_zslice) < 1 .or. trc2zsc(1:nt_zslice) > nt)) then
+          write(msg,'(A,I0,A)') 'trc2zsc entries must be tracer indices between 1 and nt = ', nt,&
+          &' (the number of tracers)'
+          call error_log%raise_global(context=module_name//'/'//sr_name, info=trim(msg))
+        end if
+      end if
+      call error_log%abort_check()
+    end if
     record = nrpf_zslice
   end subroutine read_nml_zslice
 
@@ -147,12 +167,7 @@ contains
         write(*,'(7x,A,I2,A,F8.2)') 'depth(',m,')=',vecdep(m)
       enddo
       if (wrt_T_zslice) then
-        do m=1,nt_zslice
-          if (trc2zsc(m) < 1) then
-            call error_log%raise_global(&
-            &context=module_name//"/init_zslice",&
-            &info="trc2zsc entries must be positive tracer indices")
-          end if
+        do m=1,nt_zslice   ! trc2zsc checked in read_nml_zslice
           write(*,'(7x,A,I2,A,A)') 'tracers(',trc2zsc(m),')=',t_vname(trc2zsc(m))
         enddo
       endif

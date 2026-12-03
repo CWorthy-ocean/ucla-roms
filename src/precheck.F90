@@ -16,7 +16,7 @@ module precheck
   &output_period_bgc_avg_dia, nrpf_bgc_avg_dia
 #endif
   use basic_output, only:&
-  &output_period_rst, wrt_file_rst,&
+  &output_period_rst, wrt_file_rst, monthly_restarts,&
   &output_period_his, nrpf_his, wrt_file_his,&
   &output_period_avg, nrpf_avg, wrt_file_avg
   use frc_output, only: wrt_frc, output_period_frc, nrpf_frc
@@ -124,7 +124,8 @@ contains
   subroutine check_output_divides_rst(write_enabled, rec_period,&
   &recs_per_file, label)
     ! nrpf * output_period must evenly divide output_period_rst when
-    ! both restarts and this output file are enabled.
+    ! both restarts and this output file are enabled. Monthly restarts
+    ! do not use output_period_rst.
     logical, intent(in) :: write_enabled
     real(kind=8), intent(in) :: rec_period
     integer(kind=4), intent(in) :: recs_per_file
@@ -134,7 +135,7 @@ contains
     character(len=1024) :: error_info
     real(kind=8) :: newfile_freq
 
-    if (.not. wrt_file_rst) return
+    if (.not. wrt_file_rst .or. monthly_restarts) return
     if (.not. write_enabled) return
 
     newfile_freq = real(recs_per_file, kind=8) * rec_period

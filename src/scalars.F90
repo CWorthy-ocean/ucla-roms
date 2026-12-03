@@ -417,10 +417,9 @@ contains
       &        //' section of namelist file: '&
       &        //trim(msg)&
       &        )
-      mpi_master_only write(*,'(7x,A,F10.4,2x,A)')  'rho0 =',&
-      &     rho0, 'Boussinesq reference density [kg/m^3].'
-
     end if
+    mpi_master_only write(*,'(7x,A,F10.4,2x,A)')  'rho0 =',&
+    &     rho0, 'Boussinesq reference density [kg/m^3].'
 
 !===============================================================================
 

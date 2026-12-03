@@ -189,15 +189,16 @@ contains
 
     integer(kind=4) ::  namelist_unit, ios
     character(len=15) :: sr_name = "read_nml_river"
+    character(len=512) :: msg = ""
     ! Read namelist
     call open_namelist_file(namelist_unit)
     rewind(namelist_unit)
-    read (unit=namelist_unit, nml=RIVER_FRC_SETTINGS, iostat=ios)
+    read (unit=namelist_unit, nml=RIVER_FRC_SETTINGS, iostat=ios, iomsg=msg)
     if (ios /= 0) then
       call error_log%raise_global(&
       &context=module_name//"/"//sr_name,&
       &info=&
-      &"could not read RIVER_FRC_SETTINGS section of namelist file"&
+      &"could not read RIVER_FRC_SETTINGS section of namelist file: "//trim(msg)&
       &)
     end if
     close(namelist_unit)

@@ -292,6 +292,13 @@ contains
       &context=module_name//"/"//sr_name,&
       &info="cdr_source set to true, "//&
       &"but no forcing type selected")
+    else if (type_count>1) then
+      ! checked before the 3D branch: set_cdr_frc tests the types in another
+      ! order than this routine, so two types would read unallocated arrays
+      call error_log%raise_global(&
+      &context=module_name//"/"//sr_name,&
+      &info="More than one CDR forcing type selected: set only one of "//&
+      &"cdr_forcing_parameterized, cdr_forcing_depth_profiles, cdr_forcing_3d")
     endif
 
     ! cdr_vol, which step2d and omega read whenever cdr_volume is set, only
@@ -340,12 +347,6 @@ contains
       ! release locations/profiles are read serially by each rank; without
       ! this, ncread would route through PIO using a stale grid type
       pio_gtype='----'
-
-      if (type_count>1) then
-        call error_log%raise_global(&
-        &info="More than one CDR forcing type selected.",&
-        &context=module_name//"/"//sr_name)
-      end if
 
       if (cdr_forcing_depth_profiles) then
         call init_cdr_frc_dp(ncid)
@@ -597,7 +598,7 @@ contains
     endif
     allocate(cdr_trc(cdr_ncdr_parm,nt)); cdr_trc(:,:) = 0
     allocate(cdr_vsc(cdr_ncdr_parm)); cdr_vsc(:) = 0
-    allocate(cdr_dep(cdr_ncdr_parm)); cdr_vsc(:) = 0
+    allocate(cdr_dep(cdr_ncdr_parm)); cdr_dep(:) = 0
     allocate(cdr_hsc(ncdr));      cdr_hsc(:) = 0
     allocate(cdr_lon(ncdr));      cdr_lon(:) = 0
     allocate(cdr_lat(ncdr));      cdr_lat(:) = 0

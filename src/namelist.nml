@@ -161,7 +161,7 @@ ntides = 10                        ! Number of tidal constituents
 ! INSTANTANEOUS OUTPUT (history files)
 !
 wrt_file_his = .false.      ! Write instantaneous ocean physical state to output
-output_period_his = 100     ! Frequency of instantaneous output (s)
+output_period_his = 100     ! Period of instantaneous output (s)
 nrpf_his = 20               ! Number of time records in instantaneous output file
 wrt_Z =.true.               ! Include `zeta`
 wrt_Ub=.true.               ! Include `ubar`
@@ -180,10 +180,10 @@ wrt_Hbbl=.true.             ! Include `hbbl`
 ! AVERAGE OUTPUT
 !
 wrt_file_avg = .false.      ! Write averages of ocean physical state to output
-output_period_avg = 100     ! Frequency of averaged output/averaging period (s)
+output_period_avg = 100     ! Averaging and output period (s)
 nrpf_avg = 20               ! Number of time records in averaged output file
 wrt_avg_Z =.true.           ! Include `zeta`
-wrt_avg_Ub=.true.           ! Inlucde `ubar`
+wrt_avg_Ub=.true.           ! Include `ubar`
 wrt_avg_Vb=.true.           ! Include `vbar`
 wrt_avg_U=.true.            ! Include `u`
 wrt_avg_V=.true.            ! Include `v`
@@ -200,7 +200,7 @@ wrt_avg_Hbbl=.true.         ! Include `hbbl`
 !
 wrt_file_rst = .false.      ! Write restart files (containing full model state)
 monthly_restarts = .false.  ! Write restart files at start of calendar month
-output_period_rst = 2000    ! Write restart files at regular frequency (s)
+output_period_rst = 2000    ! Period of restart output (s)
 /
 
 &TS_OUTPUT_SETTINGS                                                  !tracers.F90
@@ -222,7 +222,7 @@ wrt_passive = .true.        ! Include the passive and CDR_LITE tracers in histor
 !-------------------
 wrt_frc = .false.           ! Write model forcing to its own output file
 wrt_frc_avg = .false.       ! Forcing output averaged (T) or instantaneous (F)
-output_period_frc = 3600.       ! Frequency/averaging period of forcing output
+output_period_frc = 3600.       ! Averaging and output period of forcing output (s)
 nrpf_frc = 4                    ! Number of time records in forcing files
 /
 
@@ -248,7 +248,7 @@ nrpf_frc = 4                    ! Number of time records in forcing files
 ! must not contain "_".
 !---------------------
 do_extract = .false.              ! Generate boundary files for nested domains
-output_period_extract = 1800.0           ! How often to output these files
+output_period_extract = 1800.0           ! Output period of these files (s)
 nrpf_extract = 48                 ! Number of time records per file
 extract_file = "sample_edata.nc"  ! File path(s) containing nesting info
 N_chd = 90                        ! Number of vertical levels in nested domain(s)
@@ -268,7 +268,7 @@ sponge_timescale = 86400    ! Filtering time scale (s)
 wrt_sponge = .true.    ! Write out sponge tuning values
 sponge_avg = .true.       ! Sponge tuning output averaged (T) or instantaneous (F)
 nrpf_sponge = 7               ! Number of records per sponge file
-output_period_sponge = 86400  ! Output frequency of sponge tuning file
+output_period_sponge = 86400  ! Output period of the sponge tuning file (s)
 /
 
 &CALC_PFLX_SETTINGS                                            !calc_pflx_mod.F90
@@ -293,7 +293,7 @@ zslice_avg = .false.  ! Averaged output (T) or instantaneous (F)
 wrt_T_zslice = .false.   ! Write tracers to z-level output
 wrt_U_zslice = .false.   ! Write zonal velocity to z-level output
 wrt_V_zslice = .false.   ! Write meridional velocity to z-level output
-output_period_zslice = 1200  ! Frequency of z-level ouput
+output_period_zslice = 1200  ! Period of z-level output (s)
 nrpf_zslice = 72             ! Number of records per file
 ndep = 2              ! Number of depth levels on which to write
 vecdep = -2.0, -15.0  ! Depths of levels on which to write
@@ -305,7 +305,7 @@ trc2zsc = 1, 2        ! Indices of tracers to include
 !================================================================================
 !                              BIOGEOCHEMISTRY (BGC)
 !================================================================================
-! Requires the MARBL cpp key
+! For MARBL (use_marbl = .true., in a build made with make MARBL=yes)
 !================================================================================
 &BGC_SETTINGS                                                !bgc_shared_vars.F90
 !------------
@@ -314,19 +314,19 @@ trc2zsc = 1, 2        ! Indices of tracers to include
 interp_bgc_frc = .false.    ! Interpolate forcing from coarser input grid if T
 !
 wrt_bgc_his = .false.       ! Write instantaneous BGC tracers to output
-output_period_bgc_his = 100     ! Frequency of instantaneous BGC output (s)
+output_period_bgc_his = 100     ! Period of instantaneous BGC output (s)
 nrpf_bgc_his = 10               ! Number of time records per BGC output file
 !
 wrt_bgc_avg = .false.       ! Write averaged BGC tracers to output
-output_period_bgc_avg = 100     ! Output frequency/averaging period (s)
+output_period_bgc_avg = 100     ! Averaging and output period (s)
 nrpf_bgc_avg = 10               ! Number of time records per BGC average file
 !
 wrt_bgc_dia_his = .false.   ! Write instantaneous BGC diagnostics to output
-output_period_bgc_his_dia = 100 ! Frequency of diagnostics output (s)
+output_period_bgc_his_dia = 100 ! Period of diagnostics output (s)
 nrpf_bgc_his_dia = 10           ! Number of time records per BGC diagnostics file
 !
 wrt_bgc_dia_avg = .false.   ! Write averaged BGC diagnostics to output
-output_period_bgc_avg_dia = 100 ! Frequency/period of averaged diagnostic output
+output_period_bgc_avg_dia = 100 ! Averaging and output period of diagnostics (s)
 nrpf_bgc_avg_dia = 10           ! Number of time records per BGC diagnostics file
 !
 use_xco2air_forcing = .true.    ! Read xco2_air and xco2_air_alt from the forcing files; if F, use xco2air_default
@@ -336,10 +336,10 @@ use_nhy_forcing = .true.        ! Read nhy (NHy deposition) from the forcing fil
 /
 
 &MARBL_BIOGEOCHEMISTRY_SETTINGS                                 !marbl_driver.F90
-use_marbl = .true.                ! Run MARBL (needs a build made with make MARBL=yes); nt_bgc must be its tracer count
 !------------------------------
 ! Previously set in `roms.in`
 !------------------------------
+use_marbl = .true.                ! Run MARBL (needs a build made with make MARBL=yes); nt_bgc must be its tracer count
 marbl_config_file = "marbl_in"  ! MARBL configuration file ("" runs MARBL with its default settings)
 marbl_tracers_to_write = ""     ! MARBL tracers to include in BGC output
 marbl_diagnostics_to_write = "FG_CO2", "FG_ALT_CO2" ! MARBL diagnostics to include in BGC output ("" writes all)
@@ -365,7 +365,7 @@ constant_Fe_value = 3.0e-3        ! Fe imposed when use_constant_Fe (mmol/m^3, F
 !----------------
 cdr_source = .false.             ! Apply CDR perturbation (T) or not (F)
 cdr_file = "cdr_release.nc"      ! File path to CDR perturbation
-cdr_ncdr_parm = 1                    ! number of CDR releases if `3D`/`parameterized`
+cdr_ncdr_parm = 1                    ! Parameterized releases: number of releases
 cdr_nz_chd = 0                       ! Depth profiles: levels in the forcing file (0: take from its s_rho)
 cdr_forcing_depth_profiles = .false. ! Apply CDR forcing from a depth profile
 cdr_forcing_3d = .false.             ! Apply CDR forcing from a fully 3D distribution
@@ -382,7 +382,7 @@ cdr_volume = .false.             ! Read in volume flux/tracer concentration
 do_cdr_output = .false.        ! Output CDR-relevant fields
 wrt_cdr_avg = .true.           ! Write averaged (T) or instantaneous (F) output
 cdr_monthly_averages = .false. ! Write averaged outputs per calendar month
-output_period_cdr = 3600           ! Frequency of CDR-relevant output
+output_period_cdr = 3600           ! Period of CDR-relevant output (s)
 nrpf_cdr = 4                       ! Time records per output file
 /
 
@@ -419,7 +419,7 @@ cdr_carbonate_sensitivity_time_interpolation = .true.
 do_cdr_lite_output = .false.         ! Output CDR_LITE tracers
 wrt_cdr_lite_avg = .true.            ! Write averaged (T) or instantaneous (F)
 cdr_lite_monthly_averages = .false.  ! Write averaged outputs per calendar month
-output_period_cdr_lite = 3600        ! Frequency of CDR_LITE tracer output (s)
+output_period_cdr_lite = 3600        ! Period of CDR_LITE tracer output (s)
 nrpf_cdr_lite = 4                    ! Time records per output file
 wrt_tracers = .true.                 ! Write CDR_LITE tracer concentrations
 wrt_vertical_integrals = .true.      ! Write int_z_* fields
@@ -433,7 +433,7 @@ wrt_gas_exchange = .false.           ! Write FG_CDR_*_DIC: air-sea CO2 flux into
 &CDR_GAS_EXCH_OUTPUT_SETTINGS                            !cdr_gas_exch_output.F90
 !----------------------------
 ! Output for ddic_dco2 (beta) and ddic_dalk (eta)
-! Requires MARBL cppkey
+! Requires MARBL (use_marbl = .true.)
 ! The files carry ddic_dco2_time / ddic_dalk_time (days since the reference
 ! date; averaged records are stamped at the window midpoint), so they can be
 ! listed in `frcfiles` of a CDR_LITE run with cdr_online_carbonate_sensitivity
@@ -449,7 +449,7 @@ wrt_gas_exchange = .false.           ! Write FG_CDR_*_DIC: air-sea CO2 flux into
 do_cdr_gas_exch_output = .false.     ! Output CDR gas-exchange sensitivities
 wrt_cdr_gas_avg = .true.             ! Write averaged (T) or instantaneous (F)
 cdr_gas_monthly_averages = .false.   ! Write averaged outputs per calendar month
-output_period_cdr_gas = 3600         ! Frequency of CDR gas-exch output (s)
+output_period_cdr_gas = 3600         ! Period of CDR gas-exchange output (s)
 nrpf_cdr_gas = 4                     ! Time records per output file
 /
 
@@ -459,9 +459,9 @@ nrpf_cdr_gas = 4                     ! Time records per output file
 ! Optional group. Needs MARBL tracers (ALK and DIC additionality) or CDR_LITE
 ! tracers (their own boundary fluxes), or both
 !----------------
-do_upscale = .false.           ! Record CDR tracer fluxes thru domain boundaries
+do_upscale = .false.           ! Record CDR tracer fluxes through domain boundaries
 nrpf_uscl = 48                 ! Number of records per file
-output_period_uscl = 100       ! Output frequency
+output_period_uscl = 100       ! Output period (s)
 /
 
 !================================================================================
@@ -473,7 +473,7 @@ output_period_uscl = 100       ! Output frequency
 !-----------------------------------
 ! Read only with eos = 'linear' (NUMERICS_SETTINGS)
 !-----------------------------------
-Tcoef = 0.2      ! Thermal expansion coefficient    (kg/m2/K)
+Tcoef = 0.2      ! Thermal expansion coefficient    (kg/m3/K)
 T0 = 1.0         ! Reference temperature            (*C)
 Scoef = 0.822    ! Saline contraction coefficient   (kg/m3/psu)
 S0 = 1.0         ! Reference salinity               (psu)
@@ -498,16 +498,16 @@ tnu2=0.0 0.0 ! Horizontal Laplacian diffusion (m2/s) for each tracer; 0 for none
 
 &BOTTOM_DRAG_SETTINGS                                                !scalars.F90
 !--------------------
-rdrg = 0.e-4   ! Linear bottom drag co-efficient (m/s)
-rdrg2 = 1.0e-3 ! Quadratic bottom drag co-efficient (dimensionless)
+rdrg = 0.e-4   ! Linear bottom drag coefficient (m/s)
+rdrg2 = 1.0e-3 ! Quadratic bottom drag coefficient (dimensionless)
 zob = 1.e-2    ! Bottom roughness height (m)
 linear_drag = .false. ! T: linear drag rdrg only (no quadratic or log-layer drag)
 /
 
 &VERTICAL_MIXING_SETTINGS                                            !scalars.F90
 !------------------------
-akv_bak = 0.0        ! Vertical viscosity (m2/s)
-akt_bak = 0.0 0.0    ! Vertical mixing (m2/s) for each tracer; values beyond the number of tracers are ignored
+akv_bak = 0.0        ! Background vertical viscosity (m2/s)
+akt_bak = 0.0 0.0    ! Background vertical diffusivity (m2/s) for each tracer; values beyond the number of tracers are ignored
 ana_vmix = .false.   ! T: Akv and Akt from the case's ana_vmix.h (needs lmd_mixing = .false.)
 lmd_mixing = .true.    ! T: vertical mixing of Large et al. (1994); F: Akv, Akt = akv_bak, akt_bak (or ana_vmix)
 lmd_kpp = .true.       ! T: with lmd_mixing, the KPP surface boundary layer
@@ -593,21 +593,21 @@ sponge_profile = 'linear' ! Profile of the sponge across its width: 'linear' or 
 !--------------
 ! Required if sflx_corr = .true. (SURF_FRC_SETTINGS)
 !--------------
-dSSSdt = 7.777 ! SSS correction co-efficient as piston velocity (cm/day)
+dSSSdt = 7.777 ! SSS correction coefficient as piston velocity (cm/day)
 /
 
 &SST_CORRECTION                                                    !surf_flux.F90
 !--------------
 ! Required if qcorrection = .true. (SURF_FRC_SETTINGS)
 !--------------
-dSSTdt = 7.777 ! SST correction co-efficient as piston velocity (cm/day)
+dSSTdt = 7.777 ! SST correction coefficient as piston velocity (cm/day)
 /
 
 &DIC_ALK_CORRECTION                                                !surf_flux.F90
 !--------------
 ! Required if cflx_corr = .true. (SURF_FRC_SETTINGS)
 !--------------
-dCdt = 7.777 ! DIC/ALK correction co-efficient as piston velocity (cm/day)
+dCdt = 7.777 ! DIC/ALK correction coefficient as piston velocity (cm/day)
 /
 
 !================================================================================
@@ -621,7 +621,7 @@ dCdt = 7.777 ! DIC/ALK correction co-efficient as piston velocity (cm/day)
 diag_avg = .false.          ! Output physics diags as avgs (T) or snapshots (F)
 diag_uv = .false.          ! Output momentum diagnostics
 diag_trc = .false.         ! Output tracer diagnostics
-output_period_diag = 3600       ! Output frequency (s)
+output_period_diag = 3600       ! Output period (s)
 nrpf_diag = 4                   ! Number of records per output file
 /
 
@@ -638,7 +638,7 @@ code_check_mode = .false.  ! diagnostics in stdout formatted for code testing
 ! Previously set in `random_output.opt`
 !----------------------
 do_random = .false.        ! Output user-customized output fields
-output_period_random = 3600       ! Frequency of custom output (s)
+output_period_random = 3600       ! Period of custom output (s)
 nrpf_random=10                    ! Number of records per output file
 /
 
@@ -651,7 +651,7 @@ wrt_stflx = .false.        ! Output surface tracer flux
 wrt_rstflx = .false.       ! Output surface restoring fluxes (shflx_rst, ssflx_rst, dicflx_rst, alkflx_rst; heat adds to shflx, the others are their tracer's whole flux)
 wrt_swflx = .false.        ! Output surface water flux (P-E)
 sflx_avg = .false.         ! Output average (T) or instantaneous (F) fields
-output_period_sflx = 120        ! Frequency of surface flux output (s)
+output_period_sflx = 120        ! Period of surface flux output (s)
 nrpf_sflx = 10                  ! Number of records per surface flux file
 /
 
@@ -678,9 +678,10 @@ extra_space_fac = 1.5    ! Buffer space to receive extra exchanged particles
 exchange_facx = 0.1      ! Maximum number of particles for transfer in N-S
 exchange_facy = 0.1      ! Maximum number of particles for transfer in E-W
 exchange_facc = 0.01     ! Maximum number of particles for transfer in corners
-output_period_particles = 400      ! Frequency of outputs
+output_period_particles = 400      ! Output period (s)
 nrpf_particles = 100               ! Number of records per file
 ppm3 = 1e-6              ! Target particles per cubic meter
+full_seed = .false.      ! T: seed at the constant density ppm3; F: np particles at random
 pmin = 200               ! Minimum of allocated space for particle array
 /
 
@@ -708,7 +709,8 @@ fs_rho_inf = 0.5                     ! Spectral radius at infinite omega dt, 0 <
                                      ! the fastest modes most (L-stable); 1 (Crank-Nicolson) is rejected
 fs_tol = 1.0e-8                      ! Relative residual of the elliptic solve (volume is exact regardless)
 fs_verbose = 0                       ! 1 FS_SOLVE line per step, FS_COST cost table at the end; 2 + FS_VOL
-                                     ! volume budget and FS_SRC source volumes (FS_SRC also with fs_mode = 'split')
+                                     ! volume budget, FS_SRC source volumes (FS_SRC also with fs_mode = 'split')
+                                     ! and FS_WALL closed-face velocities
 /
 
 !================================================================================

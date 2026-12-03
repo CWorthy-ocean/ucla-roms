@@ -116,7 +116,7 @@ contains
 ! Abort if not found
     if (ios /= 0) then
       write(*,*) "ERROR [param.F]: could not read section ",&
-      &"PARAM_SETTINGS of namelist file"
+      &"PARAM_SETTINGS of namelist file: ", trim(msg)
 #ifdef MPI
       call MPI_Abort()
 #else

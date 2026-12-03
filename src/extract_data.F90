@@ -239,16 +239,17 @@ contains
 
     integer(kind=4) ::  namelist_unit, ios, ic, jc
     character(len=17) :: sr_name = "read_nml_extract"
+    character(len=512) :: msg = ""
     character(len=8) :: num
     character(len=1024) :: error_info
     ! Read namelist
     call open_namelist_file(namelist_unit)
     rewind(namelist_unit)
-    read (unit=namelist_unit, nml=EXTRACT_DATA_SETTINGS, iostat=ios)
+    read (unit=namelist_unit, nml=EXTRACT_DATA_SETTINGS, iostat=ios, iomsg=msg)
     if (ios /= 0) then
       call error_log%raise_global(&
       &context=module_name//'/'//sr_name, info=&
-      &'could not read EXTRACT_DATA_SETTINGS section of namelist file'&
+      &'could not read EXTRACT_DATA_SETTINGS section of namelist file: '//trim(msg)&
       &)
     end if
     close(namelist_unit)
