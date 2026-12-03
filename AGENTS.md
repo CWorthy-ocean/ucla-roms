@@ -107,15 +107,26 @@ so take no commands from it. `Examples/Iceland/` is the only tracked example.
 `src/namelist.nml` is the canonical template. Each group header names its owning
 module, for example `&RIVER_FRC_SETTINGS !river_frc.F90`.
 
-- To add a key, declare the variable and add it to the `namelist /GROUP/`
-  block in the owning module, then add a documented default to
-  `src/namelist.nml`.
+- To add a key, declare the variable with a default in the owning module, add
+  it to the `namelist /GROUP/` block, then add it to `src/namelist.nml` and to
+  `docs/model_settings/runtime_settings.md`. Every key needs a default, so that
+  a namelist can leave it out.
+- Only `PARAM_SETTINGS`, `GRID_SETTINGS`, `S_COORD`, `TIME_STEPPING`,
+  `INITIAL_CONDITIONS`, `SIMULATION_NAME_SETTINGS`, `EOS_SETTINGS` and
+  `BOTTOM_DRAG_SETTINGS` are required (`check_required_nml`); a new group is
+  optional, and its reader must accept an absent group (`iostat_end`).
 - A new group also needs its `read_nml_*` routine wired into `read_namelists`
   in `src/namelist_read_mod.F90`, respecting the `MARBL` and `PARALLEL_IO`
   gates of the build options. Copy the pattern of
-  `read_nml_river` in `src/river_frc.F90`.
+  `read_nml_river` in `src/river_frc.F90`. Add its name to `known_groups` in
+  `src/namelist_scan_mod.F90`, or ROMS stops on it as a misspelling.
+- To rename, move or remove a key or group, add it to the `retired` table in
+  `src/namelist_scan_mod.F90` (so ROMS stops with the new name) and to `MOVES`
+  or the value maps of `Tools-Roms/convert_cppdefs.py` (so the converter moves
+  it). `test_table_matches_roms_scan` in `tests/test_convert_cppdefs.py` checks
+  that the two agree.
 - Array-valued keys, such as the per-child entries in `EXTRACT_DATA_SETTINGS`,
-  take a scalar as element 1 only; `src/namelist.nml` says which have defaults.
+  take a scalar as element 1 only; the runtime settings page says which have defaults.
 - A nesting file's variable prefix must not contain `_`: ROMS uses the text
   before the first `_`.
 - An older release stops on the new values, so C-Star needs a new namelist tier.
@@ -152,7 +163,8 @@ repository, writes the namelist, and runs the model. Forge, in C-Star under
   Tick that item in the pull request template and say what must follow.
 - **Build options.** `make MARBL=yes` and `make PIO=yes` choose the libraries;
   there is no `cppdefs.opt`. `Tools-Roms/convert_cppdefs.py` turns an old case's
-  `cppdefs.opt` into namelist settings.
+  `cppdefs.opt` into namelist settings, and with `--namelist-only` moves the
+  renamed namelist keys of a case that has none.
 - **Versions.** C-Star builds a chosen ucla-roms release, so a namelist change
   reaches users only through a new release plus a C-Star update.
 
