@@ -62,6 +62,8 @@ module namelist_scan_mod
   & retired_t('VERTICAL_MIXING_SETTINGS', 'LMD_MIXING', 'vmix_scheme in VERTICAL_MIXING_SETTINGS'), &
   & retired_t('VERTICAL_MIXING_SETTINGS', 'ANA_VMIX', 'vmix_scheme in VERTICAL_MIXING_SETTINGS'), &
   & retired_t('V_SPONGE_SETTINGS', 'USE_BOUNDARY_SPONGE', 'v_sponge = 0 (and v_sponge_trc = 0) means no sponge', .true.), &
+  & retired_t('PIO_SETTINGS', 'PARALLEL_IO', 'parallel I/O is decided by the build (make PIO=yes), not the namelist', &
+  & .true.), &
   & retired_t('BGC_SETTINGS', 'OUTPUT_PERIOD_BGC_HIS_DIA', 'output_period_bgc_dia_his in BGC_SETTINGS'), &
   & retired_t('BGC_SETTINGS', 'NRPF_BGC_HIS_DIA', 'nrpf_bgc_dia_his in BGC_SETTINGS'), &
   & retired_t('BGC_SETTINGS', 'OUTPUT_PERIOD_BGC_AVG_DIA', 'output_period_bgc_dia_avg in BGC_SETTINGS'), &

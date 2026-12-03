@@ -177,6 +177,9 @@ STOPS = {
                            ["lmd_mixing is now named vmix_scheme in VERTICAL_MIXING_SETTINGS"]),
     "retired_ana_vmix": ("VERTICAL_MIXING_SETTINGS", {"ana_vmix": True},
                          ["ana_vmix is now named vmix_scheme in VERTICAL_MIXING_SETTINGS"]),
+    "retired_parallel_io": ("PIO_SETTINGS", {"parallel_io": True},
+                            ["parallel_io is gone: parallel I/O is decided by the build (make PIO=yes), "
+                             "not the namelist"]),
     "retired_use_boundary_sponge": ("V_SPONGE_SETTINGS", {"use_boundary_sponge": False},
                                     ["use_boundary_sponge is gone: v_sponge = 0 (and v_sponge_trc = 0) means no sponge"]),
     "retired_output_period_bgc_his_dia": ("BGC_SETTINGS", {"output_period_bgc_his_dia": 100},
@@ -200,9 +203,6 @@ STOPS = {
                                    ["could not read VERTICAL_MIXING_SETTINGS"]),
     "calc_pflx_without_timescale": ("CALC_PFLX_SETTINGS", {"calc_pflx": True, "pflx_timescale": 0},
                                     ["pflx_timescale must be > 0"]),
-    "parallel_io_without_pio_build": ("PIO_SETTINGS", {"parallel_io": True},
-                                      ["PIO_SETTINGS parallel_io = .true. needs a build made with make PIO=yes",
-                                       "set parallel_io = .false. (or leave it out) for files with one piece per rank"]),
     "numerics_misspelled": ("NUMERICS_SETTINGS", {"adv_isoneutal": True},
                             ["could not read the NUMERICS_SETTINGS section"]),
     "bad_eos": ("EOS_SETTINGS", {"eos": "nonlinaer"},
@@ -275,15 +275,15 @@ def test_cdr_source_without_forcing_type(physics_conf, input_dir, tmp_path):
     )
 
 
-def test_mpi_masking_without_parallel_io(physics_conf, input_dir, tmp_path):
-    """mpi_masking = .true. stops a run with parallel_io = .false. (a build without PIO)
+def test_mpi_masking_without_pio_build(physics_conf, input_dir, tmp_path):
+    """mpi_masking = .true. stops a run in a build without PIO
     while the namelists are read, naming the setting, before ROMS looks for the
     per-rank grid file."""
     nml = _namelist(input_dir)
     nml["PARAM_SETTINGS"]["mpi_masking"] = True
     assert_run_rejected(
         physics_conf, nml, tmp_path,
-        ["PARAM_SETTINGS mpi_masking = .true. needs PIO_SETTINGS parallel_io = .true."],
+        ["PARAM_SETTINGS mpi_masking = .true. needs a build made with make PIO=yes"],
         label="mpi_masking", absent=[AFTER_NAMELISTS],
     )
 
@@ -411,11 +411,6 @@ def _extra_tracer_values(nml):
     nml["VERTICAL_MIXING_SETTINGS"]["akt_bak"] = [1.0e-5, 1.0e-5, 1.0, 1.0]
 
 
-def _parallel_io_left_out(nml):
-    # the group without parallel_io: its default is the build's, .false. here
-    nml["PIO_SETTINGS"] = {"pio_stride": 1}
-
-
 def _required_groups_only(nml):
     # every group but the required ones is absent: no output, no forcing, no surface fluxes
     keep = ("PARAM_SETTINGS", "GRID_SETTINGS", "S_COORD", "TIME_STEPPING", "INITIAL_CONDITIONS",
@@ -443,7 +438,6 @@ NO_STOPS = {
     "ndtfast_left_out_implicit_fs": _ndtfast_with_implicit_fs,
     "ninfo_and_output_root_name_left_out": _defaulted_time_stepping_and_name,
     "required_groups_only": _required_groups_only,
-    "parallel_io_left_out": _parallel_io_left_out,
     "mixing_groups_missing": _drop_mixing_groups,
     "extra_tracer_values": _extra_tracer_values,
     "optional_groups_missing": _drop_optional_groups,

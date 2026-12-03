@@ -61,7 +61,7 @@ contains
     !                                                  VERTICAL_MIXING_SETTINGS, LATERAL_VISC_SETTINGS,
     !                                                  TIME_STEPPING, V_SPONGE_SETTINGS
     use scoord, only: read_nml_scoord !SCOORD_SETTINGS
-    use pio_roms, only: read_nml_pio              !PIO_SETTINGS (parallel_io)
+    use pio_roms, only: read_nml_pio              !PIO_SETTINGS (pio_stride, pio_direct_read)
     use diag_mod, only: read_nml_stdout_diag
     use open_boundary_mod, only: read_nml_boundary  !BOUNDARY_SETTINGS (optional)
     use numerics_settings_mod, only: read_nml_numerics  !NUMERICS_SETTINGS (optional)
@@ -75,7 +75,7 @@ contains
     implicit none
     call read_nml_param
     call scan_namelist       ! retired and unknown groups, before any group is read
-    call read_nml_pio        ! parallel_io, checked against the build before any file is looked for
+    call read_nml_pio        ! mpi_masking against the build, before any file is looked for
     call read_nml_marbl      ! use_marbl, which the readers and checks below use
     call read_nml_boundary
     call read_nml_numerics

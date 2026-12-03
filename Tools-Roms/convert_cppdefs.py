@@ -78,8 +78,9 @@ Switch = namedtuple("Switch", "group name")
 # A key that gated a namelist switch: without the key the switch must be .false.; with it,
 # the namelist's own value stands. old_names: a former name of the switch in the same group.
 Partner = namedtuple("Partner", "group names old_names")
-# A key that is a make option now, plus the run-time switch that goes with it.
-BuildOption = namedtuple("BuildOption", "option group name")
+# A key that is a make option now, plus the run-time switch that goes with it (none: group
+# and name are None, the build alone decides).
+BuildOption = namedtuple("BuildOption", "option group name", defaults=(None, None))
 # Defining the key has no effect now; nothing to set.
 Noop = namedtuple("Noop", "reason")
 # The key's feature was removed: the conversion cannot reproduce the old build.
@@ -134,7 +135,7 @@ PARTNERS = {
 
 BUILD_OPTIONS = {
     "MARBL": BuildOption("MARBL=yes", "marbl_biogeochemistry_settings", "use_marbl"),
-    "PARALLEL_IO": BuildOption("PIO=yes", "pio_settings", "parallel_io"),
+    "PARALLEL_IO": BuildOption("PIO=yes"),
 }
 
 # Keys handled by special rules in convert() (several keys behind one setting)
@@ -467,6 +468,7 @@ VALUE_MAP_KEYS = (
     ("cdr_frc_settings", "cdr_forcing_parameterized"), ("cdr_frc_settings", "cdr_forcing_depth_profiles"),
     ("cdr_frc_settings", "cdr_forcing_3d"), ("vertical_mixing_settings", "lmd_mixing"),
     ("vertical_mixing_settings", "ana_vmix"), ("v_sponge_settings", "use_boundary_sponge"),
+    ("pio_settings", "parallel_io"),
 )
 
 CDR_FORCING_FLAGS = (("cdr_forcing_parameterized", "parameterized"),
@@ -731,6 +733,13 @@ def convert(defined, nml, since=None):
         if key not in active:
             continue
         on = key in keys
+        if b.name is None:   # no namelist setting: the build decides
+            if on:
+                r.build_options.append(b.option)
+                say(key, f"defined: build with make {b.option} (no namelist setting)")
+            else:
+                say(key, f"not defined: build without {b.option.split('=')[0]} (the default)")
+            continue
         r.set(b.group, b.name, on)
         if on:
             r.build_options.append(b.option)
@@ -1261,7 +1270,8 @@ def migrate(text, decided=()):
 
 def _migrate_value_maps(lines, before, decided, mig, touched):
     """Settings replaced by one value: the three cdr_forcing flags by cdr_forcing_type,
-    lmd_mixing and ana_vmix by vmix_scheme, use_boundary_sponge by v_sponge and v_sponge_trc."""
+    lmd_mixing and ana_vmix by vmix_scheme, use_boundary_sponge by v_sponge and v_sponge_trc;
+    parallel_io is dropped."""
     def drop(group, keys):
         for k in keys:
             found = _items(lines, group)
@@ -1326,6 +1336,13 @@ def _migrate_value_maps(lines, before, decided, mig, touched):
         else:
             put(g, "vmix_scheme", "lmd" if lmd else "analytical" if ana else "background",
                 " and ".join(flags))
+    g = "pio_settings"
+    flags = have(g, ["parallel_io"])
+    if flags:
+        on = before.get(g, {}).get("parallel_io")
+        drop(g, flags)
+        mig.report.append(f"{g.upper()} parallel_io = {_fmt(on) if on is not None else 'absent'}: removed, "
+                          "parallel I/O is decided by the build (make PIO=yes), not the namelist")
     g = "v_sponge_settings"
     flags = have(g, ["use_boundary_sponge"])
     if flags:

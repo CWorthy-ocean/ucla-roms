@@ -875,6 +875,22 @@ def test_namelist_only_boundary_sponge(tmp_path, body, expected):
     assert f90nml.read(tmp_path / "in_converted.nml")["v_sponge_settings"] == expected
 
 
+def test_namelist_only_drops_parallel_io(tmp_path):
+    """parallel_io (a development-version namelist) is removed: the build decides, and the
+    report says so; the other settings of the group stay."""
+    _, p = _namelist_only(tmp_path, "&PIO_SETTINGS\n  parallel_io = .true.\n  pio_stride = 2\n/\n")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "parallel_io" in p.stdout and "make PIO=yes" in p.stdout
+    assert f90nml.read(tmp_path / "in_converted.nml")["pio_settings"] == {"pio_stride": 2}
+
+
+def test_parallel_io_key_is_a_build_option_only():
+    """PARALLEL_IO defined: build with make PIO=yes and write no namelist setting."""
+    r = cc.convert({"PARALLEL_IO": ""}, f90nml.read(OLD_CPPDEFS / "namelist_0.16.0.nml"))
+    assert "PIO=yes" in r.build_options
+    assert "pio_settings" not in r.settings
+
+
 def test_migrate_drops_old_key_the_cpp_conversion_decided():
     """A (group, key) that the cpp-key conversion sets is not migrated: the old key is
     dropped (cppdefs.opt decided), and the settings of the other keys move as usual."""

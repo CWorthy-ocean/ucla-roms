@@ -50,8 +50,8 @@ building with `make PIO=yes`.
   (`#ifdef MASKING`), stops `make` (`Tools-Roms/convert_cppdefs.py --check-case`).
 - MARBL and ParallelIO are build options, `make MARBL=yes` and `make PIO=yes`
   (default `no`), not cpp keys; `use_marbl` in `MARBL_BIOGEOCHEMISTRY_SETTINGS`
-  switches MARBL on at run time, and `parallel_io` in `PIO_SETTINGS` (default
-  `.true.`) must match the PIO option (`.false.` without PIO).
+  switches MARBL on at run time. Parallel I/O is decided by the build alone
+  (there is no namelist key; `parallel_io` in `pio_roms` is a constant).
 - Every build compiles the NHMG library from `NHMG/src` into `Compile/nhmg/`
   (rules in `src/Makefile`) and links it; the namelist key `nhmg`
   (`NHMG_SETTINGS`) switches the solver on at run time.

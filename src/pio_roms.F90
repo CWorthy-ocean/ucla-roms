@@ -44,12 +44,11 @@ module pio_roms
   ! PIO's values).
   character(len=8), public :: pio_direct_read = 'on'
 
-  ! parallel_io says which files the run reads and writes (joined or one per
-  ! rank) and does not choose the I/O path, which the build fixes: its default is
-  ! the build's, .true. here (make PIO=yes), and an explicit .false. stops.
-  logical, public :: parallel_io = .true.
+  ! Whether the run reads and writes joined files (parallel I/O) is fixed by the
+  ! build, not by the namelist: .true. here (make PIO=yes).
+  logical, parameter, public :: parallel_io = .true.
 
-  namelist /PIO_SETTINGS/ parallel_io, pio_stride, pio_direct_read
+  namelist /PIO_SETTINGS/ pio_stride, pio_direct_read
 
   logical, parameter, public  :: use_pio = .true.
   ! When PARALLEL_IO is on, skip PIO's needsfill coverage check (force needsfill=false).
@@ -768,14 +767,6 @@ contains
       &info='could not read PIO_SETTINGS section of namelist file: '//trim(msg))
     end if
     close(namelist_unit)   ! a missing group keeps the defaults
-
-    if (.not. parallel_io) then
-      call error_log%raise_global(&
-      &context=module_name//'/'//sr_name,&
-      &info='PIO_SETTINGS parallel_io = .false. in a build made with make PIO=yes, which reads and'//&
-      &' writes joined files: set parallel_io = .true. (or leave it out), or build without PIO'//&
-      &' (make PIO=no) for files with one piece per rank')
-    end if
 
     if (pio_stride < 1) then
       call error_log%raise_global(&
@@ -3082,13 +3073,13 @@ contains
 
   logical, parameter, public  :: use_pio = .false.
 
-  ! Read in every build: without PIO, parallel_io defaults to .false., the build's
-  ! value, and an explicit .true. stops; pio_stride and pio_direct_read are parsed
-  ! and not used.
-  logical, public :: parallel_io = .false.
+  ! Read in every build; pio_stride and pio_direct_read are parsed and not used
+  ! without PIO. Whether the run reads and writes joined files is fixed by the
+  ! build, not by the namelist: .false. here (a build without make PIO=yes).
+  logical, parameter, public :: parallel_io = .false.
   integer(kind=4) :: pio_stride = 1
   character(len=8) :: pio_direct_read = 'on'
-  namelist /PIO_SETTINGS/ parallel_io, pio_stride, pio_direct_read
+  namelist /PIO_SETTINGS/ pio_stride, pio_direct_read
   public :: read_nml_pio
   !> Grid type
   character(len=3),public      :: pio_gtype
@@ -3110,18 +3101,13 @@ contains
       &context=module_name//'/'//sr_name,&
       &info='could not read PIO_SETTINGS section of namelist file: '//trim(msg))
     end if
-    close(namelist_unit)   ! a missing group keeps the default, .false.
+    close(namelist_unit)   ! a missing group keeps the defaults
 
-    if (parallel_io) then
+    if (mpi_masking) then   ! here, before ROMS looks for the per-rank grid file
       call error_log%raise_global(&
       &context=module_name//'/'//sr_name,&
-      &info='PIO_SETTINGS parallel_io = .true. needs a build made with make PIO=yes; set'//&
-      &' parallel_io = .false. (or leave it out) for files with one piece per rank')
-    else if (mpi_masking) then   ! here, before ROMS looks for the per-rank grid file
-      call error_log%raise_global(&
-      &context=module_name//'/'//sr_name,&
-      &info='PARAM_SETTINGS mpi_masking = .true. needs PIO_SETTINGS parallel_io = .true. (a build'//&
-      &' made with make PIO=yes; it reads the joined grid file); set mpi_masking = .false.')
+      &info='PARAM_SETTINGS mpi_masking = .true. needs a build made with make PIO=yes (it reads'//&
+      &' the joined grid file); set mpi_masking = .false.')
     end if
     call error_log%abort_check()
   end subroutine read_nml_pio

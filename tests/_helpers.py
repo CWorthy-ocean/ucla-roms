@@ -141,9 +141,9 @@ class ROMSConfiguration:
     def __init__(self, location: Path, marbl: bool = False, pio: bool = False):
         """``marbl`` builds with MARBL (``make MARBL=yes``); runs switch it on with
         ``use_marbl`` in ``MARBL_BIOGEOCHEMISTRY_SETTINGS``. ``pio`` builds with
-        ParallelIO (``make PIO=yes``); runs then set ``parallel_io = .true.`` in
-        ``PIO_SETTINGS`` (its default is the build's). ROMS has no cpp keys: a case
-        directory holds no ``cppdefs.opt``."""
+        ParallelIO (``make PIO=yes``), which the build alone decides (the namelist
+        has no setting for it). ROMS has no cpp keys: a case directory holds no
+        ``cppdefs.opt``."""
         self.location = location
         self.marbl = marbl
         self.pio = pio
@@ -205,7 +205,7 @@ class ROMSConfiguration:
 # By default each rank prints its own errors and calls MPI_Abort (error_handling_mod,
 # gather_errors_on_main_rank = .false.), so one rank's abort can take another's
 # message with it: on gnu/MPICH, a rejected run has stopped with no message at
-# all (parallel_io extract settings, and the averaging-period precheck). A
+# all (PIO extract settings, and the averaging-period precheck). A
 # rejected setting must stop ROMS on every attempt and name itself on at least one.
 ABORT_ATTEMPTS = 5
 
@@ -286,7 +286,7 @@ def get_summary_value(test_dir: Path, prefix: str, vars_to_exclude: list = []) -
 def summarize_output(path: Path, vars_to_exclude: list = []) -> OutputSummary:
     """Summarize the data variables of a joined output file.
 
-    For files that need no joining, such as parallel_io output. Each variable
+    For files that need no joining, such as PIO output. Each variable
     gets its SHA-256, so a hash mismatch names the variable that changed, and
     the statistics of :func:`_statistics` where it has any. The statistics are
     documentation, so a mismatch says by how much a variable moved; the
