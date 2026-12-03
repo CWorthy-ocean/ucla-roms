@@ -1,0 +1,3 @@
+Runs with swept-volume advection (``sl_adv = .true.`` in ``SL_ADV_SETTINGS``) take slightly less time per step on a large domain, about 0.3 % on a Pacific domain on four nodes; results are unchanged bit for bit.
+- Measured with ifx at ``dt = 3600``: the wave increment of temperature and salinity takes 7 ms less per step on the Pacific domain, 9 % of its own time. On four domains of one node each it takes the same time as before, and the time per step is unchanged within the noise.
+- The vertical part of the increment computes what the two tracers share, the vertical transport of the projected velocity and the column of layer thicknesses, once a column; it was computed once for each tracer.
