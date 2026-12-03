@@ -36,7 +36,24 @@ module namelist_scan_mod
 
   type(retired_t), parameter :: retired(*) = [ &
   & retired_t('SPONGE_TUNE_SETTINGS', 'UB_TUNE', 'apply_sponge_tune in SPONGE_TUNE_SETTINGS'), &
-  & retired_t('TIDES_SETTINGS', '', 'TIDAL_FRC_SETTINGS') &
+  & retired_t('TIDES_SETTINGS', '', 'TIDAL_FRC_SETTINGS'), &
+  & retired_t('PERIODIC_SETTINGS', '', 'BOUNDARY_SETTINGS (with the same keys)'), &
+  & retired_t('OPEN_BOUNDARY_SETTINGS', '', 'BOUNDARY_SETTINGS (with the same keys)'), &
+  & retired_t('UBIND_SETTINGS', '', 'BOUNDARY_SETTINGS (with the same key, ubind)'), &
+  & retired_t('SSS_CORRECTION', '', 'SURFACE_RESTORING_SETTINGS (dSSSdt, with restore_sss)'), &
+  & retired_t('SST_CORRECTION', '', 'SURFACE_RESTORING_SETTINGS (dSSTdt, with restore_sst)'), &
+  & retired_t('DIC_ALK_CORRECTION', '', 'SURFACE_RESTORING_SETTINGS (dCdt, with restore_dic_alk)'), &
+  & retired_t('RHO0_SETTINGS', '', 'EOS_SETTINGS (with the same key, rho0)'), &
+  & retired_t('LIN_RHO_EOS_SETTINGS', '', 'EOS_SETTINGS (with the same keys)'), &
+  & retired_t('SURF_FRC_SETTINGS', 'SFLX_CORR', 'restore_sss in SURFACE_RESTORING_SETTINGS'), &
+  & retired_t('SURF_FRC_SETTINGS', 'QCORRECTION', 'restore_sst in SURFACE_RESTORING_SETTINGS'), &
+  & retired_t('SURF_FRC_SETTINGS', 'CFLX_CORR', 'restore_dic_alk in SURFACE_RESTORING_SETTINGS'), &
+  & retired_t('NUMERICS_SETTINGS', 'EOS', 'eos in EOS_SETTINGS'), &
+  & retired_t('BGC_SETTINGS', 'USE_XCO2AIR_FORCING', 'use_xco2air_forcing in MARBL_BIOGEOCHEMISTRY_SETTINGS'), &
+  & retired_t('BGC_SETTINGS', 'USE_NOX_FORCING', 'use_nox_forcing in MARBL_BIOGEOCHEMISTRY_SETTINGS'), &
+  & retired_t('BGC_SETTINGS', 'USE_NHY_FORCING', 'use_nhy_forcing in MARBL_BIOGEOCHEMISTRY_SETTINGS'), &
+  & retired_t('BGC_SETTINGS', 'XCO2AIR_DEFAULT', 'xco2air_default in MARBL_BIOGEOCHEMISTRY_SETTINGS'), &
+  & retired_t('BGC_SETTINGS', 'INTERP_BGC_FRC', 'interp_bgc_frc in MARBL_BIOGEOCHEMISTRY_SETTINGS') &
   & ]
 
   !-----------------------------------------------------------------------
@@ -47,12 +64,12 @@ module namelist_scan_mod
   character(len=name_len), parameter :: known_groups(*) = [character(len=name_len) :: &
   & 'PARAM_SETTINGS', 'GRID_SETTINGS', 'S_COORD', 'TIME_STEPPING', 'INITIAL_CONDITIONS', &
   & 'SIMULATION_NAME_SETTINGS', 'REFERENCE_DATE_SETTINGS', 'FORCING_FILES', &
-  & 'RHO0_SETTINGS', 'BOTTOM_DRAG_SETTINGS', 'LIN_RHO_EOS_SETTINGS', 'GAMMA2_SETTINGS', &
+  & 'EOS_SETTINGS', 'BOTTOM_DRAG_SETTINGS', 'GAMMA2_SETTINGS', &
   & 'LATERAL_VISC_SETTINGS', 'TRACER_DIFF2', 'VERTICAL_MIXING_SETTINGS', 'V_SPONGE_SETTINGS', &
-  & 'UBIND_SETTINGS', 'PERIODIC_SETTINGS', 'OPEN_BOUNDARY_SETTINGS', 'NUMERICS_SETTINGS', &
+  & 'BOUNDARY_SETTINGS', 'NUMERICS_SETTINGS', &
   & 'IMPLICIT_FS', 'NHMG_SETTINGS', 'PIO_SETTINGS', &
-  & 'SURF_FRC_SETTINGS', 'SURF_FLX_OUTPUT_SETTINGS', 'SSS_CORRECTION', 'SST_CORRECTION', &
-  & 'DIC_ALK_CORRECTION', 'BASIC_OUTPUT_SETTINGS', 'TS_OUTPUT_SETTINGS', 'FRC_OUTPUT_SETTINGS', &
+  & 'SURF_FRC_SETTINGS', 'SURF_FLX_OUTPUT_SETTINGS', 'SURFACE_RESTORING_SETTINGS', &
+  & 'BASIC_OUTPUT_SETTINGS', 'TS_OUTPUT_SETTINGS', 'FRC_OUTPUT_SETTINGS', &
   & 'DIAGNOSTICS_SETTINGS', 'STDOUT_DIAG_SETTINGS', 'RANDOM_OUTPUT_SETTINGS', &
   & 'EXTRACT_DATA_SETTINGS', 'CALC_PFLX_SETTINGS', 'SPONGE_TUNE_SETTINGS', 'ZSLICE_SETTINGS', &
   & 'UPSCALE_SETTINGS', 'PARTICLES_SETTINGS', 'RIVER_FRC_SETTINGS', 'TIDAL_FRC_SETTINGS', &

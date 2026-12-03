@@ -3,7 +3,7 @@ module scalars
 #include "set_global_definitions.h"
 
   use param, only: nt, nz, mynode
-  use open_boundary_mod, only: ubind_used, ew_periodic, ns_periodic
+  use open_boundary_mod, only: ew_periodic, ns_periodic
   implicit none
   character(len=7) :: module_name = "scalars"
 ! This is include file "scalars"
@@ -77,7 +77,7 @@ module scalars
   real(kind=8) :: visc2 = 0._8
 !     real :: xl,el
 
-  real(kind=8) rho0
+  real(kind=8) rho0   ! Boussinesq reference density [kg/m^3]; EOS_SETTINGS, read in eos_vars
   real(kind=8), allocatable :: tnu2(:)
 
 ! AM3_crv  Curvature of the LF-AM3 predictor: pre_step3d advances the
@@ -120,8 +120,6 @@ module scalars
 
 
 
-  real(kind=8) :: ubind = 0._8   ! UBIND_SETTINGS, read if ubind_used (open_boundary_mod)
-
   integer(kind=4) ntstart, ntimes, ndtfast, nfast, ninfo, &
   &                                                barr_count(16)
   integer(kind=4) forw_start
@@ -149,9 +147,7 @@ module scalars
   & rdrg, rdrg2, linear_drag
   namelist /LATERAL_VISC_SETTINGS/ visc2
   namelist /TIME_STEPPING/ dt, ndtfast, ntimes, ninfo
-  namelist /UBIND_SETTINGS/ ubind
   namelist /V_SPONGE_SETTINGS/ use_boundary_sponge, v_sponge, v_sponge_trc, sponge_profile
-  namelist /RHO0_SETTINGS/ rho0
   ! tnu2 and akt_bak lists may hold values for this many tracers, as in the GPU code
   integer(kind=4), parameter :: max_nml_tracers = 512
   public read_nml_scalars
@@ -333,23 +329,6 @@ contains
 
     dtfast = dt/dble(ndtfast)
 !===============================================================================
-! ubind
-    rewind(namelist_unit)
-    read (unit=namelist_unit, nml=UBIND_SETTINGS, iostat=ios, iomsg=msg)
-    if (ios /= 0 .and. ios /= iostat_end) then
-      call error_log%raise_global( &
-      &   context = module_name//'/'//sr_name,&
-      &   info='could not read UBIND_SETTINGS'&
-      &        //' section of namelist file: '&
-      &        //trim(msg)&
-      &      )
-    end if
-    if (ubind_used) then   ! read whenever present, used with an open Orlanski side
-      mpi_master_only write(*,'(6x,A,ES10.3,2x,A)')&
-      &    'ubind =', ubind,&
-      &    'open boundary binding velcity [m/s]'
-    end if
-!===============================================================================
 !v_sponge (optional group: v_sponge = 0, no sponge)
     v_sponge_trc = -1._8   ! negative (or absent): tracers get the same sponge as momentum
     rewind(namelist_unit)
@@ -391,16 +370,6 @@ contains
     visc_on = visc2 /= 0._8 .or. (use_boundary_sponge .and. v_sponge /= 0._8)
     diff_on = any(tnu2 /= 0._8) .or. (use_boundary_sponge .and. v_sponge_trc /= 0._8)
 !===============================================================================
-! rho0
-    rewind(namelist_unit)
-    read (unit=namelist_unit, nml=RHO0_SETTINGS, iostat=ios, iomsg=msg)
-
-    call check_required_nml(ios, msg, 'RHO0_SETTINGS', module_name//'/'//sr_name)
-    mpi_master_only write(*,'(7x,A,F10.4,2x,A)')  'rho0 =',&
-    &     rho0, 'Boussinesq reference density [kg/m^3].'
-
-!===============================================================================
-
     close(namelist_unit)
   end subroutine read_nml_scalars
 

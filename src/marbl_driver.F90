@@ -48,6 +48,8 @@ module marbl_driver
 #endif
   use bgc_forces                  , only: nox
   use bgc_forces                  , only: nhy
+  use bgc_forces                  , only: use_xco2air_forcing, use_nox_forcing, use_nhy_forcing,&
+  &xco2air_default, interp_bgc_frc
   use ocean_vars                  , only: Hz, z_r, z_w
   use error_handling_mod          , only: error_log
 
@@ -79,7 +81,8 @@ module marbl_driver
   namelist /MARBL_BIOGEOCHEMISTRY_SETTINGS/ use_marbl, marbl_config_file,&
   &marbl_timestep, marbl_tracers_to_write,&
   &use_constant_Fe, constant_Fe_value&
-  &, marbl_diagnostics_to_write
+  &, marbl_diagnostics_to_write,&
+  &use_xco2air_forcing, use_nox_forcing, use_nhy_forcing, xco2air_default, interp_bgc_frc
 
 !     Surface flux forcing variable indices (-1 means unused,default)
   integer(kind=4),public ::    u10_sqr_ind=-1,       sss_ind=-1,      sst_ind=-1,&
@@ -190,6 +193,7 @@ contains
     if (.not. gated_nml_found(ios, msg, 'MARBL_BIOGEOCHEMISTRY_SETTINGS',&
     &   module_name//'/'//sr_name)) use_marbl = .false.
     if (.not. use_marbl) then
+      interp_bgc_frc = .false.
       close(namelist_unit)
       return
     end if
@@ -2092,10 +2096,13 @@ contains
     character(len=32) :: marbl_tracers_to_write(40)
     character(len=400) :: marbl_diagnostics_to_write(64)
     logical :: use_constant_Fe
+    logical :: use_xco2air_forcing, use_nox_forcing, use_nhy_forcing, interp_bgc_frc
+    real(kind=8) :: xco2air_default
     namelist /MARBL_BIOGEOCHEMISTRY_SETTINGS/ use_marbl, marbl_config_file,&
     &marbl_timestep, marbl_tracers_to_write,&
     &use_constant_Fe, constant_Fe_value&
-    &, marbl_diagnostics_to_write
+    &, marbl_diagnostics_to_write,&
+    &use_xco2air_forcing, use_nox_forcing, use_nhy_forcing, xco2air_default, interp_bgc_frc
     integer(kind=4) :: namelist_unit, ios
     character(len=21) :: sr_name = "read_nml_marbl"
     character(len=512) :: msg
@@ -2119,20 +2126,16 @@ contains
     ! here as it does in a MARBL build; the values are not used. A missing group is fine.
     use error_handling_mod, only: error_log
     use namelist_open_mod, only: open_namelist_file, gated_nml_found
-    logical :: wrt_bgc_his, wrt_bgc_avg, wrt_bgc_dia_his, wrt_bgc_dia_avg, interp_bgc_frc
+    logical :: wrt_bgc_his, wrt_bgc_avg, wrt_bgc_dia_his, wrt_bgc_dia_avg
     real(kind=8) :: output_period_bgc_his, output_period_bgc_avg, output_period_bgc_his_dia
-    real(kind=8) :: output_period_bgc_avg_dia, xco2air_default
+    real(kind=8) :: output_period_bgc_avg_dia
     integer(kind=4) :: nrpf_bgc_his, nrpf_bgc_avg, nrpf_bgc_his_dia, nrpf_bgc_avg_dia
-    logical :: use_xco2air_forcing, use_nox_forcing, use_nhy_forcing
     namelist /BGC_SETTINGS/&
     &wrt_bgc_his, wrt_bgc_avg, wrt_bgc_dia_his, wrt_bgc_dia_avg,&
-    &interp_bgc_frc,&
     &output_period_bgc_his, nrpf_bgc_his,&
     &output_period_bgc_avg, nrpf_bgc_avg,&
     &output_period_bgc_his_dia, nrpf_bgc_his_dia,&
-    &output_period_bgc_avg_dia, nrpf_bgc_avg_dia,&
-    &use_xco2air_forcing, use_nox_forcing, use_nhy_forcing,&
-    &xco2air_default
+    &output_period_bgc_avg_dia, nrpf_bgc_avg_dia
     integer(kind=4) :: namelist_unit, ios
     character(len=12) :: sr_name = "read_nml_bgc"
     character(len=512) :: msg

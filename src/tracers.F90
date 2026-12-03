@@ -25,7 +25,7 @@ module tracers
   &,ieast, iwest, jnorth, jsouth, nt_bgc, cdr_lite_on, salinity, use_marbl
   use dimensions, only: i0, i1, j0, j1, nx, ny, eta_rho, xi_rho&
   &, ds_xr, ds_yr, ds_zr
-  use surf_flux, only: cflx_corr
+  use surf_flux, only: restore_dic_alk
   use surf_flux, only: stflx                          ! surface tracer flux should possibly live in this module rath
   use surf_flux, only: ddic_dco2, ddic_dalk, k_gas, uwnd, vwnd,&
   &cdr_online_carbonate_sensitivity
@@ -213,7 +213,7 @@ contains
 
     ! calc_all_bulk_forces (called before this routine) sets the DIC and ALK
     ! restoring flux every step, so it must not be zeroed on the first step
-    if (cflx_corr) then
+    if (restore_dic_alk) then
       if (trim(t_vname(itrc))=='DIC' .or. trim(t_vname(itrc))=='ALK' .or. &
         & trim(t_vname(itrc))=='DIC_ALT_CO2' .or. trim(t_vname(itrc))=='ALK_ALT_CO2') return
     endif

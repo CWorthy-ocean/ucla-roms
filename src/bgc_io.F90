@@ -18,14 +18,14 @@ module bgc_io
 
 ! imports from bgc_shared_vars
   use bgc_shared_vars, only: wrt_bgc_his, wrt_bgc_avg,&
-       & wrt_bgc_dia_his, wrt_bgc_dia_avg, interp_bgc_frc,&
+       & wrt_bgc_dia_his, wrt_bgc_dia_avg,&
        & nrpf_bgc_avg, nrpf_bgc_his, nrpf_bgc_avg_dia,&
        & nrpf_bgc_his_dia, t, nc_dust, nc_iron,&
        & nc_xco2air, nc_xco2air_alt, nc_nox, nc_nhy,&
        & bgc_idx, t_idx, lm, mm, itands,&
        & mynode, nt_passive, output_period_bgc_avg, output_period_bgc_his,&
        & t_vname, wrt_t, t_lname
-  use bgc_forces, only: use_xco2air_forcing, use_nox_forcing, use_nhy_forcing
+  use bgc_forces, only: use_xco2air_forcing, use_nox_forcing, use_nhy_forcing, interp_bgc_frc
   use bgc_shared_vars, only: bgc_diag_2d_avg, bgc_diag_3d_avg,&
        &bgc_diag_2d, bgc_diag_3d, nr_bgc_diag_2d, nr_bgc_diag_3d,&
        &nr_bgc_wrdiag_2d, nr_bgc_wrdiag_3d, output_period_bgc_avg_dia,&
@@ -923,7 +923,8 @@ contains
     if (use_xco2air_forcing) then
       allocate( nc_xco2air%vdata( GLOBAL_2D_ARRAY,2) )
       if (interp_bgc_frc) nc_xco2air%coarse = 1
-      nc_xco2air%missing_hint = "Add it, or set use_xco2air_forcing = .false. in BGC_SETTINGS to use xco2air_default."
+      nc_xco2air%missing_hint = "Add it, or set use_xco2air_forcing = .false. in MARBL_BIOGEOCHEMISTRY_SETTINGS"&
+       &//" to use xco2air_default."
       allocate( nc_xco2air_alt%vdata( GLOBAL_2D_ARRAY,2) )
       if (interp_bgc_frc) nc_xco2air_alt%coarse = 1
       nc_xco2air_alt%missing_hint = nc_xco2air%missing_hint
@@ -931,12 +932,12 @@ contains
     if (use_nox_forcing) then
       allocate( nc_nox%vdata( GLOBAL_2D_ARRAY,2) )
       if (interp_bgc_frc) nc_nox%coarse = 1
-      nc_nox%missing_hint = "Add it, or set use_nox_forcing = .false. in BGC_SETTINGS for no NOx deposition."
+      nc_nox%missing_hint = "Add it, or set use_nox_forcing = .false. in MARBL_BIOGEOCHEMISTRY_SETTINGS for no NOx deposition."
     endif
     if (use_nhy_forcing) then
       allocate( nc_nhy%vdata( GLOBAL_2D_ARRAY,2) )
       if (interp_bgc_frc) nc_nhy%coarse = 1
-      nc_nhy%missing_hint = "Add it, or set use_nhy_forcing = .false. in BGC_SETTINGS for no NHy deposition."
+      nc_nhy%missing_hint = "Add it, or set use_nhy_forcing = .false. in MARBL_BIOGEOCHEMISTRY_SETTINGS for no NHy deposition."
     endif
 
   end subroutine init_arrays_bgc_frc !]

@@ -100,7 +100,7 @@ def box_namelist(input_dir, cdr_file, np_xi=2, np_eta=2) -> dict:
     nml = create_test_namelist_dict(input_dir)
     nml["VERTICAL_MIXING_SETTINGS"]["lmd_convec"] = True
     nml["TIME_STEPPING"].update({"dt": DT, "ndtfast": 12, "ntimes": NSTEPS})
-    nml["OPEN_BOUNDARY_SETTINGS"].update(CLOSED_BOX)
+    nml["BOUNDARY_SETTINGS"].update(CLOSED_BOX)
     nml["GRID_SETTINGS"] = {"grdname": "", "ana_grid": True, "spherical": True, "curvgrid": False}
     nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "none"
     nml["INITIAL_CONDITIONS"] = {"inifile": "", "ana_initial": True}
@@ -338,13 +338,13 @@ PERIODIC = {"ew": (True, False), "ns": (False, True), "both": (True, True)}
 
 def periodic_namelist(input_dir, cdr_file, ew, ns, np_xi=2, np_eta=2) -> dict:
     nml = box_namelist(input_dir, cdr_file, np_xi, np_eta)
-    nml["PERIODIC_SETTINGS"].update({"ew_periodic": ew, "ns_periodic": ns})
+    nml["BOUNDARY_SETTINGS"].update({"ew_periodic": ew, "ns_periodic": ns})
     return nml
 
 
 @pytest.mark.parametrize("case", PERIODIC)
 def test_periodic_box(box_conf, box_cdr_file, input_dir, tmp_path, case):
-    """In a periodic direction (PERIODIC_SETTINGS) water flows through the seam and the
+    """In a periodic direction (BOUNDARY_SETTINGS) water flows through the seam and the
     boundary points are copies of the points at the other end; the other direction keeps
     its walls. The results do not depend on the tiles."""
     ew, ns = PERIODIC[case]
@@ -401,10 +401,10 @@ def test_periodic_box_is_translation_invariant(box_conf, input_dir, tmp_path):
 
 
 def test_periodic_misspelled(box_conf, box_cdr_file, input_dir, tmp_path):
-    """A key that PERIODIC_SETTINGS does not have stops the run."""
+    """A key that BOUNDARY_SETTINGS does not have stops the run."""
     nml = box_namelist(input_dir, box_cdr_file)
-    nml["PERIODIC_SETTINGS"]["ew_period"] = True
-    assert_run_rejected(box_conf, nml, tmp_path, ["could not read the PERIODIC_SETTINGS section"])
+    nml["BOUNDARY_SETTINGS"]["ew_period"] = True
+    assert_run_rejected(box_conf, nml, tmp_path, ["could not read the BOUNDARY_SETTINGS section"])
 
 
 # --------------------------------------------------------------------------

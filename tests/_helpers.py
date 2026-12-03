@@ -27,7 +27,7 @@ BOUNDS_CHECK_FFLAGS = (
 # --------------------------------------------------------------------------
 _BASE_NAMELIST = nl.read(ROMS_ROOT / "src/namelist.nml")
 
-# OPEN_BOUNDARY_SETTINGS of a domain with walls on all sides
+# BOUNDARY_SETTINGS (open sides) of a domain with walls on all sides
 CLOSED_BOX = {"obc_west": False, "obc_east": False, "obc_south": False, "obc_north": False}
 
 
@@ -69,7 +69,7 @@ def create_test_namelist_dict(input_dir: Path) -> dict:
     this_nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 800
 
     this_nml["BGC_SETTINGS"]["wrt_bgc_his"] = True
-    this_nml["BGC_SETTINGS"]["interp_bgc_frc"] = True
+    this_nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["interp_bgc_frc"] = True
     this_nml["BGC_SETTINGS"]["output_period_bgc_his"] = 400
 
     this_nml["STDOUT_DIAG_SETTINGS"]["code_check_mode"] = True

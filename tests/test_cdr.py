@@ -294,13 +294,14 @@ class TestCdr:
         ], label=key)
 
     def test_rstflx_needs_a_restoring_term(self, tmp_path, cdr_conf, input_dir):
-        """``wrt_rstflx`` with no restoring term switched on (none of qcorrection,
-        sflx_corr, cflx_corr) stops ROMS at startup instead of writing nothing."""
+        """``wrt_rstflx`` with no restoring term switched on (none of restore_sst,
+        restore_sss, restore_dic_alk) stops ROMS at startup instead of writing nothing."""
         nml = _cdr_parm_nml(input_dir)
         nml["SURF_FLX_OUTPUT_SETTINGS"].update({"wrt_stflx": True, "wrt_rstflx": True})
         assert_run_rejected(cdr_conf, nml, tmp_path, [
             "SURF_FLX_OUTPUT_SETTINGS wrt_rstflx = .true. needs at least one restoring "
-            "term switched on (qcorrection, sflx_corr or cflx_corr in SURF_FRC_SETTINGS). "
+            "term switched on (restore_sst, restore_sss or restore_dic_alk in "
+            "SURFACE_RESTORING_SETTINGS). "
             "Set it to .false. otherwise.",
         ], label="wrt_rstflx")
 

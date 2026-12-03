@@ -53,20 +53,18 @@ contains
     use tracers, only: read_nml_tracers           !TS_SETTINGS
     use upscale_output, only: read_nml_upscale    !UPSCALE_SETTINGS
     use zslice_output, only: read_nml_zslice      !ZSLICE_SETTINGS
-    use eos_vars, only: read_nml_lin_rho_eos      !LIN_RHO_EOS_SETTINGS (eos = 'linear')
+    use eos_vars, only: read_nml_eos              !EOS_SETTINGS (required)
     use roms_read_write, only: read_nml_roms_read_write  ! SIMULATION_NAME_SETTINGS,
                                                          ! INITIAL_CONDITIONS
     use marbl_driver, only: read_nml_marbl         !MARBL_BIOGEOCHEMISTRY_SETTINGS (use_marbl)
     use scalars, only: read_nml_scalars !GAMMA2_SETTINGS, TRACER_DIFF2, BOTTOM_DRAG_SETTINGS,
     !                                    VERTICAL_MIXING_SETTINGS, LATERAL_VISC_SETTINGS,
-    !                                    TIME_STEPPING, UBIND_SETTINGS, V_SPONGE_SETTINGS,
-    !                                    RHO0_SETTINGS
+    !                                    TIME_STEPPING, V_SPONGE_SETTINGS
     use scoord, only: read_nml_scoord !SCOORD_SETTINGS
     use pio_roms, only: read_nml_pio              !PIO_SETTINGS (parallel_io)
     use diag_mod, only: read_nml_stdout_diag
-    use open_boundary_mod, only: read_nml_periodic, read_nml_open_boundary  !PERIODIC_SETTINGS,
-                                                                  !OPEN_BOUNDARY_SETTINGS (optional)
-    use numerics_settings_mod, only: read_nml_numerics, nonlin_eos  !NUMERICS_SETTINGS (optional)
+    use open_boundary_mod, only: read_nml_boundary  !BOUNDARY_SETTINGS (optional)
+    use numerics_settings_mod, only: read_nml_numerics  !NUMERICS_SETTINGS (optional)
     use implicit_fs_mod, only: read_nml_implicit_fs, fs_on !IMPLICIT_FS (optional)
     use nhmg_settings_mod, only: read_nml_nhmg, nhmg_on  !NHMG_SETTINGS (optional)
 #ifdef MARBL
@@ -79,8 +77,7 @@ contains
     call scan_namelist       ! retired and unknown groups, before any group is read
     call read_nml_pio        ! parallel_io, checked against the build before any file is looked for
     call read_nml_marbl      ! use_marbl, which the readers and checks below use
-    call read_nml_periodic
-    call read_nml_open_boundary
+    call read_nml_boundary
     call read_nml_numerics
     call read_nml_grid
     call read_nml_bgc        ! read whenever present; used with use_marbl
@@ -103,7 +100,7 @@ contains
     call read_nml_tides
     call read_nml_upscale
     call read_nml_zslice
-    call read_nml_lin_rho_eos(.not. nonlin_eos)   ! required with eos = 'linear'
+    call read_nml_eos
     call read_nml_roms_read_write
     call read_nml_scalars
    call read_nml_scoord

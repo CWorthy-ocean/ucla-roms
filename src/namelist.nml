@@ -119,11 +119,7 @@ surf_frc_type = 'bulk'         ! Surface fluxes: 'bulk' (bulk formulae, the defa
 interp_bulk_frc = .true.       ! Interpolate bulk forcing from coarser input grid if T
 check_bulk_frc_units = .false. ! Check units of input vars if T (bulk forcing)
 interp_flux_frc = .true.       ! Interpolate flux forcing from coarser input grid if T
-! Surface restoring (needs surf_frc_type = 'bulk'; each rate is in its own group
-! under SURFACE RESTORING below, which must then be present):
-sflx_corr = .false.    ! Restore salinity toward sss if T (needs salinity = .true.)
-qcorrection = .false.  ! Restore temperature toward sst if T
-cflx_corr = .false.    ! Restore DIC and ALK toward sDIC and sALK if T (needs MARBL)
+! Surface restoring (needs surf_frc_type = 'bulk') is set in SURFACE_RESTORING_SETTINGS below
 /
 
 !================================================================================
@@ -311,8 +307,6 @@ trc2zsc = 1, 2        ! Indices of tracers to include
 !------------
 ! Previously set in `bgc.opt`
 !------------
-interp_bgc_frc = .false.    ! Interpolate forcing from coarser input grid if T
-!
 wrt_bgc_his = .false.       ! Write instantaneous BGC tracers to output
 output_period_bgc_his = 100     ! Period of instantaneous BGC output (s)
 nrpf_bgc_his = 10               ! Number of time records per BGC output file
@@ -328,11 +322,6 @@ nrpf_bgc_his_dia = 10           ! Number of time records per BGC diagnostics fil
 wrt_bgc_dia_avg = .false.   ! Write averaged BGC diagnostics to output
 output_period_bgc_avg_dia = 100 ! Averaging and output period of diagnostics (s)
 nrpf_bgc_avg_dia = 10           ! Number of time records per BGC diagnostics file
-!
-use_xco2air_forcing = .true.    ! Read xco2_air and xco2_air_alt from the forcing files; if F, use xco2air_default
-xco2air_default = 284.7         ! Atmospheric xCO2 (ppm) when use_xco2air_forcing = F
-use_nox_forcing = .true.        ! Read nox (NOx deposition) from the forcing files; if F, none
-use_nhy_forcing = .true.        ! Read nhy (NHy deposition) from the forcing files; if F, none
 /
 
 &MARBL_BIOGEOCHEMISTRY_SETTINGS                                 !marbl_driver.F90
@@ -346,6 +335,11 @@ marbl_diagnostics_to_write = "FG_CO2", "FG_ALT_CO2" ! MARBL diagnostics to inclu
 marbl_timestep = 3600.0           ! Desired MARBL timestep (s); rounded to a whole multiple of dt (max 10800)
 use_constant_Fe = .false.         ! Hold MARBL's dissolved iron (Fe) at constant_Fe_value everywhere, overriding MARBL, transport and inputs
 constant_Fe_value = 3.0e-3        ! Fe imposed when use_constant_Fe (mmol/m^3, Fe's units; 1 nM = 1e-3)
+interp_bgc_frc = .false.          ! Interpolate forcing from coarser input grid if T
+use_xco2air_forcing = .true.      ! Read xco2_air and xco2_air_alt from the forcing files; if F, use xco2air_default
+xco2air_default = 284.7           ! Atmospheric xCO2 (ppm) when use_xco2air_forcing = F
+use_nox_forcing = .true.          ! Read nox (NOx deposition) from the forcing files; if F, none
+use_nhy_forcing = .true.          ! Read nhy (NHy deposition) from the forcing files; if F, none
 /
 
 !================================================================================
@@ -469,19 +463,17 @@ output_period_uscl = 100       ! Output period (s)
 !================================================================================
 ! Previously set in `roms.in`
 !================================================================================
-&LIN_RHO_EOS_SETTINGS                                               !eos_vars.F90
-!-----------------------------------
-! Read only with eos = 'linear' (NUMERICS_SETTINGS)
-!-----------------------------------
-Tcoef = 0.2      ! Thermal expansion coefficient    (kg/m3/K)
-T0 = 1.0         ! Reference temperature            (*C)
-Scoef = 0.822    ! Saline contraction coefficient   (kg/m3/psu)
-S0 = 1.0         ! Reference salinity               (psu)
-/
-
-&RHO0_SETTINGS                                                       !scalars.F90
-!-------------
-rho0 = 1027.5    ! Boussinesq reference density (kg/m3)
+&EOS_SETTINGS                                                        !eos_vars.F90
+!------------
+! Required group. rho0 has no default; Tcoef and T0 are needed with eos = 'linear',
+! and Scoef and S0 as well with salinity = .true. (PARAM_SETTINGS)
+!------------
+eos = 'nonlinear' ! equation of state: 'nonlinear' (Jackett and McDougall 1995, split form) or 'linear'
+rho0 = 1027.5     ! Boussinesq reference density (kg/m3)
+Tcoef = 0.2       ! Thermal expansion coefficient    (kg/m3/K)
+T0 = 1.0          ! Reference temperature            (*C)
+Scoef = 0.822     ! Saline contraction coefficient   (kg/m3/psu)
+S0 = 1.0          ! Reference salinity               (psu)
 /
 
 &GAMMA2_SETTINGS                                                     !scalars.F90
@@ -524,19 +516,13 @@ lmd_convec = .false.   ! T: with lmd_rimix, convective adjustment where the Rich
 visc2 = 0. ! Horizontal Laplacian kinematic viscosity (m2/s); 0 for none
 /
 
-&PERIODIC_SETTINGS                                         !open_boundary_mod.F90
+&BOUNDARY_SETTINGS                                         !open_boundary_mod.F90
 !-----------------
-! Optional group; without it no direction is periodic
+! Optional group; without it no direction is periodic and all four sides are open. A side
+! that is not open is closed (a wall). Sides in a periodic direction are never open.
 !-----------------
 ew_periodic = .false. ! The domain is periodic in the west-east direction
 ns_periodic = .false. ! The domain is periodic in the south-north direction
-/
-
-&OPEN_BOUNDARY_SETTINGS                                    !open_boundary_mod.F90
-!----------------------
-! Optional group. A side that is not open is closed (a wall). Sides in a periodic
-! direction (PERIODIC_SETTINGS) are never open.
-!----------------------
 obc_west  = .true. ! The sides that are open
 obc_east  = .true.
 obc_south = .true.
@@ -547,6 +533,8 @@ obc_t   = 'orlanski' ! Scheme of the tracers: 'orlanski' or 'gradient'
 obc_rad = 'oblique'  ! Phase speed of the orlanski scheme of u and v: 'oblique', 'normal' or 'npo'
 use_m3_boundary_data = .true. ! Relax u and v toward boundary data (with obc_m3 = 'orlanski')
 use_t_boundary_data  = .true. ! Relax the tracers toward boundary data (with obc_t = 'orlanski')
+ubind = 0.1 ! Open boundary binding velocity (m/s); used only with an open side, obc_m3 = 'orlanski'
+            ! and use_m3_boundary_data = T
 /
 
 &NUMERICS_SETTINGS                                     !numerics_settings_mod.F90
@@ -559,19 +547,9 @@ upstream_ts_land_curv = .false. ! T: drop the curvature term of upstream tracer 
                                 ! stencil touches land (2nd-order centred there; ignored with adv_isoneutral)
 parabolic_splines = .false.     ! T: vertical tracer advection with parabolic splines instead of
                                 ! thickness-aware C4 (predictor) and U3 (corrector)
-eos = 'nonlinear'               ! equation of state: 'nonlinear' (Jackett and McDougall 1995, split form)
-                                ! or 'linear' (coefficients in LIN_RHO_EOS_SETTINGS)
 uv_adv = .true.                 ! T: advection of momentum (with curvgrid in GRID_SETTINGS, also the
                                 ! curvilinear metric terms)
 uv_cor = .true.                 ! T: Coriolis force in the momentum equations
-/
-
-&UBIND_SETTINGS                                                      !scalars.F90
-!--------------
-! Read only with an open side, obc_m3 = 'orlanski' and use_m3_boundary_data = T
-! (OPEN_BOUNDARY_SETTINGS)
-!--------------
-ubind = 0.1 ! Open boundary binding velocity (m/s)
 /
 
 &V_SPONGE_SETTINGS                                                   !scalars.F90
@@ -589,25 +567,17 @@ sponge_profile = 'linear' ! Profile of the sponge across its width: 'linear' or 
 !================================================================================
 ! Previously set in `roms.in`
 !================================================================================
-&SSS_CORRECTION                                                    !surf_flux.F90
-!--------------
-! Required if sflx_corr = .true. (SURF_FRC_SETTINGS)
-!--------------
-dSSSdt = 7.777 ! SSS correction coefficient as piston velocity (cm/day)
-/
-
-&SST_CORRECTION                                                    !surf_flux.F90
-!--------------
-! Required if qcorrection = .true. (SURF_FRC_SETTINGS)
-!--------------
-dSSTdt = 7.777 ! SST correction coefficient as piston velocity (cm/day)
-/
-
-&DIC_ALK_CORRECTION                                                !surf_flux.F90
-!--------------
-! Required if cflx_corr = .true. (SURF_FRC_SETTINGS)
-!--------------
-dCdt = 7.777 ! DIC/ALK correction coefficient as piston velocity (cm/day)
+&SURFACE_RESTORING_SETTINGS                                        !surf_flux.F90
+!--------------------------
+! Optional group; without it no restoring term is on. Needs surf_frc_type = 'bulk'
+! (SURF_FRC_SETTINGS). A rate (a piston velocity) is required when its switch is T.
+!--------------------------
+restore_sss = .false.  ! Restore salinity toward sss if T (needs salinity = .true.)
+dSSSdt = 7.777         ! SSS restoring coefficient as piston velocity (cm/day)
+restore_sst = .false.  ! Restore temperature toward sst if T
+dSSTdt = 7.777         ! SST restoring coefficient as piston velocity (cm/day)
+restore_dic_alk = .false. ! Restore DIC and ALK toward sDIC and sALK if T (needs MARBL)
+dCdt = 7.777           ! DIC/ALK restoring coefficient as piston velocity (cm/day)
 /
 
 !================================================================================

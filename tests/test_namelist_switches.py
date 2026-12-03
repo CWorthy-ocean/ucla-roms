@@ -82,24 +82,64 @@ STOPS = {
                                      ["could not read BGC_SETTINGS"]),
     "gamma2_misspelled": ("GAMMA2_SETTINGS", {"gama2": -1.0},
                           ["could not read GAMMA2_SETTINGS"]),
-    "ubind_misspelled_without_open_boundary": ("UBIND_SETTINGS", {"ubnd": 1.0},
-                                               ["could not read UBIND_SETTINGS"]),
-    "restoring_group_misspelled_switch_off": ("SSS_CORRECTION", {"dSSSdtt": 1.0},
-                                              ["could not read SSS_CORRECTION"]),
+    "boundary_misspelled": ("BOUNDARY_SETTINGS", {"ubnd": 1.0},
+                            ["could not read the BOUNDARY_SETTINGS section"]),
+    "restoring_group_misspelled_switch_off": ("SURFACE_RESTORING_SETTINGS", {"dSSSdtt": 1.0},
+                                              ["could not read SURFACE_RESTORING_SETTINGS"]),
     "zslice_misspelled_switch_off": ("ZSLICE_SETTINGS", {"do_zslic": True},
                                      ["could not read ZSLICE_SETTINGS"]),
-    "restoring_group_missing_with_switch_on": ("SURF_FRC_SETTINGS", {"qcorrection": True},
-                                               ["SST_CORRECTION section of the namelist file is required"
-                                                " when qcorrection = .true."]),
+    "restoring_sst_rate_missing": ("SURFACE_RESTORING_SETTINGS", {"restore_sst": True},
+                                    ["SURFACE_RESTORING_SETTINGS restore_sst = .true. needs dSSTdt"]),
+    # old group and moved keys: the scan names the new place
+    "retired_lin_rho_eos_group": ("LIN_RHO_EOS_SETTINGS", {"Tcoef": 0.2},
+                                  ["is now named EOS_SETTINGS (with the same keys)",
+                                   "Tools-Roms/convert_cppdefs.py converts old namelists"]),
+    "retired_rho0_group": ("RHO0_SETTINGS", {"rho0": 1027.5}, ["is now named EOS_SETTINGS"]),
+    "retired_periodic_group": ("PERIODIC_SETTINGS", {"ew_periodic": False},
+                               ["is now named BOUNDARY_SETTINGS"]),
+    "retired_open_boundary_group": ("OPEN_BOUNDARY_SETTINGS", {"obc_west": True},
+                                    ["is now named BOUNDARY_SETTINGS"]),
+    "retired_ubind_group": ("UBIND_SETTINGS", {"ubind": 0.1}, ["is now named BOUNDARY_SETTINGS"]),
+    "retired_sss_correction_group": ("SSS_CORRECTION", {"dSSSdt": 7.777},
+                                     ["is now named SURFACE_RESTORING_SETTINGS"]),
+    "retired_sst_correction_group": ("SST_CORRECTION", {"dSSTdt": 7.777},
+                                     ["is now named SURFACE_RESTORING_SETTINGS"]),
+    "retired_dic_alk_correction_group": ("DIC_ALK_CORRECTION", {"dCdt": 7.777},
+                                         ["is now named SURFACE_RESTORING_SETTINGS"]),
+    "moved_sflx_corr": ("SURF_FRC_SETTINGS", {"sflx_corr": True},
+                        ["sflx_corr is now named restore_sss in SURFACE_RESTORING_SETTINGS"]),
+    "moved_qcorrection": ("SURF_FRC_SETTINGS", {"qcorrection": True},
+                          ["qcorrection is now named restore_sst in SURFACE_RESTORING_SETTINGS"]),
+    "moved_cflx_corr": ("SURF_FRC_SETTINGS", {"cflx_corr": True},
+                        ["cflx_corr is now named restore_dic_alk in SURFACE_RESTORING_SETTINGS"]),
+    "moved_eos": ("NUMERICS_SETTINGS", {"eos": "linear"}, ["eos is now named eos in EOS_SETTINGS"]),
+    "moved_interp_bgc_frc": ("BGC_SETTINGS", {"interp_bgc_frc": True},
+                             ["interp_bgc_frc is now named interp_bgc_frc in MARBL_BIOGEOCHEMISTRY_SETTINGS"]),
+    "moved_use_xco2air_forcing": ("BGC_SETTINGS", {"use_xco2air_forcing": False},
+                                  ["use_xco2air_forcing is now named use_xco2air_forcing in"
+                                   " MARBL_BIOGEOCHEMISTRY_SETTINGS"]),
+    "moved_xco2air_default": ("BGC_SETTINGS", {"xco2air_default": 300.0},
+                              ["xco2air_default is now named xco2air_default in MARBL_BIOGEOCHEMISTRY_SETTINGS"]),
+    "restoring_dic_alk_rate_missing": ("SURFACE_RESTORING_SETTINGS", {"restore_dic_alk": True},
+                                       ["SURFACE_RESTORING_SETTINGS restore_dic_alk = .true. needs dCdt"]),
+    "restoring_sss_rate_missing": ("SURFACE_RESTORING_SETTINGS", {"restore_sss": True},
+                                   ["SURFACE_RESTORING_SETTINGS restore_sss = .true. needs dSSSdt"]),
+    "eos_rho0_missing": ("EOS_SETTINGS", None, ["EOS_SETTINGS rho0 is not set"]),
+    "eos_linear_tcoef_missing": ("EOS_SETTINGS", {"eos": "linear"},
+                                 ["EOS_SETTINGS Tcoef is not set", "needed with eos = 'linear'"]),
+    "eos_linear_scoef_missing": ("EOS_SETTINGS", {"eos": "linear"},
+                                 ["EOS_SETTINGS Scoef is not set", "salinity = .true."]),
+    "eos_group_missing": ("EOS_SETTINGS", None,
+                          ["the EOS_SETTINGS section is required in the namelist file"]),
     "required_group_missing": ("BOTTOM_DRAG_SETTINGS", None,
                                ["the BOTTOM_DRAG_SETTINGS section is required in the namelist file"]),
-    "sflx_corr": ("SURF_FRC_SETTINGS", {"sflx_corr": True},
-                  ["SURF_FRC_SETTINGS sflx_corr = .true. needs surf_frc_type = 'bulk'"]),
-    "qcorrection": ("SURF_FRC_SETTINGS", {"qcorrection": True},
-                    ["SURF_FRC_SETTINGS qcorrection = .true. needs surf_frc_type = 'bulk'"]),
-    "cflx_corr": ("SURF_FRC_SETTINGS", {"cflx_corr": True},
-                  ["SURF_FRC_SETTINGS cflx_corr = .true. needs surf_frc_type = 'bulk'",
-                   "SURF_FRC_SETTINGS cflx_corr = .true. needs MARBL (use_marbl = .true."]),
+    "restore_sss": ("SURFACE_RESTORING_SETTINGS", {"restore_sss": True},
+                    ["SURFACE_RESTORING_SETTINGS restore_sss = .true. needs surf_frc_type = 'bulk'"]),
+    "restore_sst": ("SURFACE_RESTORING_SETTINGS", {"restore_sst": True},
+                    ["SURFACE_RESTORING_SETTINGS restore_sst = .true. needs surf_frc_type = 'bulk'"]),
+    "restore_dic_alk": ("SURFACE_RESTORING_SETTINGS", {"restore_dic_alk": True},
+                        ["SURFACE_RESTORING_SETTINGS restore_dic_alk = .true. needs surf_frc_type = 'bulk'",
+                         "SURFACE_RESTORING_SETTINGS restore_dic_alk = .true. needs MARBL (use_marbl = .true."]),
     "use_marbl_without_marbl_build": ("MARBL_BIOGEOCHEMISTRY_SETTINGS", {"use_marbl": True},
                                       ["MARBL_BIOGEOCHEMISTRY_SETTINGS use_marbl = .true. needs a MARBL build",
                                        "rebuild with make MARBL=yes"]),
@@ -131,8 +171,8 @@ STOPS = {
                                        "set parallel_io = .false. (or leave it out) for files with one piece per rank"]),
     "numerics_misspelled": ("NUMERICS_SETTINGS", {"adv_isoneutal": True},
                             ["could not read the NUMERICS_SETTINGS section"]),
-    "bad_eos": ("NUMERICS_SETTINGS", {"eos": "nonlinaer"},
-                ["NUMERICS_SETTINGS eos = 'nonlinaer' is not a choice",
+    "bad_eos": ("EOS_SETTINGS", {"eos": "nonlinaer"},
+                ["EOS_SETTINGS eos = 'nonlinaer' is not a choice",
                  "use 'nonlinear' or 'linear'"]),
     "grid_misspelled": ("GRID_SETTINGS", {"sphericl": True},
                         ["could not read GRID_SETTINGS"]),
@@ -140,7 +180,16 @@ STOPS = {
     "reference_date_misspelled": ("REFERENCE_DATE_SETTINGS", {"referenc_date": [2000, 1, 1]},
                                   ["could not read REFERENCE_DATE_SETTINGS"]),
 }
-REPLACED_GROUPS = {"reference_date_misspelled", "unknown_group", "retired_tides_group"}
+# the switch in `keys` is on and its rate is left out
+RATE_LEFT_OUT = {
+    "restoring_sst_rate_missing", "restoring_dic_alk_rate_missing", "restoring_sss_rate_missing",
+}
+REPLACED_GROUPS = {
+    "reference_date_misspelled", "unknown_group", "retired_tides_group", "retired_lin_rho_eos_group",
+    "retired_rho0_group", "retired_periodic_group", "retired_open_boundary_group",
+    "retired_ubind_group", "retired_sss_correction_group", "retired_sst_correction_group",
+    "retired_dic_alk_correction_group",
+}
 
 
 @pytest.mark.parametrize("case", STOPS)
@@ -148,10 +197,20 @@ def test_switch_stops(physics_conf, input_dir, tmp_path, case):
     """A switch this build cannot honour stops ROMS during the namelist read, naming it."""
     group, keys, messages = STOPS[case]
     nml = _namelist(input_dir)
-    if case == "restoring_group_missing_with_switch_on":
-        del nml["SST_CORRECTION"]
+    if case in RATE_LEFT_OUT:
+        # a rate the switch needs is left out
+        rate = {"restore_sst": "dSSTdt", "restore_sss": "dSSSdt", "restore_dic_alk": "dCdt"}[next(iter(keys))]
+        del nml[group][rate]
         nml[group].update(keys)
-    elif case == "required_group_missing":
+    elif case == "eos_rho0_missing":
+        del nml[group]["rho0"]
+    elif case == "eos_linear_tcoef_missing":
+        del nml[group]["Tcoef"]
+        nml[group].update(keys)
+    elif case == "eos_linear_scoef_missing":
+        del nml[group]["Scoef"]
+        nml[group].update(keys)
+    elif case in ("required_group_missing", "eos_group_missing"):
         del nml[group]
     elif case in REPLACED_GROUPS:
         nml[group] = keys
@@ -175,28 +234,27 @@ def test_mpi_masking_without_parallel_io(physics_conf, input_dir, tmp_path):
     )
 
 
-def test_sflx_corr_without_salinity(physics_conf, input_dir, tmp_path):
+def test_restore_sss_without_salinity(physics_conf, input_dir, tmp_path):
     """Salinity restoring with salinity = .false. stops during the namelist read."""
     nml = _namelist(input_dir)
     nml["PARAM_SETTINGS"]["salinity"] = False
-    nml["SURF_FRC_SETTINGS"]["sflx_corr"] = True
+    nml["SURFACE_RESTORING_SETTINGS"]["restore_sss"] = True
     assert_run_rejected(
         physics_conf, nml, tmp_path,
-        ["SURF_FRC_SETTINGS sflx_corr = .true. needs salinity = .true. (PARAM_SETTINGS)"],
-        label="sflx_corr_without_salinity", absent=[AFTER_NAMELISTS],
+        ["SURFACE_RESTORING_SETTINGS restore_sss = .true. needs salinity = .true. (PARAM_SETTINGS)"],
+        label="restore_sss_without_salinity", absent=[AFTER_NAMELISTS],
     )
 
 
-def test_linear_eos_without_coefficients(physics_conf, input_dir, tmp_path):
-    """eos = 'linear' without LIN_RHO_EOS_SETTINGS stops during the namelist read."""
+def test_linear_eos_without_scoef_and_salinity(physics_conf, input_dir, tmp_path):
+    """eos = 'linear' needs Scoef and S0 only with salinity: without salinity the run
+    reads on (and is not stopped by the missing keys during the namelist read)."""
     nml = _namelist(input_dir)
-    nml["NUMERICS_SETTINGS"]["eos"] = "linear"
-    del nml["LIN_RHO_EOS_SETTINGS"]
-    assert_run_rejected(
-        physics_conf, nml, tmp_path,
-        ["eos = 'linear' (NUMERICS_SETTINGS) needs the LIN_RHO_EOS_SETTINGS section"],
-        label="linear_eos_without_coefficients", absent=[AFTER_NAMELISTS],
-    )
+    nml["PARAM_SETTINGS"]["salinity"] = False
+    nml["EOS_SETTINGS"]["eos"] = "linear"
+    del nml["EOS_SETTINGS"]["Scoef"], nml["EOS_SETTINGS"]["S0"]
+    log = squeezed(physics_conf.run(nml, cwd=tmp_path, capture_output=True))
+    assert squeezed("EOS_SETTINGS: eos = 'linear'") in log
 
 
 def test_cartesian_setting_with_spherical_grid(physics_conf, input_dir, tmp_path):
@@ -307,12 +365,12 @@ def _parallel_io_left_out(nml):
 def _required_groups_only(nml):
     # every group but the required ones is absent: no output, no forcing, no surface fluxes
     keep = ("PARAM_SETTINGS", "GRID_SETTINGS", "S_COORD", "TIME_STEPPING", "INITIAL_CONDITIONS",
-            "SIMULATION_NAME_SETTINGS", "RHO0_SETTINGS", "BOTTOM_DRAG_SETTINGS")
+            "SIMULATION_NAME_SETTINGS", "EOS_SETTINGS", "BOTTOM_DRAG_SETTINGS")
     for group in list(nml):
         if group.upper() not in keep:
             del nml[group]
     # with no forcing files there is no boundary data to read, so the box is closed
-    nml["OPEN_BOUNDARY_SETTINGS"] = dict(CLOSED_BOX)
+    nml["BOUNDARY_SETTINGS"] = dict(CLOSED_BOX)
 
 
 NO_STOPS = {
@@ -365,7 +423,7 @@ def test_numerics_all_on(physics_conf, input_dir, tmp_path):
     log = squeezed(physics_conf.run(nml, cwd=tmp_path, capture_output=True))  # raises on a non-zero exit
     for line in [
         "NUMERICS_SETTINGS: adv_isoneutral = T, upstream_ts_land_curv = T, parabolic_splines = T",
-        "NUMERICS_SETTINGS: eos = 'nonlinear'",
+        "EOS_SETTINGS: eos = 'nonlinear'",
         "NUMERICS_SETTINGS: uv_adv = T, uv_cor = T",
         "GRID_SETTINGS: spherical = T, curvgrid = T",
         "NUMERICS_SETTINGS: upstream_ts_land_curv ignored (adv_isoneutral uses no upstream tracer advection)",

@@ -9,8 +9,6 @@ module bgc_shared_vars
   use error_handling_mod, only: error_log
   use param, only: mynode, nt_passive, nt_bgc, lm, mm, nz, nt_cdr_oae, nt_cdr_dor, use_marbl
   use roms_read_write, only: ncforce
-  ! declared in bgc_forces; read here via BGC_SETTINGS
-  use bgc_forces, only: xco2air_default, use_xco2air_forcing, use_nox_forcing, use_nhy_forcing
   use tracers, only: itands, t_vname, wrt_t, t_lname, t
 
 
@@ -53,18 +51,14 @@ module bgc_shared_vars
   integer(kind=4) :: nrpf_bgc_avg_dia          = 0              ! total recs per file
 
   logical, public :: wrt_bgc_his = .false., wrt_bgc_avg = .false.,&
-  &wrt_bgc_dia_his = .false., wrt_bgc_dia_avg = .false.,&
-  &interp_bgc_frc = .false.
+  &wrt_bgc_dia_his = .false., wrt_bgc_dia_avg = .false.
 
   namelist /BGC_SETTINGS/&
   &wrt_bgc_his, wrt_bgc_avg, wrt_bgc_dia_his, wrt_bgc_dia_avg,&
-  &interp_bgc_frc,&
   &output_period_bgc_his, nrpf_bgc_his,&
   &output_period_bgc_avg, nrpf_bgc_avg,&
   &output_period_bgc_his_dia, nrpf_bgc_his_dia,&
-  &output_period_bgc_avg_dia, nrpf_bgc_avg_dia,&
-  &use_xco2air_forcing, use_nox_forcing, use_nhy_forcing,&
-  &xco2air_default
+  &output_period_bgc_avg_dia, nrpf_bgc_avg_dia
 !
 ! Diagnostic variables appearing in average and history files:
 !
@@ -212,7 +206,6 @@ contains
     if (.not. use_marbl) then
       wrt_bgc_his = .false.; wrt_bgc_avg = .false.
       wrt_bgc_dia_his = .false.; wrt_bgc_dia_avg = .false.
-      interp_bgc_frc = .false.
     end if
 
   end subroutine read_nml_bgc

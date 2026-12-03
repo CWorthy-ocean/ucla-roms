@@ -31,9 +31,11 @@ module surf_flux
 
   private
   character(len=9) :: module_name = "surf_flx"
-  ! Surface restoring switches, read with SURF_FRC_SETTINGS (bulk_frc.F90), which
-  ! comes before SURF_FLX_OUTPUT_SETTINGS
-  logical, public :: sflx_corr = .false., qcorrection = .false., cflx_corr = .false.
+  ! Surface restoring switches (namelist keys of SURFACE_RESTORING_SETTINGS, read by
+  ! read_nml_surf_flx, which comes after SURF_FRC_SETTINGS in bulk_frc.F90)
+  logical, public :: restore_sss = .false., restore_sst = .false., restore_dic_alk = .false.
+  ! "not set" marker of the restoring rates, which have no default
+  real, parameter :: rate_unset = -9.99e30
   ! SURF_FRC_SETTINGS surf_frc_type (read by bulk_frc read_nml_surf_frc): 'bulk' (bulk formulae, the
   ! default), 'flux' (the fluxes read from the forcing files) or 'none' (all surface fluxes zero)
   character(len=8), public :: surf_frc_type = 'bulk'
@@ -42,13 +44,13 @@ module surf_flux
   ! edit variable name and time name to match input netcdf file if necessary:
   type (ncforce) :: nc_sst  = ncforce(vname='sst',tname='sst_time' )       ! sea-surface temperature (SST) data
   ! Restoring time-scale. coefficient expressed kinematically as piston velocity (m/s):
-  real,public :: dSSTdt = 7.777  ! SST correction     (needs qcorrection)
+  real,public :: dSSTdt = rate_unset  ! SST restoring rate [cm/day]     (needs restore_sst)
 
-  real,public :: dSSSdt = 7.777  ! SSS correction     (needs sflx_corr)
+  real,public :: dSSSdt = rate_unset  ! SSS restoring rate [cm/day]     (needs restore_sss)
   type (ncforce) :: nc_sss  = ncforce(vname='sss' ,tname='sss_time'  ) ! sea-surface salinity (SSS) data
   type (ncforce) :: nc_sdic = ncforce(vname='sDIC',tname='sDIC_time' )     ! sea-surface DIC data
   type (ncforce) :: nc_salk = ncforce(vname='sALK',tname='sALK_time' ) ! sea-surface ALK data
-  real,public :: dCdt   = 7.777  ! DIC/Alk correction (needs cflx_corr)
+  real,public :: dCdt   = rate_unset  ! DIC/Alk restoring rate [cm/day] (needs restore_dic_alk)
 
   real(kind=8), public    :: output_period_sflx = 120       ! output averaging period in seconds
   integer(kind=4), public :: nrpf_sflx          = 10 ! total recs per file
@@ -60,9 +62,7 @@ module surf_flux
   logical, public, protected :: do_sflx = .false.
   namelist /SURF_FLX_OUTPUT_SETTINGS/ output_period_sflx, nrpf_sflx,&
   &wrt_smflx, wrt_stflx, wrt_swflx, sflx_avg, wrt_rstflx
-  namelist /SST_CORRECTION/ dSSTdt
-  namelist /SSS_CORRECTION/ dSSSdt
-  namelist /DIC_ALK_CORRECTION/ dCdt
+  namelist /SURFACE_RESTORING_SETTINGS/ restore_sss, dSSSdt, restore_sst, dSSTdt, restore_dic_alk, dCdt
 
   logical :: init_done=.false.        ! flag to init surf_flux
   integer(kind=4) :: navg_sflx = 0            ! number of samples in average
@@ -171,32 +171,32 @@ contains
       &)
     end if
     do_sflx = wrt_smflx .or. wrt_stflx .or. wrt_swflx .or. wrt_rstflx
+
+    ! Optional group: absent, no restoring term is on. The group is read whenever present (a
+    ! misspelled key is caught with the terms off); a rate is required, and converted, only
+    ! when its switch is on
+    rewind(namelist_unit)
+    read (unit=namelist_unit, nml=SURFACE_RESTORING_SETTINGS, iostat=ios, iomsg=msg)
+    if (ios /= 0 .and. ios /= iostat_end) then
+      call error_log%raise_global(&
+      &context = module_name//'/'//sr_name,&
+      &info='could not read SURFACE_RESTORING_SETTINGS'&
+      &//' section of namelist file: '&
+      &//trim(msg)&
+      &)
+    end if
+    call check_restoring_rate(restore_sss, 'restore_sss', 'dSSSdt', dSSSdt)
+    call check_restoring_rate(restore_sst, 'restore_sst', 'dSSTdt', dSSTdt)
+    call check_restoring_rate(restore_dic_alk, 'restore_dic_alk', 'dCdt', dCdt)
     call check_restoring_switches
-    if (wrt_rstflx .and. .not.(qcorrection .or. sflx_corr .or. cflx_corr)) then
+    if (wrt_rstflx .and. .not.(restore_sst .or. restore_sss .or. restore_dic_alk)) then
       call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info='SURF_FLX_OUTPUT_SETTINGS wrt_rstflx = .true. needs at least one'&
-      &//' restoring term switched on (qcorrection, sflx_corr or cflx_corr in'&
-      &//' SURF_FRC_SETTINGS). Set it to .false. otherwise.'&
+      &//' restoring term switched on (restore_sst, restore_sss or restore_dic_alk in'&
+      &//' SURFACE_RESTORING_SETTINGS). Set it to .false. otherwise.'&
       &)
     end if
-
-    ! The coefficient group of a restoring term is read whenever present (a misspelled key
-    ! is caught with the term off); it is required, and converted, only when the term is on
-    rewind(namelist_unit)
-    read (unit=namelist_unit, nml=SSS_CORRECTION, iostat=ios, iomsg=msg)
-    call check_correction_read(ios, msg, 'SSS_CORRECTION', 'sflx_corr', sflx_corr)
-    if (sflx_corr) dSSSdt = dSSSdt / (100.*86400.)
-
-    rewind(namelist_unit)
-    read (unit=namelist_unit, nml=SST_CORRECTION, iostat=ios, iomsg=msg)
-    call check_correction_read(ios, msg, 'SST_CORRECTION', 'qcorrection', qcorrection)
-    if (qcorrection) dSSTdt = dSSTdt / (100.*86400.)
-
-    rewind(namelist_unit)
-    read (unit=namelist_unit, nml=DIC_ALK_CORRECTION, iostat=ios, iomsg=msg)
-    call check_correction_read(ios, msg, 'DIC_ALK_CORRECTION', 'cflx_corr', cflx_corr)
-    if (cflx_corr) dCdt = dCdt / (100.*86400.)
 
     ! Optional group: if it is absent (ios < 0, end of file) keep the default.
     rewind(namelist_unit)
@@ -216,26 +216,24 @@ contains
   record = nrpf_sflx
 end subroutine read_nml_surf_flx
 
-subroutine check_correction_read(ios, msg, group, switch, on)  ![
-  ! Stop on a read error of a restoring-coefficient group; a missing group
-  ! (end of file) is an error only when its switch is on.
-  use, intrinsic :: iso_fortran_env, only: iostat_end
+subroutine check_restoring_rate(on, switch, rate_name, rate)  ![
+  ! A restoring rate is required when its switch is on: stop if it was not set,
+  ! otherwise convert it from cm/day to m/s.
   implicit none
-  integer(kind=4), intent(in) :: ios
-  character(len=*), intent(in) :: msg, group, switch
   logical, intent(in) :: on
+  character(len=*), intent(in) :: switch, rate_name
+  real, intent(inout) :: rate
   character(len=*), parameter :: sr_name = "read_nml_surf_flx"
 
-  if (ios == 0 .or. (ios == iostat_end .and. .not. on)) return
-  if (ios == iostat_end) then
+  if (.not. on) return
+  if (rate == rate_unset) then
     call error_log%raise_global(context=module_name//'/'//sr_name,&
-    &info=group//' section of the namelist file is required when '//switch//&
-    &' = .true. (SURF_FRC_SETTINGS)')
-  else
-    call error_log%raise_global(context=module_name//'/'//sr_name,&
-    &info='could not read '//group//' section of namelist file: '//trim(msg))
+    &info='SURFACE_RESTORING_SETTINGS '//switch//' = .true. needs '//rate_name//&
+    &', the restoring rate in cm/day, which is not set')
+    return
   end if
-end subroutine check_correction_read  !]
+  rate = rate / (100.*86400.)
+end subroutine check_restoring_rate  !]
 
 subroutine check_restoring_switches ![
   ! Stop on a restoring switch this build would ignore: only bulk_frc computes
@@ -245,12 +243,12 @@ subroutine check_restoring_switches ![
   character(len=*), parameter :: sr_name = "check_restoring_switches"
 
   if (.not. bulk_frc_on) then
-    if (sflx_corr)   call raise_switch('sflx_corr',   "surf_frc_type = 'bulk'")
-    if (qcorrection) call raise_switch('qcorrection', "surf_frc_type = 'bulk'")
-    if (cflx_corr)   call raise_switch('cflx_corr',   "surf_frc_type = 'bulk'")
+    if (restore_sss) call raise_switch('restore_sss', "surf_frc_type = 'bulk'")
+    if (restore_sst) call raise_switch('restore_sst', "surf_frc_type = 'bulk'")
+    if (restore_dic_alk) call raise_switch('restore_dic_alk', "surf_frc_type = 'bulk'")
   endif
-  if (sflx_corr .and. .not. salinity) call raise_switch('sflx_corr', 'salinity = .true. (PARAM_SETTINGS)')
-  if (cflx_corr .and. .not. use_marbl) call raise_switch('cflx_corr', &
+  if (restore_sss .and. .not. salinity) call raise_switch('restore_sss', 'salinity = .true. (PARAM_SETTINGS)')
+  if (restore_dic_alk .and. .not. use_marbl) call raise_switch('restore_dic_alk', &
   &'MARBL (use_marbl = .true. in MARBL_BIOGEOCHEMISTRY_SETTINGS, in a build made with make MARBL=yes)')
 
 contains
@@ -258,7 +256,7 @@ contains
   subroutine raise_switch(switch, needs)
     character(len=*), intent(in) :: switch, needs
     call error_log%raise_global(context=module_name//'/'//sr_name,&
-    &info='SURF_FRC_SETTINGS '//switch//' = .true. needs '//needs//&
+    &info='SURFACE_RESTORING_SETTINGS '//switch//' = .true. needs '//needs//&
     &'. Set '//switch//' = .false., or change surf_frc_type or the build.')
   end subroutine raise_switch
 
@@ -282,12 +280,12 @@ subroutine init_arrays_surf_flx ![
   allocate( stflx  (GLOBAL_2D_ARRAY,nt) ); stflx=init
   allocate( srflx  (GLOBAL_2D_ARRAY)    ); srflx=init
   allocate( swflx  (GLOBAL_2D_ARRAY)    ); swflx = 0
-  if (qcorrection) then
+  if (restore_sst) then
     allocate( sst(GLOBAL_2D_ARRAY)        ); sst=init
     allocate(nc_sst%vdata(GLOBAL_2D_ARRAY,2) )
   endif
 
-  if (sflx_corr) then
+  if (restore_sss) then
     allocate( sss(GLOBAL_2D_ARRAY)        ); sss=init
     allocate(nc_sss%vdata(GLOBAL_2D_ARRAY,2) )
 
@@ -309,7 +307,7 @@ subroutine init_arrays_surf_flx ![
     if (.not. bulk_frc_on .and. mynode == 0) write(*,'(/1x,A)') 'cdr_lite: no bulk winds, k_gas = 0 (no air-sea CO2 exchange)'
   endif
 
-  if (cflx_corr) then
+  if (restore_dic_alk) then
     allocate( sDIC(GLOBAL_2D_ARRAY)        ); sDIC=init
     allocate(nc_sDIC%vdata(GLOBAL_2D_ARRAY,2) )
     allocate( sALK(GLOBAL_2D_ARRAY)        ); sALK=init
@@ -324,9 +322,9 @@ subroutine init_arrays_surf_flx ![
   endif
 
   if (wrt_rstflx) then
-    if (qcorrection)   then; allocate( shflx_rst  (GLOBAL_2D_ARRAY) ); shflx_rst  =0._8; endif
-    if (sflx_corr)   then; allocate( ssflx_rst  (GLOBAL_2D_ARRAY) ); ssflx_rst  =0._8; endif
-    if (cflx_corr) then
+    if (restore_sst)   then; allocate( shflx_rst  (GLOBAL_2D_ARRAY) ); shflx_rst  =0._8; endif
+    if (restore_sss)   then; allocate( ssflx_rst  (GLOBAL_2D_ARRAY) ); ssflx_rst  =0._8; endif
+    if (restore_dic_alk) then
       allocate( dicflx_rst(GLOBAL_2D_ARRAY) ); dicflx_rst=0._8
       allocate( alkflx_rst(GLOBAL_2D_ARRAY) ); alkflx_rst=0._8
     endif
@@ -340,9 +338,9 @@ subroutine init_arrays_surf_flx ![
     allocate(stflx_avg(i0:i1,j0:j1,nt)); stflx_avg=0._8
     allocate(swflx_avg(i0:i1,j0:j1)); swflx_avg=0._8
     if (wrt_rstflx) then
-      if (qcorrection)   then; allocate(shflx_rst_avg(i0:i1,j0:j1)); shflx_rst_avg=0._8; endif
-      if (sflx_corr)   then; allocate(ssflx_rst_avg(i0:i1,j0:j1)); ssflx_rst_avg=0._8; endif
-      if (cflx_corr) then
+      if (restore_sst)   then; allocate(shflx_rst_avg(i0:i1,j0:j1)); shflx_rst_avg=0._8; endif
+      if (restore_sss)   then; allocate(ssflx_rst_avg(i0:i1,j0:j1)); ssflx_rst_avg=0._8; endif
+      if (restore_dic_alk) then
         allocate(dicflx_rst_avg(i0:i1,j0:j1)); dicflx_rst_avg=0._8
         allocate(alkflx_rst_avg(i0:i1,j0:j1)); alkflx_rst_avg=0._8
       endif
@@ -361,19 +359,19 @@ subroutine set_surf_field_corr ![
   pio_file_is_open = 0
 #endif
 
-  if (qcorrection) then
+  if (restore_sst) then
     ! Sea-surface temperature (SST) data
     call set_frc_data(nc_sst,sst,'r')
     call error_log%abort_check()
   endif
 
-  if (sflx_corr) then
+  if (restore_sss) then
     ! Sea-surface salinity (SSS) data
     call set_frc_data(nc_sss,sss,'r')
     call error_log%abort_check()
   endif
 
-  if (cflx_corr) then
+  if (restore_dic_alk) then
     ! Sea-surface DIC
     call set_frc_data(nc_sDIC,sDIC,'r')
     ! Sea-surface ALK
@@ -524,9 +522,9 @@ subroutine calc_sflx_avg  ![
     swflx_avg = swflx_avg*(1-coef)+swflx(i0:i1,j0:j1)*coef
   end if
   if (wrt_rstflx) then  ! surface restoring fluxes
-    if (qcorrection) shflx_rst_avg = shflx_rst_avg*(1-coef)+shflx_rst(i0:i1,j0:j1)*coef
-    if (sflx_corr) ssflx_rst_avg = ssflx_rst_avg*(1-coef)+ssflx_rst(i0:i1,j0:j1)*coef
-    if (cflx_corr) then
+    if (restore_sst) shflx_rst_avg = shflx_rst_avg*(1-coef)+shflx_rst(i0:i1,j0:j1)*coef
+    if (restore_sss) ssflx_rst_avg = ssflx_rst_avg*(1-coef)+ssflx_rst(i0:i1,j0:j1)*coef
+    if (restore_dic_alk) then
       dicflx_rst_avg = dicflx_rst_avg*(1-coef)+dicflx_rst(i0:i1,j0:j1)*coef
       alkflx_rst_avg = alkflx_rst_avg*(1-coef)+alkflx_rst(i0:i1,j0:j1)*coef
     endif
@@ -579,21 +577,21 @@ subroutine create_sflx_vars(ncid)  ![
     ierr = nf90_put_att(ncid,varid,'units','m/s')
   endif
   if (wrt_rstflx) then
-    if (qcorrection) then
+    if (restore_sst) then
       varid = nccreate(ncid,'shflx_rst',(/dn_xr,dn_yr,dn_tm/),&
       &(/ds_xr,ds_yr,0/))
       ierr = nf90_put_att(ncid,varid,'long_name',&
       &'Surface heat flux from SST restoring (included in shflx)')
       ierr = nf90_put_att(ncid,varid,'units','degC m/s')
     endif
-    if (sflx_corr) then
+    if (restore_sss) then
       varid = nccreate(ncid,'ssflx_rst',(/dn_xr,dn_yr,dn_tm/),&
       &(/ds_xr,ds_yr,0/))
       ierr = nf90_put_att(ncid,varid,'long_name',&
       &'Surface salinity flux from SSS restoring (equal to ssflx: SSS restoring replaces the salt flux)')
       ierr = nf90_put_att(ncid,varid,'units','PSU m/s')
     endif
-    if (cflx_corr) then
+    if (restore_dic_alk) then
       varid = nccreate(ncid,'dicflx_rst',(/dn_xr,dn_yr,dn_tm/),&
       &(/ds_xr,ds_yr,0/))
       ierr = nf90_put_att(ncid,varid,'long_name',&
@@ -671,9 +669,9 @@ subroutine wrt_sflux  ![
       endif
       if (wrt_rstflx) then
         pio_gtype = '2Drw'
-        if (qcorrection) call ncwrite(ncid,'shflx_rst',shflx_rst_avg(i0:i1,j0:j1),start,.true.)
-        if (sflx_corr) call ncwrite(ncid,'ssflx_rst',ssflx_rst_avg(i0:i1,j0:j1),start,.true.)
-        if (cflx_corr) then
+        if (restore_sst) call ncwrite(ncid,'shflx_rst',shflx_rst_avg(i0:i1,j0:j1),start,.true.)
+        if (restore_sss) call ncwrite(ncid,'ssflx_rst',ssflx_rst_avg(i0:i1,j0:j1),start,.true.)
+        if (restore_dic_alk) then
           call ncwrite(ncid,'dicflx_rst',dicflx_rst_avg(i0:i1,j0:j1),start,.true.)
           call ncwrite(ncid,'alkflx_rst',alkflx_rst_avg(i0:i1,j0:j1),start,.true.)
         endif
@@ -698,9 +696,9 @@ subroutine wrt_sflux  ![
       endif
       if (wrt_rstflx) then
         pio_gtype = '2Drw'
-        if (qcorrection) call ncwrite(ncid,'shflx_rst',shflx_rst(i0:i1,j0:j1),start,.true.)
-        if (sflx_corr) call ncwrite(ncid,'ssflx_rst',ssflx_rst(i0:i1,j0:j1),start,.true.)
-        if (cflx_corr) then
+        if (restore_sst) call ncwrite(ncid,'shflx_rst',shflx_rst(i0:i1,j0:j1),start,.true.)
+        if (restore_sss) call ncwrite(ncid,'ssflx_rst',ssflx_rst(i0:i1,j0:j1),start,.true.)
+        if (restore_dic_alk) then
           call ncwrite(ncid,'dicflx_rst',dicflx_rst(i0:i1,j0:j1),start,.true.)
           call ncwrite(ncid,'alkflx_rst',alkflx_rst(i0:i1,j0:j1),start,.true.)
         endif
@@ -745,9 +743,9 @@ subroutine wrt_sflux  ![
         call ncwrite(ncid,'swflx',swflx_avg(i0:i1,j0:j1),start)
       endif
       if (wrt_rstflx) then
-        if (qcorrection) call ncwrite(ncid,'shflx_rst',shflx_rst_avg,start)
-        if (sflx_corr) call ncwrite(ncid,'ssflx_rst',ssflx_rst_avg,start)
-        if (cflx_corr) then
+        if (restore_sst) call ncwrite(ncid,'shflx_rst',shflx_rst_avg,start)
+        if (restore_sss) call ncwrite(ncid,'ssflx_rst',ssflx_rst_avg,start)
+        if (restore_dic_alk) then
           call ncwrite(ncid,'dicflx_rst',dicflx_rst_avg,start)
           call ncwrite(ncid,'alkflx_rst',alkflx_rst_avg,start)
         endif
@@ -767,9 +765,9 @@ subroutine wrt_sflux  ![
         call ncwrite(ncid,'swflx',swflx(i0:i1,j0:j1),start)
       endif
       if (wrt_rstflx) then
-        if (qcorrection) call ncwrite(ncid,'shflx_rst',shflx_rst(i0:i1,j0:j1),start)
-        if (sflx_corr) call ncwrite(ncid,'ssflx_rst',ssflx_rst(i0:i1,j0:j1),start)
-        if (cflx_corr) then
+        if (restore_sst) call ncwrite(ncid,'shflx_rst',shflx_rst(i0:i1,j0:j1),start)
+        if (restore_sss) call ncwrite(ncid,'ssflx_rst',ssflx_rst(i0:i1,j0:j1),start)
+        if (restore_dic_alk) then
           call ncwrite(ncid,'dicflx_rst',dicflx_rst(i0:i1,j0:j1),start)
           call ncwrite(ncid,'alkflx_rst',alkflx_rst(i0:i1,j0:j1),start)
         endif

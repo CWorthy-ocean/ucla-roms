@@ -15,13 +15,17 @@ module bgc_forces
 !SDISTRIBUTE_RESHAPE  xCO2air(BLOCK_PATTERN,*) BLOCK_CLAUSE
 
 ! Which BGC surface forcing is read from the forcing files (dust and iron always are).
-! Set via the BGC_SETTINGS namelist; read in bgc_shared_vars::read_nml_bgc.
+! Namelist keys of MARBL_BIOGEOCHEMISTRY_SETTINGS; read in marbl_driver::read_nml_marbl.
   logical :: use_xco2air_forcing = .true.   ! xco2_air and xco2_air_alt; .false.: xco2air_default
   logical :: use_nox_forcing = .true.       ! nox; .false.: no NOx deposition
   logical :: use_nhy_forcing = .true.       ! nhy; .false.: no NHy deposition
 
 ! Atmospheric xCO2 [ppm] applied, to both carbonate systems, with use_xco2air_forcing = .false.
   real(kind=8) :: xco2air_default = 284.7   ! pre-industrial [micromol/mol]
+
+! The surface forcing files hold coarse fields that ROMS interpolates (the dust, iron, xCO2air,
+! NOx and NHy forcing); also a namelist key of MARBL_BIOGEOCHEMISTRY_SETTINGS
+  logical :: interp_bgc_frc = .false.
 
 ! NHY flux
 ! --- ----

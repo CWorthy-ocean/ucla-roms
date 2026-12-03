@@ -88,7 +88,7 @@ visc3d_mod.o : visc3d_mod.F90 set_global_definitions.h open_boundary_mod.o param
 boundary.o : boundary.F90 set_global_definitions.h param.o roms_read_write.o dimensions.o error_handling_mod.o pio_roms.o nhmg_settings_mod.o open_boundary_mod.o tracers.o
 settings_record_mod.o : settings_record_mod.F90
 cdr_frc.o : cdr_frc.F90 set_global_definitions.h namelist_open_mod.o roms_read_write.o scalars.o grid.o roms_mpi.o dimensions.o ocean_vars.o param.o tracers.o nc_read_write.o pio_roms.o marbl_driver.o vertical_remapping.o error_handling_mod.o
-bgc_shared_vars.o : bgc_shared_vars.F90 set_global_definitions.h namelist_open_mod.o error_handling_mod.o param.o roms_read_write.o bgc_forces.o tracers.o marbl_driver.o
+bgc_shared_vars.o : bgc_shared_vars.F90 set_global_definitions.h namelist_open_mod.o error_handling_mod.o param.o roms_read_write.o tracers.o marbl_driver.o
 numerics_settings_mod.o : numerics_settings_mod.F90 set_global_definitions.h namelist_open_mod.o error_handling_mod.o param.o
 zslice_output.o : zslice_output.F90 set_global_definitions.h namelist_open_mod.o grid.o param.o roms_mpi.o dimensions.o roms_read_write.o nc_read_write.o scalars.o ocean_vars.o tracers.o error_handling_mod.o pio_roms.o
 t3dbc_mod.o : t3dbc_mod.F90 set_global_definitions.h open_boundary_mod.o param.o tracers.o boundary.o dimensions.o grid.o ocean_vars.o scalars.o sponge_tune.o compute_auxiliary_bounds.h

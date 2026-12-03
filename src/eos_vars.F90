@@ -5,6 +5,8 @@ module eos_vars
 #include "set_global_definitions.h"
 
   use param, only: lm, mm
+  use scalars, only: rho0
+  use numerics_settings_mod, only: eos, nonlin_eos
   implicit none
 
 ! Tcoef, T0   Coefficients for linear Equation of State (eos = 'linear')
@@ -13,9 +15,12 @@ module eos_vars
   real(kind=8) Tcoef, T0
   real(kind=8) Scoef, S0     ! used only with salinity (PARAM_SETTINGS)
 
-  namelist /LIN_RHO_EOS_SETTINGS/ &
-  & Scoef, S0,&
-  &Tcoef, T0
+  ! "not set" marker of the EOS_SETTINGS keys that have no default
+  real(kind=8), parameter :: unset = -9.99e33_8
+
+  ! EOS_SETTINGS (required): eos and nonlin_eos are declared in numerics_settings_mod,
+  ! rho0 in scalars
+  namelist /EOS_SETTINGS/ eos, rho0, Tcoef, T0, Scoef, S0
 
   ! Secant bulk modulus of pure water at 0 C and the surface [bar] (K00 in
   ! rho_eos). With eos = 'nonlinear', rho_eos stores density minus the depth-only
@@ -34,44 +39,69 @@ module eos_vars
   real(kind=8),allocatable,dimension(:,:,:) :: idRz
   character(len=8) :: module_name = "eos_vars"
 
-  public :: read_nml_lin_rho_eos
+  public :: read_nml_eos
 
 contains
 
 !----------------------------------------------------------------------
-  subroutine read_nml_lin_rho_eos(needed)
-    ! Read the LIN_RHO_EOS_SETTINGS section of the namelist file. It is read whenever present,
-    ! so a misspelled key is caught with eos = 'nonlinear'; it is required only with
-    ! eos = 'linear' (NUMERICS_SETTINGS), `needed`.
+  subroutine read_nml_eos
+    ! Read the required EOS_SETTINGS section of the namelist file: eos, the Boussinesq
+    ! reference density rho0 (no default) and, with eos = 'linear', the coefficients
+    ! Tcoef and T0 and, with salinity (PARAM_SETTINGS), Scoef and S0 (no defaults).
     use, intrinsic :: iso_fortran_env, only: iostat_end
     use error_handling_mod, only: error_log
-    use namelist_open_mod, only: open_namelist_file
-    logical, intent(in) :: needed
+    use namelist_open_mod, only: open_namelist_file, check_required_nml
+    use param, only: mynode, salinity
     integer(kind=4) ::  namelist_unit, ios
-    character(len=21) :: sr_name = "read_nml_lin_rho_eos"
+    character(len=*), parameter :: sr_name = "read_nml_eos"
     character(len=512) :: msg = ""
-    ! Read namelist
+
+    rho0 = unset
+    Tcoef = unset; T0 = unset; Scoef = unset; S0 = unset
     call open_namelist_file(namelist_unit)
     rewind(namelist_unit)
-
-    read (unit=namelist_unit, nml=LIN_RHO_EOS_SETTINGS, iostat=ios, iomsg=msg)
-
-    if (ios == iostat_end) then
-      if (needed) call error_log%raise_global(&
-      &context = module_name//'/'//sr_name,&
-      &info="eos = 'linear' (NUMERICS_SETTINGS) needs the LIN_RHO_EOS_SETTINGS"&
-      &//" section of the namelist file, which is missing"&
-      &)
-    else if (ios /= 0) then
-      call error_log%raise_global(&
-      &context = module_name//'/'//sr_name,&
-      &info='could not read LIN_RHO_EOS_SETTINGS'&
-      &//' section of namelist file: '&
-      &//trim(msg)&
-      &)
-    end if
+    read (unit=namelist_unit, nml=EOS_SETTINGS, iostat=ios, iomsg=msg)
     close(namelist_unit)
-  end subroutine read_nml_lin_rho_eos
+    call check_required_nml(ios, msg, 'EOS_SETTINGS', module_name//'/'//sr_name)
+    if (ios /= 0) return
+
+    if (rho0 == unset) call missing('rho0', 'the Boussinesq reference density [kg/m^3]')
+    select case (trim(eos))
+    case ('nonlinear')
+      nonlin_eos = .true.
+    case ('linear')
+      nonlin_eos = .false.
+      if (Tcoef == unset) call missing('Tcoef', "needed with eos = 'linear'")
+      if (T0 == unset) call missing('T0', "needed with eos = 'linear'")
+      if (salinity) then
+        if (Scoef == unset) call missing('Scoef', "needed with eos = 'linear' and salinity = .true.")
+        if (S0 == unset) call missing('S0', "needed with eos = 'linear' and salinity = .true.")
+      end if
+    case default
+      call error_log%raise_global(context=module_name//'/'//sr_name,&
+      &info="EOS_SETTINGS eos = '"//trim(eos)//"' is not a choice: use 'nonlinear' or 'linear'")
+      return
+    end select
+    ! the coefficients are not used with the nonlinear equation of state (or without salinity)
+    if (Tcoef == unset) Tcoef = 0._8
+    if (T0 == unset) T0 = 0._8
+    if (Scoef == unset) Scoef = 0._8
+    if (S0 == unset) S0 = 0._8
+
+    if (mynode == 0) then
+      write(*,'(/1x,3A)') "EOS_SETTINGS: eos = '", trim(eos), "'"
+      write(*,'(7x,A,F10.4,2x,A)') 'rho0 =', rho0, 'Boussinesq reference density [kg/m^3].'
+    end if
+
+  contains
+
+    subroutine missing(key, what)
+      character(len=*), intent(in) :: key, what
+      call error_log%raise_global(context=module_name//'/'//sr_name,&
+      &info='EOS_SETTINGS '//key//' is not set ('//what//'). Add it to the EOS_SETTINGS section.')
+    end subroutine missing
+
+  end subroutine read_nml_eos
 
   subroutine init_arrays_eos_vars  ![
     use scalars, only: nz, init

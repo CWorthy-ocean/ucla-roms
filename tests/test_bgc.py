@@ -46,9 +46,9 @@ def _marbl_nml(input_dir) -> dict:
     nml["TIDAL_FRC_SETTINGS"].update({"pot_tides": True, "ntides": 2})
     nml["PARAM_SETTINGS"]["nt_bgc"] = 32
     nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["use_marbl"] = True
-    nml["SURF_FRC_SETTINGS"].update({"sflx_corr": True, "cflx_corr": True})
-    nml["SSS_CORRECTION"] = {"dSSSdt": 7.777}
-    nml["DIC_ALK_CORRECTION"] = {"dCdt": 7.777}
+    nml["SURFACE_RESTORING_SETTINGS"] = {
+        "restore_sss": True, "dSSSdt": 7.777, "restore_dic_alk": True, "dCdt": 7.777,
+    }
     nml["FORCING_FILES"] = {
         "frcfiles": [
             str(input_dir / "example_input_boundary_forcing.nc"),
@@ -85,15 +85,13 @@ def test_bgc_real_marbl(tmp_path, marbl_conf, input_dir, reference_results):
     )
 
 
-@pytest.mark.parametrize(("group", "switch"), [
-    ("SSS_CORRECTION", "sflx_corr"), ("DIC_ALK_CORRECTION", "cflx_corr"),
-])
-def test_missing_restoring_coefficient_rejected(tmp_path, marbl_conf, input_dir, group, switch):
-    """A restoring term that is on needs its coefficient group."""
+@pytest.mark.parametrize(("rate", "switch"), [("dSSSdt", "restore_sss"), ("dCdt", "restore_dic_alk")])
+def test_missing_restoring_coefficient_rejected(tmp_path, marbl_conf, input_dir, rate, switch):
+    """A restoring term that is on needs its rate."""
     nml = _marbl_nml(input_dir)
-    del nml[group]
+    del nml["SURFACE_RESTORING_SETTINGS"][rate]
     assert_run_rejected(marbl_conf, nml, tmp_path, [
-        f"could not read {group} section of namelist file (needed by {switch} = .true.)",
+        f"SURFACE_RESTORING_SETTINGS {switch} = .true. needs {rate}",
     ], label=switch)
 
 
@@ -257,7 +255,7 @@ class TestSurfaceForcingSwitches:
         name, switch = SURFACE_FORCING[var]
         nml = _marbl_nml(input_dir)
         for key in ("use_xco2air_forcing", "use_nox_forcing", "use_nhy_forcing"):
-            del nml["BGC_SETTINGS"][key]
+            del nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"][key]
         _forcing_without(nml, input_dir, tmp_path, name, {var})
         assert_run_rejected(
             marbl_conf, nml, tmp_path,
@@ -270,12 +268,12 @@ class TestSurfaceForcingSwitches:
         matter whether they hold xco2, and the value does."""
         nml = _marbl_nml(input_dir)
         on = _bgc_state(marbl_conf, nml, tmp_path / "on")
-        nml["BGC_SETTINGS"]["use_xco2air_forcing"] = False
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["use_xco2air_forcing"] = False
         off = _bgc_state(marbl_conf, nml, tmp_path / "off")
         files = nml["FORCING_FILES"]["frcfiles"]
         files.remove(str(input_dir / "example_input_co2_surface_forcing.nc"))
         assert _bgc_state(marbl_conf, nml, tmp_path / "nofile") == off
-        nml["BGC_SETTINGS"]["xco2air_default"] = 400.0
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["xco2air_default"] = 400.0
         other = _bgc_state(marbl_conf, nml, tmp_path / "other")
         for a, b in ((on, off), (on, other), (off, other)):
             assert a["DIC"] != b["DIC"] and a["DIC_ALT_CO2"] != b["DIC_ALT_CO2"]
@@ -286,9 +284,9 @@ class TestSurfaceForcingSwitches:
         name, switch = SURFACE_FORCING[var]
         nml = _marbl_nml(input_dir)
         on = _bgc_state(marbl_conf, nml, tmp_path / "on")
-        nml["BGC_SETTINGS"][switch] = False
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"][switch] = False
         off = _bgc_state(marbl_conf, nml, tmp_path / "off")
-        nml["BGC_SETTINGS"][switch] = True
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"][switch] = True
         _forcing_without(nml, input_dir, tmp_path, name, {var}, zero=True)
         assert _bgc_state(marbl_conf, nml, tmp_path / "zero") == off
         tracer = {"nox": "NO3", "nhy": "NH4"}[var]
@@ -439,7 +437,7 @@ def rstflx_runs(tmp_path_factory, marbl_conf, input_dir) -> dict:
 
 
 class TestRestoringFluxOutput:
-    """``wrt_rstflx`` on the realistic MARBL case (``sflx_corr`` and ``cflx_corr``).
+    """``wrt_rstflx`` on the realistic MARBL case (``restore_sss`` and ``restore_dic_alk``).
 
     Output record ``k`` of the surface-flux and forcing files is step ``k + 1``
     (time ``k + 1`` steps), BGC record ``k`` is the state after ``k`` steps.
@@ -497,7 +495,7 @@ class TestRestoringFluxOutput:
         with xr.open_dataset(input_dir / "example_input_restoring_dic_alk.nc",
                              decode_times=False) as ds:
             ftimes, fvalues = ds[f"{sname}_time"].values, ds[sname].values.astype(np.float64)
-        dcdt = _rstflx_nml(input_dir)["DIC_ALK_CORRECTION"]["dCdt"] / (100 * 86400)  # m/s
+        dcdt = _rstflx_nml(input_dir)["SURFACE_RESTORING_SETTINGS"]["dCdt"] / (100 * 86400)  # m/s
 
         assert wet.any() and not got[:, ~wet].any()
         for n in range(1, got.shape[0]):  # step n + 1 starts from the state of record n

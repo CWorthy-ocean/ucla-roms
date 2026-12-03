@@ -15,7 +15,7 @@ module roms_read_write
   &nf90_get_var, nf90_clobber, nf90_64bit_data, nf90_max_name, nf90_inquire
   use scalars, only: time, dt, sec2day, tdays, akt_bak, akv_bak
   use nc_read_write, only: nccreate, ncread
-  use open_boundary_mod, only: ubind_used
+  use open_boundary_mod, only: ubind_used, ubind
   use dimensions, only:&
   &bf, nx, ny, gnx, gny, i0, i1, j0, j1,&
   &eta_rho, xi_rho, xi_u, eta_v,&
@@ -2827,7 +2827,6 @@ contains
   subroutine put_global_atts (ncid, ierr)  ![
 
     use scalars, only:&
-    &ubind,&
     &use_boundary_sponge, v_sponge, v_sponge_trc,&
     &dtfast, gamma2, ndtfast, ntimes, rdrg, rdrg2,&
     &rho0, tnu2, visc2, zob, lmd_mixing
