@@ -403,8 +403,8 @@ module sl_adv_mod
   ! e^n + rho E; rho E (velocities, with halos)
   real(kind=8), allocatable, dimension(:,:,:) :: sl_ut, sl_vt, sl_ue, sl_ve, sl_uw, sl_vw, sl_ur, sl_vr
   ! per cell: the blended horizontal advective rate (ru units), the blended
-  ! and the stock transport divergences [m3/s]
-  real(kind=8), allocatable, dimension(:,:,:) :: sl_rhu, sl_rhv, sl_dvu, sl_dvv, sl_dsu, sl_dsv
+  ! transport divergence [m3/s]; per u cell the stock one too (sl_diag only)
+  real(kind=8), allocatable, dimension(:,:,:) :: sl_rhu, sl_rhv, sl_dvu, sl_dvv, sl_dsu
   ! the points' trajectory-Coriolis weights; the new carry (pg units); the
   ! Coriolis sweeps' work
   real(kind=8), allocatable, dimension(:,:,:) :: sl_wcu, sl_wcv, sl_eun, sl_evn, sl_zu, sl_zv, sl_r0u, sl_r0v
@@ -4013,7 +4013,7 @@ contains
     allocate(sl_ut(GLOBAL_2D_ARRAY,nz), sl_vt(GLOBAL_2D_ARRAY,nz), sl_ue(GLOBAL_2D_ARRAY,nz), sl_ve(GLOBAL_2D_ARRAY,nz))
     allocate(sl_uw(GLOBAL_2D_ARRAY,nz), sl_vw(GLOBAL_2D_ARRAY,nz), sl_ur(GLOBAL_2D_ARRAY,nz), sl_vr(GLOBAL_2D_ARRAY,nz))
     allocate(sl_rhu(GLOBAL_2D_ARRAY,nz), sl_rhv(GLOBAL_2D_ARRAY,nz), sl_dvu(GLOBAL_2D_ARRAY,nz), sl_dvv(GLOBAL_2D_ARRAY,nz))
-    allocate(sl_dsu(GLOBAL_2D_ARRAY,nz), sl_dsv(GLOBAL_2D_ARRAY,nz))
+    allocate(sl_dsu(GLOBAL_2D_ARRAY,nz))
     allocate(sl_wcu(GLOBAL_2D_ARRAY,nz), sl_wcv(GLOBAL_2D_ARRAY,nz), sl_eun(GLOBAL_2D_ARRAY,nz), sl_evn(GLOBAL_2D_ARRAY,nz))
     allocate(sl_zu(GLOBAL_2D_ARRAY,nz), sl_zv(GLOBAL_2D_ARRAY,nz), sl_r0u(GLOBAL_2D_ARRAY,nz), sl_r0v(GLOBAL_2D_ARRAY,nz))
     allocate(sl_dfu(GLOBAL_2D_ARRAY), sl_dfv(GLOBAL_2D_ARRAY))
@@ -4022,7 +4022,7 @@ contains
     mwux = 0._8 ; mwuy = 0._8 ; mwvx = 0._8 ; mwvy = 0._8
     mvux = 0._8 ; mvuy = 0._8 ; mvvx = 0._8 ; mvvy = 0._8 ; mvolu = 1._8 ; mvolv = 1._8
     sl_ut = 0._8 ; sl_vt = 0._8 ; sl_ue = 0._8 ; sl_ve = 0._8 ; sl_uw = 0._8 ; sl_vw = 0._8 ; sl_ur = 0._8 ; sl_vr = 0._8
-    sl_rhu = 0._8 ; sl_rhv = 0._8 ; sl_dvu = 0._8 ; sl_dvv = 0._8 ; sl_dsu = 0._8 ; sl_dsv = 0._8
+    sl_rhu = 0._8 ; sl_rhv = 0._8 ; sl_dvu = 0._8 ; sl_dvv = 0._8 ; sl_dsu = 0._8
     sl_wcu = 0._8 ; sl_wcv = 0._8 ; sl_eun = 0._8 ; sl_evn = 0._8 ; sl_zu = 0._8 ; sl_zv = 0._8
     sl_r0u = 0._8 ; sl_r0v = 0._8 ; sl_dfu = 0._8 ; sl_dfv = 0._8
     sl_levhm = .false. ; sl_msubm = 1
@@ -5670,11 +5670,13 @@ contains
     ! u* (compute_horiz_rhs_uv_terms.h; ru units): on the hot faces the blend
     ! (1 - w) F_stock + w F_swept(u~)/dt (msweep2: the swept volumes dt (U^n +
     ! U*)/2), added to ru, rv as the change of the flux divergence; per cell
-    ! the blended advective rate and the blended and stock transport
-    ! divergences (the hot columns' pseudo-density); the horizontal part of
+    ! the blended advective rate and the blended transport divergence (the
+    ! hot columns' pseudo-density); the horizontal part of
     ! the new carry (the swept fluxes of e^n weighted by w, pg units). Per
     ! grid the departure field and e^n are swept in one call of msweep2, which
-    ! shares each pass's coefficients and makes one exchange a pass for both
+    ! shares each pass's coefficients and makes one exchange a pass for both.
+    ! The u cells' stock transport divergence sl_dsu is stored only with
+    ! sl_diag: its one reader is the statistic of sl_uv_vcol that SL_MDIAG prints
     !DIR$ ATTRIBUTES NOINLINE :: sl_uv_hflux
     use dimensions, only: nz, inode, jnode
     use param, only: np_xi, np_eta
@@ -5734,13 +5736,22 @@ contains
         end do
       end do
     end if
-    do j = gu%j0, gu%j1
-      do i = gu%i0, gu%i1
-        sl_rhu(i,j,k) = -(UFx(i,j)+dfx(i+1,j)-UFx(i-1,j)-dfx(i,j) + UFe(i,j+1)+dfy(i,j+1)-UFe(i,j)-dfy(i,j))
-        sl_dvu(i,j,k) = gx(i+1,j)-gx(i,j)+gy(i,j+1)-gy(i,j)
-        sl_dsu(i,j,k) = tx(i+1,j)-tx(i,j)+ty(i,j+1)-ty(i,j)
+    if (sl_diag == 0) then
+      do j = gu%j0, gu%j1
+        do i = gu%i0, gu%i1
+          sl_rhu(i,j,k) = -(UFx(i,j)+dfx(i+1,j)-UFx(i-1,j)-dfx(i,j) + UFe(i,j+1)+dfy(i,j+1)-UFe(i,j)-dfy(i,j))
+          sl_dvu(i,j,k) = gx(i+1,j)-gx(i,j)+gy(i,j+1)-gy(i,j)
+        end do
       end do
-    end do
+    else
+      do j = gu%j0, gu%j1
+        do i = gu%i0, gu%i1
+          sl_rhu(i,j,k) = -(UFx(i,j)+dfx(i+1,j)-UFx(i-1,j)-dfx(i,j) + UFe(i,j+1)+dfy(i,j+1)-UFe(i,j)-dfy(i,j))
+          sl_dvu(i,j,k) = gx(i+1,j)-gx(i,j)+gy(i,j+1)-gy(i,j)
+          sl_dsu(i,j,k) = tx(i+1,j)-tx(i,j)+ty(i,j+1)-ty(i,j)
+        end do
+      end do
+    end if
     ! ---- v: VFx(i,j) is the x-face west of v(i,j) (psi(i,j)), VFe(i,j) the y-face north of it (rho(i,j))
     call sl_stock_tr(2, k, tx, ty, istr, iend, jstr, jend)
     dfx = 0._8 ; dfy = 0._8 ; gx = tx ; gy = ty
@@ -5786,7 +5797,6 @@ contains
       do i = gv%i0, gv%i1
         sl_rhv(i,j,k) = -(VFx(i+1,j)+dfx(i+1,j)-VFx(i,j)-dfx(i,j) + VFe(i,j)+dfy(i,j+1)-VFe(i,j-1)-dfy(i,j))
         sl_dvv(i,j,k) = gx(i+1,j)-gx(i,j)+gy(i,j+1)-gy(i,j)
-        sl_dsv(i,j,k) = tx(i+1,j)-tx(i,j)+ty(i,j+1)-ty(i,j)
       end do
     end do
     call reg_toc(rg_sl_mhflux)
@@ -5910,6 +5920,7 @@ contains
         def = qu + dtpp*sl_dvu(i,j,k)/hzc(k) - 0.5_8*(qr0+qr1)
         if (sl_mvol == 1 .and. wmx(k) > 0._8) ru(i,j,k) = ru(i,j,k) + x(k)*hzc(k)*dlim(def)/dtpp
         if (sl_vstat > 0) then       ! the residual the term cancels (stock and blended transports; every level)
+          ! sl_dsu holds the stock divergence only with sl_diag (sl_uv_hflux), which is when dm_def is printed
           dm_def(1) = max(dm_def(1), abs(qu + dtpp*sl_dsu(i,j,k)/hzc(k) - 0.5_8*(qr0+qr1)))
           dm_def(2) = max(dm_def(2), abs(def))
         end if
