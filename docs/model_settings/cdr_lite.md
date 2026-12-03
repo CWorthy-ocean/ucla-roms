@@ -2,7 +2,7 @@
 
 CDR-LiTE (CDR Linearized Tracer Estimation) follows a carbon dioxide removal (CDR) intervention with a few passive tracers instead of a full biogeochemical model. It is this model's implementation of the CDR tracer method of {cite:t}`loose2026`, who describe the method and test it against explicit calculations. The namelist and the output files spell it `CDR_LITE`.
 
-Use it when you want the CO2 uptake an intervention causes and do not need its effect on the rest of the biogeochemistry. One run can carry many interventions, each with its own tracers, and the run does not need MARBL.
+Use it when you want the CO2 uptake an intervention causes and do not need its effect on the rest of the biogeochemistry. One run can carry many interventions, each with its own tracers. MARBL is needed only once, in a control run that supplies the carbonate sensitivities.
 
 ## The tracers
 
@@ -24,7 +24,7 @@ $$
 - $F$ is the flux into the ocean.
 - $\mathrm{DIC}'$ and $\mathrm{ALK}'$ are the surface values of the DIC tracer and of its paired alkalinity tracer. A DOR tracer has no pair, so $\mathrm{ALK}' = 0$.
 - $k$ is the gas transfer velocity, from the wind speed and the surface temperature. It is zero where the surface is colder than -1.8 °C, which the model takes to be ice-covered.
-- $\beta = \partial \mathrm{DIC} / \partial \mathrm{CO_2}$ and $\eta = \partial \mathrm{DIC} / \partial \mathrm{ALK}$ are the carbonate sensitivities of the surface water without the intervention.
+- $\beta = \partial \mathrm{DIC} / \partial \mathrm{CO_2}$ at constant alkalinity and $\eta = \partial \mathrm{DIC} / \partial \mathrm{ALK}$ at constant dissolved CO2 are the carbonate sensitivities of the surface water without the intervention.
 
 The alkalinity tracer has no surface flux. An OAE pair therefore takes up CO2 wherever its surface DIC tracer is below $\eta \, \mathrm{ALK}'$, and a DOR tracer wherever it is below zero.
 
@@ -32,13 +32,13 @@ The alkalinity tracer has no surface flux. An OAE pair therefore takes up CO2 wh
 
 `cdr_online_carbonate_sensitivity` in [`CDR_LITE_SETTINGS`](runtime_settings.md#cdr_lite_settings) chooses between two sources.
 
-**From files (the default).** Run the domain once with MARBL and have it write the sensitivities with [`CDR_GAS_EXCH_OUTPUT_SETTINGS`](runtime_settings.md#cdr_gas_exch_output_settings). Then list its `_cdrgas` files in the `frcfiles` of the CDR-LiTE run, which needs no MARBL. One such baseline serves any number of CDR-LiTE runs over the same period. A build without PIO writes the files one per MPI rank: join them with `ncjoin` first, and then treat them like any other forcing file.
+**From files (the default).** Run the domain once with MARBL, the control run, and have it write the sensitivities with [`CDR_GAS_EXCH_OUTPUT_SETTINGS`](runtime_settings.md#cdr_gas_exch_output_settings). Then list its `_cdrgas` files in the `frcfiles` of the CDR-LiTE run, which needs no MARBL. The control run must cover the whole period of the CDR-LiTE run and use the same physical forcing; one control run serves any number of CDR-LiTE runs. A build without PIO writes the files one per MPI rank: join them with `ncjoin` first, and then treat them like any other forcing file.
 
 **Online.** A run with MARBL can carry CDR-LiTE tracers and compute the sensitivities every step from its `ALT_CO2` carbon system, which the CDR forcing never touches. Use this to compare CDR-LiTE with MARBL's own answer in one run. [`CDR_LITE_SETTINGS`](runtime_settings.md#cdr_lite_settings) gives the condition on the atmospheric CO2 forcing.
 
 ## Setting up a run
 
-The baseline run with MARBL writes the sensitivities, here as daily averages:
+The control run with MARBL writes the sensitivities, here as daily averages:
 
 ```fortran
 &CDR_GAS_EXCH_OUTPUT_SETTINGS
@@ -80,10 +80,14 @@ wrt_gas_exchange = .true.
 /
 ```
 
-Each group above shows only the lines that CDR-LiTE needs; keep the rest of your namelist as it is. The `_cdrgas` file is named for the baseline's `output_root_name` and the time of its first record. [roms-tools](https://roms-tools.readthedocs.io) writes the release file: a release with `tracer_set="cdr_lite"` is given the next free tracer, or pair of tracers. [C-Star](https://c-star.readthedocs.io) sets up both runs for you.
+Each group above shows only the lines that CDR-LiTE needs; keep the rest of your namelist as it is. The `_cdrgas` file is named for the control run's `output_root_name` and the time of its first record. [roms-tools](https://roms-tools.readthedocs.io) writes the release file: a release with `tracer_set="cdr_lite"` is given the next free tracer, or pair of tracers. [C-Star](https://c-star.readthedocs.io) sets up both runs for you.
 
-The run writes `_cdrtrc` files with the tracers and, with `wrt_gas_exchange`, the flux `FG_CDR_*_DIC` into each DIC tracer. That flux, summed over area and time, is the CO2 uptake the intervention has caused.
+The run writes `_cdrtrc` files with the tracers and, with `wrt_gas_exchange`, the flux `FG_CDR_*_DIC` into each DIC tracer. That flux, summed over area and time, is the CO2 uptake the intervention has caused; divided by the alkalinity added (OAE) or the DIC removed (DOR), it is the CDR efficiency. Adding the tracers to the DIC and alkalinity of the control run gives the carbonate state with the intervention, from which a carbonate solver such as PyCO2SYS gives pH.
 
 ## How accurate it is
 
-The linearization holds for small anomalies, so the error grows with the size of the intervention. {cite:t}`loose2026` compare the method with explicit MARBL calculations in a 12 km ROMS configuration. The error in CDR efficiency is mostly positive, is largest shortly after the release, and falls below 1% within a few years. Its peak stays below 1% for interventions of plausible size and reaches 2 to 8% for extreme ones. Larger local errors appear only where an extreme intervention collects in a semi-enclosed passage.
+{cite:t}`loose2026` compare the method with explicit MARBL calculations in a 12 km ROMS configuration of the Pacific. CDR-LiTE overestimates the CDR efficiency, because it does not see the change that the intervention itself makes to $\beta$ and $\eta$. The error is largest in the weeks after a release and was below 1% by the end of their two-year runs. Its peak stayed below 1% for releases of plausible size and reached 2 to 8% for deliberately extreme ones.
+
+Those figures are for daily sensitivities from a control run of the same configuration. Monthly averages did as well. A time mean, or sensitivities from another model or an observational product, gave much larger errors.
+
+Local values are less reliable than the total. Where an extreme release accumulated in a narrow coastal passage, the DIC tracer was too large by up to a factor of two, and a pH computed from it is off accordingly. The releases in the paper are spread over large areas: concentrated point releases, and feedbacks of the intervention on the biogeochemistry, are not covered.
