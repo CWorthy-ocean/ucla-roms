@@ -74,7 +74,8 @@ contains
   use surf_flux, only: stflx, srflx
   use tracers, only: t, itands, wrt_t_dia, exchange_tracers
   use advection, only: t_vadv_pre, t_vadv_cor
-  use tracer_adv_mod, only: split_flux, fx3, fe3, scheme, SCHEME_DEFAULT, SCHEME_HSIMT, any_hsimt, any_mpdata
+  use tracer_adv_mod, only: split_flux, split_slot, fx3, fe3, scheme, SCHEME_DEFAULT, SCHEME_HSIMT,&
+  &any_hsimt, any_mpdata
   use tracer_adv_schemes_mod, only: prepare_schemes_step, hsimt_hflux, upstream_hflux,&
   &apply_split_corrector
 #ifdef MARBL
@@ -240,16 +241,16 @@ contains
 # endif
 
       if (split_flux(itrc)) then
-        ! Split-flux tracer: keep the final horizontal fluxes of this level for
-        ! the 3-D update after the loop (see below)
+        ! Split-flux tracer: keep the final horizontal fluxes of this level in
+        ! the tracer's batch slot for the 3-D update (see below)
         do j=jstr,jend
           do i=istr,iend+1
-            fx3(i,j,k)=FX(i,j)
+            fx3(i,j,k,split_slot(itrc))=FX(i,j)
           enddo
         enddo
         do j=jstr,jend+1
           do i=istr,iend
-            fe3(i,j,k)=FE(i,j)
+            fe3(i,j,k,split_slot(itrc))=FE(i,j)
           enddo
         enddo
       else
@@ -964,12 +965,13 @@ contains
 #endif
 
 ! Split-flux tracers (tracer_adv_mod): the horizontal fluxes were stored above
-! instead of applied. Right here, per tracer because fx3, fe3, fc3 hold one
-! tracer at a time: vertical fluxes, optional limiter, then both divergences
-! (see apply_split_corrector). The vertical fluxes are then not applied in the
-! row loop below. The cost scales with the number of split tracers. The work
-! is in a separate routine so that this loop, and with it the arithmetic of
-! the default tracers, compiles exactly as without split tracers.
+! instead of applied, in the tracer's batch slot. The tracer joins the current
+! batch; after the batch's last tracer the batch is finished: vertical fluxes,
+! optional limiter, then the divergences (see apply_split_corrector). The
+! vertical fluxes are then not applied in the row loop below. The cost scales
+! with the number of split tracers. The work is in a separate routine so that
+! this loop, and with it the arithmetic of the default tracers, compiles
+! exactly as without split tracers.
   if (split_flux(itrc)) call apply_split_corrector(itrc, istr, iend, jstr, jend, FC)
 
 enddo     !<-- itrc (horizontal advection and sources)

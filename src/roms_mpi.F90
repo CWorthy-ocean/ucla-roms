@@ -72,7 +72,7 @@ module roms_mpi
     module procedure &
     &exchange_2,exchange_22,exchange_222,exchange_2222&
     &,exchange_3,exchange_33,exchange_333,exchange_3333&
-    &,exchange_32,exchange_332
+    &,exchange_32,exchange_332,exchange_3_slabs
     ! etc, etc
   end interface exchange_xxx
 
@@ -868,6 +868,45 @@ contains
     call unpack_2dvar(C)
 
   end subroutine exchange_332 !]
+!--------------------------------------------------------
+  subroutine exchange_3_slabs(A,slabs,exch_bf,do_corn) ![
+    ! The 3D slabs A(:,:,:,slabs(m)) of a 4D array in one exchange, to
+    ! cut the number of messages when many fields need the same halo
+    ! (e.g. one field per tracer). The buffers grow as needed.
+    implicit none
+
+    !input/output
+    real(kind=8),intent(inout),dimension(:,:,:,:) :: A
+    integer(kind=4),intent(in) :: slabs(:)
+    integer(kind=4),optional :: exch_bf  ! amount of data to exchange: exch_bf <= bf
+    logical,optional :: do_corn
+
+    !local
+    integer(kind=4) :: m
+
+    if (size(slabs) == 0) return
+    if (.not.init_buffer_done) call init_mpi_buffers
+
+    bl = bf
+    hl = bf
+    if (present(exch_bf)) hl = exch_bf
+
+    do_corners = .true.
+    if (present(do_corn)) do_corners = do_corn
+
+    call reset_buffer_sizes
+    do m = 1, size(slabs)
+      call pack_3dvar(A(:,:,:,slabs(m)))
+    enddo
+
+    call mpi_buffer_exchange
+
+    call reset_buffer_sizes
+    do m = 1, size(slabs)
+      call unpack_3dvar(A(:,:,:,slabs(m)))
+    enddo
+
+  end subroutine exchange_3_slabs !]
 !--------------------------------------------------------
   subroutine reset_buffer_sizes ![
     ! reset the current size of the mpi buffers

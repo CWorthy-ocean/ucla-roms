@@ -11,7 +11,7 @@ prsgrd_mod.o : prsgrd_mod.F90 cppdefs.opt param.o private_scratch.o grid.o tides
 private_scratch.o : private_scratch.F90 cppdefs.opt param.o scalars.o
 advection.o : advection.F90 cppdefs.opt dimensions.o ocean_vars.o tracers.o scalars.o param.o
 tracer_adv_mod.o : tracer_adv_mod.F90 cppdefs.opt namelist_open_mod.o error_handling_mod.o scalars.o tracers.o param.o dimensions.o grid.o roms_mpi.o
-tracer_adv_schemes_mod.o : tracer_adv_schemes_mod.F90 cppdefs.opt dimensions.o param.o grid.o ocean_vars.o scalars.o tracers.o roms_mpi.o tracer_adv_mod.o advection.o
+tracer_adv_schemes_mod.o : tracer_adv_schemes_mod.F90 cppdefs.opt mpdata_hot.h dimensions.o param.o grid.o ocean_vars.o scalars.o tracers.o roms_mpi.o tracer_adv_mod.o advection.o
 strings.o : strings.F90
 setup_grid_mod.o : setup_grid_mod.F90 cppdefs.opt param.o compute_tile_bounds.h grid.o scalars.o dimensions.o roms_mpi.o compute_auxiliary_bounds.h private_scratch.o comm_vars.o
 cppdefs.o : cppdefs.opt set_global_definitions.h

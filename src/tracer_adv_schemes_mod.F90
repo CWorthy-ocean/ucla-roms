@@ -62,10 +62,16 @@ module tracer_adv_schemes_mod
   !
   ! Halo exchanges per step: HSIMT none (t(nstp) and the transports are
   ! valid on entry in a halo of 2; hzx uses Wi, valid there as well).
-  ! MPDATA: mpdata_iters exchanges of the intermediate field (width 2, with
-  ! corners) plus, between passes, mpdata_iters-1 exchanges of the three
-  ! antidiffusive velocities. All cost per tracer, so it scales with the
-  ! number of MPDATA tracers. Scratch is tile sized and allocated once.
+  ! MPDATA: one exchange of the intermediate fields per batch of split
+  ! tracers (width 2, with corners; see tracer_adv_mod for the batches) and,
+  ! with mpdata_iters > 1, per tracer and pass, one of the intermediate field
+  ! and one of the three antidiffusive velocities. Scratch is tile sized and
+  ! allocated once; the intermediate field has one slab per batch slot.
+  !
+  ! mpdata_plain: the antidiffusive velocity without the third-order terms,
+  ! X/(1-|A|) (Rutgers mpdata_adiff without MPDATA_HOT; X is the
+  ! second-order velocity with the cross terms of Smolarkiewicz 1984), and
+  ! without the beta-ratio limiter: positive definite, not monotone, cheaper.
 
 #include "cppdefs.opt"
   use dimensions, only: nx, ny, nz, inode, jnode
@@ -75,8 +81,9 @@ module tracer_adv_schemes_mod
   use scalars, only: dt, nstp, nnew
   use tracers, only: t
   use roms_mpi, only: exchange_xxx
-  use tracer_adv_mod, only: any_hsimt, any_mpdata, mpdata_iters, scheme, posdef_limit,&
-  &fx3, fe3, fc3, limit_posdef_fluxes, SCHEME_MPDATA, SCHEME_HSIMT
+  use tracer_adv_mod, only: any_hsimt, any_mpdata, mpdata_iters, mpdata_plain, scheme,&
+  &posdef_limit, fx3, fe3, fc3, rlim, posdef_ratio, exchange_posdef_ratio,&
+  &split_slot, split_flush, batch_trc, nslot, SCHEME_MPDATA, SCHEME_HSIMT
   use advection, only: t_vadv_cor
 
   implicit none
@@ -100,10 +107,15 @@ module tracer_adv_schemes_mod
 
   ! Thickness left by the explicit transport and its inverse (all schemes)
   real(kind=8), allocatable :: hzx(:,:,:), ohz(:,:,:)
-  ! MPDATA: physical Courant numbers; intermediate field; two sets of
-  ! antidiffusive (pseudo-)velocities; beta ratios; antidiffusive fluxes
+  ! MPDATA: physical Courant numbers; intermediate field (one slab per batch
+  ! slot); its vertical gradient; vertical-gradient terms of the u and v
+  ! faces of one level; two sets of antidiffusive (pseudo-)velocities; beta
+  ! ratios; antidiffusive fluxes
   real(kind=8), allocatable :: cu0(:,:,:), cv0(:,:,:), cw0(:,:,:)
-  real(kind=8), allocatable :: ta(:,:,:)
+  real(kind=8), allocatable :: tas(:,:,:,:), gz(:,:,:), czu(:,:), czv(:,:)
+  ! 0 on water, huge on land: added to a neighbour's value in the minimum of
+  ! the beta ratio, so that land neighbours drop out of it
+  real(kind=8), allocatable :: landbig(:,:)
   real(kind=8), allocatable :: ua(:,:,:), va(:,:,:), wa(:,:,:)
   real(kind=8), allocatable :: ub(:,:,:), vb(:,:,:), wb(:,:,:)
   real(kind=8), allocatable :: bup(:,:,:), bdn(:,:,:)
@@ -113,44 +125,143 @@ contains
 
 !------------------------------------------------------------------------------
   subroutine apply_split_corrector(itrc, istr, iend, jstr, jend, FC)
-    ! Corrector of a split-flux tracer (pass B of step3d_t): on entry fx3, fe3
-    ! hold its horizontal fluxes (pass A) and t(nnew) its content with the
-    ! sources so far. Computes the vertical fluxes into fc3 (MPDATA also
-    ! corrects fx3, fe3), applies the positivity limiter if selected and
-    ! applies the three flux divergences to t(nnew). FC is step3d_t's row
-    ! scratch.
+    ! Corrector of a split-flux tracer, called by step3d_t after the
+    ! tracer's horizontal fluxes (in slot split_slot(itrc) of fx3, fe3) and
+    ! its sources so far (in t(nnew)). The tracer joins the current batch;
+    ! the batch is finished (finish_batch) after its last tracer. Until then
+    ! t(nnew) of the tracer is left alone. FC is step3d_t's row scratch.
     integer(kind=4), intent(in) :: itrc, istr, iend, jstr, jend
     real(kind=8), intent(inout) :: FC(istr-2:iend+2,0:nz)
-    integer(kind=4) :: i, j, k
 
-    if (scheme(itrc) == SCHEME_MPDATA) then
-      ! vertical upstream flux, intermediate field and antidiffusive passes
-      call mpdata_correct(itrc, fx3, fe3, fc3)
-    else
+    batch_trc(split_slot(itrc)) = itrc
+    if (split_flush(itrc)) call finish_batch(split_slot(itrc), istr, iend, jstr, jend, FC)
+
+  end subroutine apply_split_corrector
+
+!------------------------------------------------------------------------------
+  subroutine finish_batch(nb, istr, iend, jstr, jend, FC)
+    ! For the nb tracers of the batch (slot m holds tracer batch_trc(m)):
+    ! vertical fluxes into fc3 (MPDATA also corrects fx3, fe3), the optional
+    ! limiter and the three flux divergences applied to t(nnew). Every tracer
+    ! gets exactly the operations it would get alone; only the halo
+    ! exchanges are shared by the batch, and the rows are the outer loop of
+    ! the vertical fluxes so that the per-row factors of t_vadv_cor are
+    ! computed once per row and batch.
+    integer(kind=4), intent(in) :: nb, istr, iend, jstr, jend
+    real(kind=8), intent(inout) :: FC(istr-2:iend+2,0:nz)
+    integer(kind=4) :: m, itrc, i, j, k, nm, nl
+    integer(kind=4) :: mlist(nb), llist(nb)
+    ! limited vertical fluxes through the faces below and above level k
+    real(kind=8) :: fdn(istr:iend,jstr:jend), fup(istr:iend,jstr:jend)
+
+    nm = 0
+    nl = 0
+    do m = 1, nb
+      if (scheme(batch_trc(m)) == SCHEME_MPDATA) then
+        nm = nm + 1
+        mlist(nm) = m
+      endif
+      if (posdef_limit(batch_trc(m))) then
+        nl = nl + 1
+        llist(nl) = m
+      endif
+    enddo
+
+    ! Vertical fluxes of the HSIMT and default-scheme tracers
+    if (nm < nb) then
       do j = jstr, jend
-        if (scheme(itrc) == SCHEME_HSIMT) then
-          call hsimt_vflux(FC, istr, iend, j, itrc)
-        else
-          call t_vadv_cor(FC, istr, iend, j, itrc)
-        endif
-        do k = 0, nz
-          do i = istr, iend
-            fc3(i,j,k) = FC(i,k)
+        do m = 1, nb
+          itrc = batch_trc(m)
+          if (scheme(itrc) == SCHEME_MPDATA) cycle
+          if (scheme(itrc) == SCHEME_HSIMT) then
+            call hsimt_vflux(FC, istr, iend, j, itrc)
+          else
+            call t_vadv_cor(FC, istr, iend, j, itrc)
+          endif
+          do k = 0, nz
+            do i = istr, iend
+              fc3(i,j,k,m) = FC(i,k)
+            enddo
           enddo
         enddo
       enddo
     endif
-    if (posdef_limit(itrc)) call limit_posdef_fluxes(fx3, fe3, fc3, t(:,:,:,nnew,itrc))
-    do k = 1, nz
-      do j = jstr, jend
-        do i = istr, iend
-          t(i,j,k,nnew,itrc) = t(i,j,k,nnew,itrc) - dt*pm(i,j)*pn(i,j)*(&
-          &fx3(i+1,j,k)-fx3(i,j,k)+fe3(i,j+1,k)-fe3(i,j,k)+fc3(i,j,k)-fc3(i,j,k-1))
-        enddo
+
+    ! MPDATA: donor-cell step and intermediate fields, one exchange for the
+    ! batch, then the antidiffusive passes
+    if (nm > 0) then
+      do i = 1, nm
+        m = mlist(i)
+        call mpdata_donor(batch_trc(m), tas(:,:,:,m), fx3(:,:,:,m), fe3(:,:,:,m), fc3(:,:,:,m))
       enddo
+      call exchange_xxx(tas, mlist(1:nm))
+      do i = 1, nm
+        m = mlist(i)
+        call mpdata_passes(batch_trc(m), tas(:,:,:,m), fx3(:,:,:,m), fe3(:,:,:,m), fc3(:,:,:,m))
+      enddo
+    endif
+
+    ! Positivity-only limiter: R of each limited tracer, one exchange for
+    ! the batch (the fluxes are scaled by R in the update below)
+    if (nl > 0) then
+      do i = 1, nl
+        m = llist(i)
+        call posdef_ratio(m, t(:,:,:,nnew,batch_trc(m)))
+      enddo
+      call exchange_posdef_ratio(llist(1:nl))
+    endif
+
+    ! Flux divergences. A limited face flux is the flux times the R of its
+    ! donor cell (the flux sign decides the donor); top and bottom faces are
+    ! zero and not limited. (merge with plain operands keeps the loops
+    ! vectorizable; the products are those of scaling each flux first.)
+    do m = 1, nb
+      itrc = batch_trc(m)
+      if (posdef_limit(itrc)) then
+        do j = jstr, jend
+          do i = istr, iend
+            fdn(i,j) = fc3(i,j,0,m)
+          enddo
+        enddo
+        do k = 1, nz
+          if (k < nz) then
+            do j = jstr, jend
+              do i = istr, iend
+                fup(i,j) = fc3(i,j,k,m)*merge(rlim(i,j,k,m), rlim(i,j,k+1,m), fc3(i,j,k,m) > 0._8)
+              enddo
+            enddo
+          else
+            do j = jstr, jend
+              do i = istr, iend
+                fup(i,j) = fc3(i,j,nz,m)
+              enddo
+            enddo
+          endif
+          do j = jstr, jend
+            do i = istr, iend
+              t(i,j,k,nnew,itrc) = t(i,j,k,nnew,itrc) - dt*pm(i,j)*pn(i,j)*(&
+              &fx3(i+1,j,k,m)*merge(rlim(i,j,k,m), rlim(i+1,j,k,m), fx3(i+1,j,k,m) > 0._8)&
+              &-fx3(i,j,k,m)*merge(rlim(i-1,j,k,m), rlim(i,j,k,m), fx3(i,j,k,m) > 0._8)&
+              &+fe3(i,j+1,k,m)*merge(rlim(i,j,k,m), rlim(i,j+1,k,m), fe3(i,j+1,k,m) > 0._8)&
+              &-fe3(i,j,k,m)*merge(rlim(i,j-1,k,m), rlim(i,j,k,m), fe3(i,j,k,m) > 0._8)&
+              &+fup(i,j)-fdn(i,j))
+              fdn(i,j) = fup(i,j)
+            enddo
+          enddo
+        enddo
+      else
+        do k = 1, nz
+          do j = jstr, jend
+            do i = istr, iend
+              t(i,j,k,nnew,itrc) = t(i,j,k,nnew,itrc) - dt*pm(i,j)*pn(i,j)*(&
+              &fx3(i+1,j,k,m)-fx3(i,j,k,m)+fe3(i,j+1,k,m)-fe3(i,j,k,m)+fc3(i,j,k,m)-fc3(i,j,k-1,m))
+            enddo
+          enddo
+        enddo
+      endif
     enddo
 
-  end subroutine apply_split_corrector
+  end subroutine finish_batch
 
 !------------------------------------------------------------------------------
   subroutine init_tracer_adv_schemes
@@ -172,12 +283,18 @@ contains
     hzx = 1._8; ohz = 1._8
     if (any_mpdata) then
       allocate(cu0(-1:nx+2,-1:ny+2,nz), cv0(-1:nx+2,-1:ny+2,nz), cw0(-1:nx+2,-1:ny+2,0:nz))
-      allocate(ta(-1:nx+2,-1:ny+2,nz))
+      allocate(tas(-1:nx+2,-1:ny+2,nz,nslot))
+      allocate(gz(-1:nx+2,-1:ny+2,nz), czu(-1:nx+2,-1:ny+2), czv(-1:nx+2,-1:ny+2))
       allocate(ua(-1:nx+2,-1:ny+2,nz), va(-1:nx+2,-1:ny+2,nz), wa(-1:nx+2,-1:ny+2,0:nz))
-      allocate(bup(-1:nx+2,-1:ny+2,nz), bdn(-1:nx+2,-1:ny+2,nz))
       allocate(fxa(-1:nx+2,-1:ny+2,nz), fea(-1:nx+2,-1:ny+2,nz), fca(-1:nx+2,-1:ny+2,0:nz))
-      cu0 = 0._8; cv0 = 0._8; cw0 = 0._8; ta = 0._8; ua = 0._8; va = 0._8; wa = 0._8
-      bup = 0._8; bdn = 0._8; fxa = 0._8; fea = 0._8; fca = 0._8
+      cu0 = 0._8; cv0 = 0._8; cw0 = 0._8; tas = 0._8; ua = 0._8; va = 0._8; wa = 0._8
+      gz = 0._8; czu = 0._8; czv = 0._8
+      fxa = 0._8; fea = 0._8; fca = 0._8      ! fca(:,:,0) and fca(:,:,nz) stay zero
+      if (.not. mpdata_plain) then
+        allocate(bup(-1:nx+2,-1:ny+2,nz), bdn(-1:nx+2,-1:ny+2,nz))
+        bup = 0._8; bdn = 0._8
+        allocate(landbig(-1:nx+2,-1:ny+2))   ! set in prepare_schemes_step
+      endif
       if (mpdata_iters > 1) then
         allocate(ub(-1:nx+2,-1:ny+2,nz), vb(-1:nx+2,-1:ny+2,nz), wb(-1:nx+2,-1:ny+2,0:nz))
         ub = 0._8; vb = 0._8; wb = 0._8
@@ -203,6 +320,13 @@ contains
       enddo
     enddo
     if (.not. any_mpdata) return
+    if (.not. mpdata_plain) then
+      do j = jb0, jb1
+        do i = ib0, ib1
+          landbig(i,j) = merge(0._8, huge(1._8), rmask(i,j) /= 0._8)
+        enddo
+      enddo
+    endif
 
     do k = 1, nz
       do j = jb0, jb1
@@ -428,69 +552,80 @@ contains
   end subroutine hsimt_vflux
 
 !------------------------------------------------------------------------------
-  subroutine mpdata_correct(itrc, fx3, fe3, fc3)
-    ! On entry fx3, fe3 hold the first-order upstream horizontal fluxes of
-    ! t(nstp) (including river faces; see step3d_t pass A). Adds the vertical
-    ! upstream flux, forms the intermediate concentration Ta (donor-cell
-    ! step, content t(nnew) over hzx) and adds the antidiffusive flux of
-    ! mpdata_iters passes, so that on return the three arrays are the total
-    ! MPDATA fluxes.
+  subroutine mpdata_donor(itrc, ta, fx, fe, fc)
+    ! On entry fx, fe hold the first-order upstream horizontal fluxes of
+    ! t(nstp) (including river faces; see step3d_t). Adds the vertical
+    ! upstream flux into fc and forms the intermediate concentration Ta
+    ! (donor-cell step, content t(nnew) over hzx) in the interior and the
+    ! domain-edge ghost cells; the caller exchanges the halo.
     integer(kind=4), intent(in) :: itrc
-    real(kind=8), intent(inout) :: fx3(1:nx+1,1:ny,nz), fe3(1:nx,1:ny+1,nz), fc3(1:nx,1:ny,0:nz)
-    integer(kind=4) :: i, j, k, ipass
-    real(kind=8) :: cff
+    real(kind=8), intent(out)   :: ta(-1:nx+2,-1:ny+2,nz)
+    real(kind=8), intent(inout) :: fx(1:nx+1,1:ny,nz), fe(1:nx,1:ny+1,nz), fc(1:nx,1:ny,0:nz)
+    integer(kind=4) :: i, j, k
 
     ! Vertical upstream flux of the explicit transport
     do k = 1, nz-1
       do j = 1, ny
         do i = 1, nx
-          fc3(i,j,k) = max(We(i,j,k),0._8)*t(i,j,k,nstp,itrc) + min(We(i,j,k),0._8)*t(i,j,k+1,nstp,itrc)
+          fc(i,j,k) = max(We(i,j,k),0._8)*t(i,j,k,nstp,itrc) + min(We(i,j,k),0._8)*t(i,j,k+1,nstp,itrc)
         enddo
       enddo
     enddo
-    fc3(:,:,0) = 0._8
-    fc3(:,:,nz) = 0._8
+    fc(:,:,0) = 0._8
+    fc(:,:,nz) = 0._8
 
     ! Intermediate (donor-cell) concentration
     do k = 1, nz
       do j = 1, ny
         do i = 1, nx
           ta(i,j,k) = rmask(i,j)*(t(i,j,k,nnew,itrc) - dt*pm(i,j)*pn(i,j)*(&
-          &fx3(i+1,j,k)-fx3(i,j,k)+fe3(i,j+1,k)-fe3(i,j,k)+fc3(i,j,k)-fc3(i,j,k-1)))/hzx(i,j,k)
+          &fx(i+1,j,k)-fx(i,j,k)+fe(i,j+1,k)-fe(i,j,k)+fc(i,j,k)-fc(i,j,k-1)))/hzx(i,j,k)
         enddo
       enddo
     enddo
     ! Ghost cells at domain edges: what t3dbc left in t(nstp); corners average
-    call set_edge_ghosts(itrc)
-    call exchange_xxx(ta)
+    call set_edge_ghosts(itrc, ta)
+
+  end subroutine mpdata_donor
+
+!------------------------------------------------------------------------------
+  subroutine mpdata_passes(itrc, ta, fx, fe, fc)
+    ! With Ta valid in the halo (exchanged by the caller), adds the
+    ! antidiffusive flux of mpdata_iters passes to fx, fe, fc, so that on
+    ! return they are the total MPDATA fluxes.
+    integer(kind=4), intent(in) :: itrc
+    real(kind=8), intent(inout) :: ta(-1:nx+2,-1:ny+2,nz)
+    real(kind=8), intent(inout) :: fx(1:nx+1,1:ny,nz), fe(1:nx,1:ny+1,nz), fc(1:nx,1:ny,0:nz)
+    integer(kind=4) :: i, j, k, ipass
+    real(kind=8) :: cff
 
     do ipass = 1, mpdata_iters
       if (ipass == 1) then
-        call adiff_velocities(itrc, cu0, cv0, cw0, ua, va, wa)
-        call adiff_fluxes(ua, va, wa)
+        call adiff_velocities(itrc, ta, cu0, cv0, cw0, ua, va, wa)
+        call adiff_fluxes(ta, ua, va, wa)
       elseif (mod(ipass,2) == 0) then
-        call adiff_velocities(itrc, ua, va, wa, ub, vb, wb)
-        call adiff_fluxes(ub, vb, wb)
+        call adiff_velocities(itrc, ta, ua, va, wa, ub, vb, wb)
+        call adiff_fluxes(ta, ub, vb, wb)
       else
-        call adiff_velocities(itrc, ub, vb, wb, ua, va, wa)
-        call adiff_fluxes(ua, va, wa)
+        call adiff_velocities(itrc, ta, ub, vb, wb, ua, va, wa)
+        call adiff_fluxes(ta, ua, va, wa)
       endif
       do k = 1, nz
         do j = 1, ny
           do i = 1, nx+1
-            fx3(i,j,k) = fx3(i,j,k) + fxa(i,j,k)
+            fx(i,j,k) = fx(i,j,k) + fxa(i,j,k)
           enddo
         enddo
         do j = 1, ny+1
           do i = 1, nx
-            fe3(i,j,k) = fe3(i,j,k) + fea(i,j,k)
+            fe(i,j,k) = fe(i,j,k) + fea(i,j,k)
           enddo
         enddo
       enddo
       do k = 1, nz-1
         do j = 1, ny
           do i = 1, nx
-            fc3(i,j,k) = fc3(i,j,k) + fca(i,j,k)
+            fc(i,j,k) = fc(i,j,k) + fca(i,j,k)
           enddo
         enddo
       enddo
@@ -515,11 +650,12 @@ contains
       endif
     enddo
 
-  end subroutine mpdata_correct
+  end subroutine mpdata_passes
 
 !------------------------------------------------------------------------------
-  subroutine set_edge_ghosts(itrc)
+  subroutine set_edge_ghosts(itrc, ta)
     integer(kind=4), intent(in) :: itrc
+    real(kind=8), intent(inout) :: ta(-1:nx+2,-1:ny+2,nz)
     integer(kind=4) :: i, j, k
     if (wedge) then
       do k = 1, nz
@@ -556,97 +692,129 @@ contains
   end subroutine set_edge_ghosts
 
 !------------------------------------------------------------------------------
-  subroutine adiff_velocities(itrc, cu, cv, cw, uo, vo, wo)
+  subroutine adiff_velocities(itrc, ta, cu, cv, cw, uo, vo, wo)
     ! Nondimensional antidiffusive velocities (uo, vo, wo: Courant-number
     ! units like cu, cv, cw) of the current Ta, from the pseudo-velocity
     ! cu, cv, cw (the physical Courant numbers on the first pass): Rutgers
     ! mpdata_adiff, third-order power series with cross terms, limited by the
     ! pseudo-velocity, then by the beta ratios of Smolarkiewicz and
-    ! Grabowski (1990). Faces on the domain edge get zero.
+    ! Grabowski (1990); with mpdata_plain X/(1-|A|) (Rutgers without
+    ! MPDATA_HOT), limited by the pseudo-velocity only. Faces on the domain
+    ! edge get zero. A face gets a velocity only if Ta is positive on both
+    ! sides and differs across it. The loops evaluate every face and select
+    ! the result with merge (no branches) so that they vectorize; the
+    ! arithmetic of a face is that of Rutgers.
     integer(kind=4), intent(in) :: itrc
+    real(kind=8), intent(in)  :: ta(-1:nx+2,-1:ny+2,nz)
     real(kind=8), intent(in)  :: cu(-1:nx+2,-1:ny+2,nz), cv(-1:nx+2,-1:ny+2,nz), cw(-1:nx+2,-1:ny+2,0:nz)
     real(kind=8), intent(out) :: uo(-1:nx+2,-1:ny+2,nz), vo(-1:nx+2,-1:ny+2,nz), wo(-1:nx+2,-1:ny+2,0:nz)
     integer(kind=4) :: i, j, k, ufl, ufh, vfl, vfh
-    real(kind=8) :: A, B, C, Um, Vm, Wm, X, Y, Z, cff1, cff2, Tmax, Tmin
-    real(kind=8) :: AA, BB, CC, AB, AC, BC, XX, YY, ZZ, XY, XZ, YZ
+    real(kind=8) :: X, Y, Z, cff1, cff2, den
+    ! third-order terms (mpdata_hot.h)
+    real(kind=8) :: hA, hB, hC, hX, hY, hZ, AA, BB, CC, AB, AC, XX, YY, ZZ, XY, XZ
     real(kind=8) :: sig_alfa, sig_beta, sig_gama, sig_a, sig_b, sig_c, sig_d, sig_e, sig_f
-    real(kind=8) :: den
+    ! One row of face terms: A, B, C (Ta differences over the sum), the
+    ! Courant numbers Um, Vm, Wm at the face, 1 if the face is active else 0,
+    ! and the velocity of an active face. (gfortran vectorizes merge only
+    ! with plain operands, hence the separate selection loops.)
+    real(kind=8), dimension(-1:nx+2) :: rA, rB, rC, rU, rV, rW, okm, vel
+    real(kind=8), dimension(-1:nx+2) :: tmx, tmn, c1, c2
 
     ufl = merge(2, ib0+1, wedge);   ufh = merge(nx, ib1, eedge)
     vfl = merge(2, jb0+1, sedge);   vfh = merge(ny, jb1, nedge)
 
     uo = 0._8; vo = 0._8; wo = 0._8
 
+    ! Vertical gradient of Ta at the w faces (for the C term of u and v faces)
+    do k = 1, nz-1
+      do j = jb0, jb1
+        do i = ib0, ib1
+          gz(i,j,k) = (ta(i,j,k+1)-ta(i,j,k))/(z_r(i,j,k+1)-z_r(i,j,k))
+        enddo
+      enddo
+    enddo
+
     ! ---- U faces, rows jb0+1..jb1-1
     do k = 1, nz
+      call face_zgrad(k, ufl, ufh, jb0+1, jb1-1, 1, 0, czu)
       do j = jb0+1, jb1-1
         do i = ufl, ufh
-          if (ta(i-1,j,k) <= 0._8 .or. ta(i,j,k) <= 0._8 .or. abs(ta(i-1,j,k)-ta(i,j,k)) <= eps2) cycle
+          okm(i) = merge(1._8, 0._8, min(ta(i-1,j,k),ta(i,j,k)) > 0._8)&
+          &*merge(1._8, 0._8, abs(ta(i-1,j,k)-ta(i,j,k)) > eps2)
           den = ta(i-1,j,k)+ta(i,j,k)+eps
-          A = (ta(i,j,k)-ta(i-1,j,k))/den
-          B = 0.03125_8*((ta(i,j+1,k)-ta(i,j,k))*(pn(i,j)+pn(i,j+1))*vmask(i,j+1)&
+          rA(i) = (ta(i,j,k)-ta(i-1,j,k))/den
+          rB(i) = 0.03125_8*((ta(i,j+1,k)-ta(i,j,k))*(pn(i,j)+pn(i,j+1))*vmask(i,j+1)&
           &+(ta(i,j,k)-ta(i,j-1,k))*(pn(i,j-1)+pn(i,j))*vmask(i,j)&
           &+(ta(i-1,j+1,k)-ta(i-1,j,k))*(pn(i-1,j)+pn(i-1,j+1))*vmask(i-1,j+1)&
           &+(ta(i-1,j,k)-ta(i-1,j-1,k))*(pn(i-1,j-1)+pn(i-1,j))*vmask(i-1,j))
-          B = B*(dn_v(i,j)+dn_v(i,j+1)+dn_v(i-1,j)+dn_v(i-1,j+1))/den
-          C = zgrad(i, j, k, i-1, j)/den
-          Um = cu(i,j,k)
-          Vm = 0.25_8*(cv(i-1,j,k)+cv(i-1,j+1,k)+cv(i,j,k)+cv(i,j+1,k))
-          Wm = 0.25_8*(cw(i-1,j,k-1)+cw(i-1,j,k)+cw(i,j,k-1)+cw(i,j,k))
-          X = (abs(Um)-Um*Um)*A-B*Um*Vm-C*Um*Wm
-          Y = (abs(Vm)-Vm*Vm)*B-A*Um*Vm-C*Vm*Wm
-          Z = (abs(Wm)-Wm*Wm)*C-A*Um*Wm-B*Vm*Wm
-          AA = A*A; BB = B*B; CC = C*C; AB = A*B; AC = A*C; BC = B*C
-          XX = X*X; YY = Y*Y; ZZ = Z*Z; XY = X*Y; XZ = X*Z; YZ = Z*Y
-          sig_alfa = 1._8/(1._8-abs(A)+eps)
-          sig_beta = -A/((1._8-abs(A))*(1._8-AA)+eps)
-          sig_gama = 2._8*abs(AA*A)/((1._8-abs(A))*(1._8-AA)*(1._8-abs(AA*A))+eps)
-          sig_a = -B/((1._8-abs(A))*(1._8-abs(AB))+eps)
-          sig_b = AB/((1._8-abs(A))*(1._8-AA*abs(B))+eps)*(abs(B)/(1._8-abs(AB)+eps)+2._8*A/(1._8-AA+eps))
-          sig_c = abs(A)*BB/((1._8-abs(A))*(1._8-BB*abs(A))*(1._8-abs(AB))+eps)
-          sig_d = -C/((1._8-abs(A))*(1._8-abs(AC))+eps)
-          sig_e = AC/((1._8-abs(A))*(1._8-AA*abs(C))+eps)*(abs(C)/(1._8-abs(AC)+eps)+2._8*A/(1._8-AA+eps))
-          sig_f = abs(A)*CC/((1._8-abs(A))*(1._8-CC*abs(A))*(1._8-abs(AC))+eps)
-          cff1 = sig_alfa*X+sig_beta*XX+sig_gama*XX*X+sig_a*XY+sig_b*XX*Y+sig_c*X*YY&
-          &+sig_d*XZ+sig_e*XX*Z+sig_f*X*ZZ
-          uo(i,j,k) = min(abs(cff1),abs(Um))*sign(1._8,cff1)*umask(i,j)
+          rB(i) = rB(i)*(dn_v(i,j)+dn_v(i,j+1)+dn_v(i-1,j)+dn_v(i-1,j+1))/den
+          rC(i) = czu(i,j)/den
+          rU(i) = cu(i,j,k)
+          rV(i) = 0.25_8*(cv(i-1,j,k)+cv(i-1,j+1,k)+cv(i,j,k)+cv(i,j+1,k))
+          rW(i) = 0.25_8*(cw(i-1,j,k-1)+cw(i-1,j,k)+cw(i,j,k-1)+cw(i,j,k))
+        enddo
+        if (mpdata_plain) then
+          do i = ufl, ufh
+            X = (abs(rU(i))-rU(i)*rU(i))*rA(i)-rB(i)*rU(i)*rV(i)-rC(i)*rU(i)*rW(i)
+            cff1 = (1._8/(1._8-abs(rA(i))+eps))*X
+            vel(i) = min(abs(cff1),abs(rU(i)))*sign(1._8,cff1)*umask(i,j)
+          enddo
+        else
+          do i = ufl, ufh
+            X = (abs(rU(i))-rU(i)*rU(i))*rA(i)-rB(i)*rU(i)*rV(i)-rC(i)*rU(i)*rW(i)
+            Y = (abs(rV(i))-rV(i)*rV(i))*rB(i)-rA(i)*rU(i)*rV(i)-rC(i)*rV(i)*rW(i)
+            Z = (abs(rW(i))-rW(i)*rW(i))*rC(i)-rA(i)*rU(i)*rW(i)-rB(i)*rV(i)*rW(i)
+            hA = rA(i); hB = rB(i); hC = rC(i); hX = X; hY = Y; hZ = Z
+#  undef MPDATA_HOT_VFACE
+#  include "mpdata_hot.h"
+            vel(i) = min(abs(cff1),abs(rU(i)))*sign(1._8,cff1)*umask(i,j)
+          enddo
+        endif
+        do i = ufl, ufh
+          uo(i,j,k) = merge(vel(i), 0._8, okm(i) > 0._8)
         enddo
       enddo
     enddo
 
     ! ---- V faces, columns ib0+1..ib1-1
     do k = 1, nz
+      call face_zgrad(k, ib0+1, ib1-1, vfl, vfh, 0, 1, czv)
       do j = vfl, vfh
         do i = ib0+1, ib1-1
-          if (ta(i,j-1,k) <= 0._8 .or. ta(i,j,k) <= 0._8 .or. abs(ta(i,j-1,k)-ta(i,j,k)) <= eps2) cycle
+          okm(i) = merge(1._8, 0._8, min(ta(i,j-1,k),ta(i,j,k)) > 0._8)&
+          &*merge(1._8, 0._8, abs(ta(i,j-1,k)-ta(i,j,k)) > eps2)
           den = ta(i,j-1,k)+ta(i,j,k)+eps
-          A = 0.03125_8*((ta(i+1,j,k)-ta(i,j,k))*(pm(i+1,j)+pm(i,j))*umask(i+1,j)&
+          rA(i) = 0.03125_8*((ta(i+1,j,k)-ta(i,j,k))*(pm(i+1,j)+pm(i,j))*umask(i+1,j)&
           &+(ta(i,j,k)-ta(i-1,j,k))*(pm(i-1,j)+pm(i,j))*umask(i,j)&
           &+(ta(i+1,j-1,k)-ta(i,j-1,k))*(pm(i+1,j-1)+pm(i,j-1))*umask(i+1,j-1)&
           &+(ta(i,j-1,k)-ta(i-1,j-1,k))*(pm(i-1,j-1)+pm(i,j-1))*umask(i,j-1))
-          A = A*(dm_u(i,j)+dm_u(i+1,j)+dm_u(i,j-1)+dm_u(i+1,j-1))/den
-          B = (ta(i,j,k)-ta(i,j-1,k))/den
-          C = zgrad(i, j, k, i, j-1)/den
-          Um = 0.25_8*(cu(i+1,j,k)+cu(i+1,j-1,k)+cu(i,j,k)+cu(i,j-1,k))
-          Vm = cv(i,j,k)
-          Wm = 0.25_8*(cw(i,j-1,k-1)+cw(i,j-1,k)+cw(i,j,k-1)+cw(i,j,k))
-          X = (abs(Um)-Um*Um)*A-B*Um*Vm-C*Um*Wm
-          Y = (abs(Vm)-Vm*Vm)*B-A*Um*Vm-C*Vm*Wm
-          Z = (abs(Wm)-Wm*Wm)*C-A*Um*Wm-B*Vm*Wm
-          AA = A*A; BB = B*B; CC = C*C; AB = A*B; AC = A*C; BC = B*C
-          XX = X*X; YY = Y*Y; ZZ = Z*Z; XY = X*Y; XZ = X*Z; YZ = Y*Z
-          sig_alfa = 1._8/(1._8-abs(B)+eps)
-          sig_beta = -B/((1._8-abs(B))*(1._8-BB)+eps)
-          sig_gama = 2._8*abs(BB*B)/((1._8-abs(B))*(1._8-BB)*(1._8-abs(BB*B))+eps)
-          sig_a = -A/((1._8-abs(B))*(1._8-abs(AB))+eps)
-          sig_b = AB/((1._8-abs(B))*(1._8-BB*abs(A))+eps)*(abs(A)/(1._8-abs(AB)+eps)+2._8*B/(1._8-BB+eps))
-          sig_c = abs(B)*AA/((1._8-abs(B))*(1._8-AA*abs(B))*(1._8-abs(AB))+eps)
-          sig_d = -C/((1._8-abs(B))*(1._8-abs(BC))+eps)
-          sig_e = BC/((1._8-abs(B))*(1._8-BB*abs(C))+eps)*(abs(C)/(1._8-abs(BC)+eps)+2._8*B/(1._8-BB+eps))
-          sig_f = abs(B)*CC/((1._8-abs(B))*(1._8-CC*abs(B))*(1._8-abs(BC))+eps)
-          cff1 = sig_alfa*Y+sig_beta*YY+sig_gama*YY*Y+sig_a*XY+sig_b*Y*XX+sig_c*YY*X&
-          &+sig_d*YZ+sig_e*YY*Z+sig_f*Y*ZZ
-          vo(i,j,k) = min(abs(cff1),abs(Vm))*sign(1._8,cff1)*vmask(i,j)
+          rA(i) = rA(i)*(dm_u(i,j)+dm_u(i+1,j)+dm_u(i,j-1)+dm_u(i+1,j-1))/den
+          rB(i) = (ta(i,j,k)-ta(i,j-1,k))/den
+          rC(i) = czv(i,j)/den
+          rU(i) = 0.25_8*(cu(i+1,j,k)+cu(i+1,j-1,k)+cu(i,j,k)+cu(i,j-1,k))
+          rV(i) = cv(i,j,k)
+          rW(i) = 0.25_8*(cw(i,j-1,k-1)+cw(i,j-1,k)+cw(i,j,k-1)+cw(i,j,k))
+        enddo
+        if (mpdata_plain) then
+          do i = ib0+1, ib1-1
+            Y = (abs(rV(i))-rV(i)*rV(i))*rB(i)-rA(i)*rU(i)*rV(i)-rC(i)*rV(i)*rW(i)
+            cff1 = (1._8/(1._8-abs(rB(i))+eps))*Y
+            vel(i) = min(abs(cff1),abs(rV(i)))*sign(1._8,cff1)*vmask(i,j)
+          enddo
+        else
+          do i = ib0+1, ib1-1
+            X = (abs(rU(i))-rU(i)*rU(i))*rA(i)-rB(i)*rU(i)*rV(i)-rC(i)*rU(i)*rW(i)
+            Y = (abs(rV(i))-rV(i)*rV(i))*rB(i)-rA(i)*rU(i)*rV(i)-rC(i)*rV(i)*rW(i)
+            Z = (abs(rW(i))-rW(i)*rW(i))*rC(i)-rA(i)*rU(i)*rW(i)-rB(i)*rV(i)*rW(i)
+            hA = rB(i); hB = rA(i); hC = rC(i); hX = Y; hY = X; hZ = Z
+#  define MPDATA_HOT_VFACE
+#  include "mpdata_hot.h"
+#  undef MPDATA_HOT_VFACE
+            vel(i) = min(abs(cff1),abs(rV(i)))*sign(1._8,cff1)*vmask(i,j)
+          enddo
+        endif
+        do i = ib0+1, ib1-1
+          vo(i,j,k) = merge(vel(i), 0._8, okm(i) > 0._8)
         enddo
       enddo
     enddo
@@ -655,39 +823,42 @@ contains
     do k = 1, nz-1
       do j = jb0+1, jb1-1
         do i = ib0+1, ib1-1
-          if (ta(i,j,k) <= 0._8 .or. ta(i,j,k+1) <= 0._8 .or. abs(ta(i,j,k)-ta(i,j,k+1)) <= eps2) cycle
+          okm(i) = merge(1._8, 0._8, min(ta(i,j,k),ta(i,j,k+1)) > 0._8)&
+          &*merge(1._8, 0._8, abs(ta(i,j,k)-ta(i,j,k+1)) > eps2)
           den = ta(i,j,k+1)+ta(i,j,k)+eps
-          C = (ta(i,j,k+1)-ta(i,j,k))/den
-          A = 0.0625_8*((ta(i+1,j,k+1)-ta(i,j,k+1))*(pm(i+1,j)+pm(i,j))*umask(i+1,j)&
+          rC(i) = (ta(i,j,k+1)-ta(i,j,k))/den
+          rA(i) = 0.0625_8*((ta(i+1,j,k+1)-ta(i,j,k+1))*(pm(i+1,j)+pm(i,j))*umask(i+1,j)&
           &+(ta(i,j,k+1)-ta(i-1,j,k+1))*(pm(i,j)+pm(i-1,j))*umask(i,j)&
           &+(ta(i+1,j,k)-ta(i,j,k))*(pm(i+1,j)+pm(i,j))*umask(i+1,j)&
           &+(ta(i,j,k)-ta(i-1,j,k))*(pm(i,j)+pm(i-1,j))*umask(i,j))
-          B = 0.0625_8*((ta(i,j+1,k+1)-ta(i,j,k+1))*(pn(i,j+1)+pn(i,j))*vmask(i,j+1)&
+          rB(i) = 0.0625_8*((ta(i,j+1,k+1)-ta(i,j,k+1))*(pn(i,j+1)+pn(i,j))*vmask(i,j+1)&
           &+(ta(i,j,k+1)-ta(i,j-1,k+1))*(pn(i,j)+pn(i,j-1))*vmask(i,j)&
           &+(ta(i,j+1,k)-ta(i,j,k))*(pn(i,j+1)+pn(i,j))*vmask(i,j+1)&
           &+(ta(i,j,k)-ta(i,j-1,k))*(pn(i,j)+pn(i,j-1))*vmask(i,j))
-          A = A*(dm_u(i+1,j)+dm_u(i,j))/den
-          B = B*(dn_v(i,j+1)+dn_v(i,j))/den
-          Um = 0.25_8*(cu(i,j,k)+cu(i,j,k+1)+cu(i+1,j,k)+cu(i+1,j,k+1))
-          Vm = 0.25_8*(cv(i,j,k)+cv(i,j,k+1)+cv(i,j+1,k)+cv(i,j+1,k+1))
-          Wm = cw(i,j,k)
-          X = (abs(Um)-Um*Um)*A-B*Um*Vm-C*Um*Wm
-          Y = (abs(Vm)-Vm*Vm)*B-A*Um*Vm-C*Vm*Wm
-          Z = (abs(Wm)-Wm*Wm)*C-A*Um*Wm-B*Vm*Wm
-          AA = A*A; BB = B*B; CC = C*C; AB = A*B; AC = A*C; BC = B*C
-          XX = X*X; YY = Y*Y; ZZ = Z*Z; XY = X*Y; XZ = X*Z; YZ = Y*Z
-          sig_alfa = 1._8/(1._8-abs(C)+eps)
-          sig_beta = -C/((1._8-abs(C))*(1._8-CC)+eps)
-          sig_gama = 2._8*abs(CC*C)/((1._8-abs(C))*(1._8-CC)*(1._8-abs(CC*C))+eps)
-          sig_a = -B/((1._8-abs(C))*(1._8-abs(BC))+eps)
-          sig_b = BC/((1._8-abs(C))*(1._8-CC*abs(B))+eps)*(abs(B)/(1._8-abs(BC)+eps)+2._8*C/(1._8-CC+eps))
-          sig_c = abs(C)*BB/((1._8-abs(C))*(1._8-BB*abs(C))*(1._8-abs(BC))+eps)
-          sig_d = -A/((1._8-abs(C))*(1._8-abs(AC))+eps)
-          sig_e = AC/((1._8-abs(C))*(1._8-CC*abs(A))+eps)*(abs(A)/(1._8-abs(AC)+eps)+2._8*C/(1._8-CC+eps))
-          sig_f = abs(C)*AA/((1._8-abs(C))*(1._8-AA*abs(C))*(1._8-abs(AC))+eps)
-          cff1 = sig_alfa*Z+sig_beta*ZZ+sig_gama*ZZ*Z+sig_a*YZ+sig_b*ZZ*Y+sig_c*Z*YY&
-          &+sig_d*XZ+sig_e*ZZ*X+sig_f*Z*XX
-          wo(i,j,k) = min(abs(cff1),abs(Wm))*sign(1._8,cff1)*rmask(i,j)
+          rA(i) = rA(i)*(dm_u(i+1,j)+dm_u(i,j))/den
+          rB(i) = rB(i)*(dn_v(i,j+1)+dn_v(i,j))/den
+          rU(i) = 0.25_8*(cu(i,j,k)+cu(i,j,k+1)+cu(i+1,j,k)+cu(i+1,j,k+1))
+          rV(i) = 0.25_8*(cv(i,j,k)+cv(i,j,k+1)+cv(i,j+1,k)+cv(i,j+1,k+1))
+          rW(i) = cw(i,j,k)
+        enddo
+        if (mpdata_plain) then
+          do i = ib0+1, ib1-1
+            Z = (abs(rW(i))-rW(i)*rW(i))*rC(i)-rA(i)*rU(i)*rW(i)-rB(i)*rV(i)*rW(i)
+            cff1 = (1._8/(1._8-abs(rC(i))+eps))*Z
+            vel(i) = min(abs(cff1),abs(rW(i)))*sign(1._8,cff1)*rmask(i,j)
+          enddo
+        else
+          do i = ib0+1, ib1-1
+            X = (abs(rU(i))-rU(i)*rU(i))*rA(i)-rB(i)*rU(i)*rV(i)-rC(i)*rU(i)*rW(i)
+            Y = (abs(rV(i))-rV(i)*rV(i))*rB(i)-rA(i)*rU(i)*rV(i)-rC(i)*rV(i)*rW(i)
+            Z = (abs(rW(i))-rW(i)*rW(i))*rC(i)-rA(i)*rU(i)*rW(i)-rB(i)*rV(i)*rW(i)
+            hA = rC(i); hB = rB(i); hC = rA(i); hX = Z; hY = Y; hZ = X
+#  include "mpdata_hot.h"
+            vel(i) = min(abs(cff1),abs(rW(i)))*sign(1._8,cff1)*rmask(i,j)
+          enddo
+        endif
+        do i = ib0+1, ib1-1
+          wo(i,j,k) = merge(vel(i), 0._8, okm(i) > 0._8)
         enddo
       enddo
     enddo
@@ -699,37 +870,59 @@ contains
     if (sedge) vo(:,1,:) = 0._8
     if (nedge) vo(:,ny+1,:) = 0._8
 
-    ! ---- Beta ratios (Smolarkiewicz and Grabowski 1990) on the cells
+    if (mpdata_plain) return
+
+    ! ---- Beta ratios (Smolarkiewicz and Grabowski 1990) on the cells. The
+    ! local range covers Ta and t(nstp) of the cell and its six neighbours;
+    ! land neighbours do not count towards the minimum (landbig lifts them
+    ! out of it). Land cells get 2.
     do k = 1, nz
       do j = jb0+1, jb1-1
         do i = ib0+1, ib1-1
-          if (rmask(i,j) == 0._8) then
-            bup(i,j,k) = 2._8
-            bdn(i,j,k) = 2._8
-            cycle
-          endif
-          Tmax = max(ta(i,j,k), t(i,j,k,nstp,itrc))
-          Tmin = min(ta(i,j,k), t(i,j,k,nstp,itrc))
-          call nbr_range(i-1, j, k, Tmax, Tmin)
-          call nbr_range(i+1, j, k, Tmax, Tmin)
-          call nbr_range(i, j-1, k, Tmax, Tmin)
-          call nbr_range(i, j+1, k, Tmax, Tmin)
-          if (k > 1) call nbr_range(i, j, k-1, Tmax, Tmin)
-          if (k < nz) call nbr_range(i, j, k+1, Tmax, Tmin)
-          cff1 = ta(i-1,j,k)*max(0._8,uo(i,j,k)) - ta(i+1,j,k)*min(0._8,uo(i+1,j,k))&
+          tmx(i) = max(ta(i,j,k), t(i,j,k,nstp,itrc))
+          tmn(i) = min(ta(i,j,k), t(i,j,k,nstp,itrc))
+          tmx(i) = max(tmx(i), ta(i-1,j,k)*rmask(i-1,j), t(i-1,j,k,nstp,itrc)*rmask(i-1,j))
+          tmn(i) = min(tmn(i), ta(i-1,j,k)+landbig(i-1,j),&
+          &t(i-1,j,k,nstp,itrc)+landbig(i-1,j))
+          tmx(i) = max(tmx(i), ta(i+1,j,k)*rmask(i+1,j), t(i+1,j,k,nstp,itrc)*rmask(i+1,j))
+          tmn(i) = min(tmn(i), ta(i+1,j,k)+landbig(i+1,j),&
+          &t(i+1,j,k,nstp,itrc)+landbig(i+1,j))
+          tmx(i) = max(tmx(i), ta(i,j-1,k)*rmask(i,j-1), t(i,j-1,k,nstp,itrc)*rmask(i,j-1))
+          tmn(i) = min(tmn(i), ta(i,j-1,k)+landbig(i,j-1),&
+          &t(i,j-1,k,nstp,itrc)+landbig(i,j-1))
+          tmx(i) = max(tmx(i), ta(i,j+1,k)*rmask(i,j+1), t(i,j+1,k,nstp,itrc)*rmask(i,j+1))
+          tmn(i) = min(tmn(i), ta(i,j+1,k)+landbig(i,j+1),&
+          &t(i,j+1,k,nstp,itrc)+landbig(i,j+1))
+          c1(i) = ta(i-1,j,k)*max(0._8,uo(i,j,k)) - ta(i+1,j,k)*min(0._8,uo(i+1,j,k))&
           &+ ta(i,j-1,k)*max(0._8,vo(i,j,k)) - ta(i,j+1,k)*min(0._8,vo(i,j+1,k))
-          cff2 = ta(i,j,k)*(max(0._8,uo(i+1,j,k)) - min(0._8,uo(i,j,k))&
+          c2(i) = ta(i,j,k)*(max(0._8,uo(i+1,j,k)) - min(0._8,uo(i,j,k))&
           &+ max(0._8,vo(i,j+1,k)) - min(0._8,vo(i,j,k)))
-          if (k > 1) then
-            cff1 = cff1 + ta(i,j,k-1)*max(0._8,wo(i,j,k-1))
-            cff2 = cff2 - ta(i,j,k)*min(0._8,wo(i,j,k-1))
-          endif
-          if (k < nz) then
-            cff1 = cff1 - ta(i,j,k+1)*min(0._8,wo(i,j,k))
-            cff2 = cff2 + ta(i,j,k)*max(0._8,wo(i,j,k))
-          endif
-          bup(i,j,k) = (Tmax-ta(i,j,k))/(cff1+eps)
-          bdn(i,j,k) = (ta(i,j,k)-Tmin)/(cff2+eps)
+        enddo
+        if (k > 1) then
+          do i = ib0+1, ib1-1
+            tmx(i) = max(tmx(i), ta(i,j,k-1)*rmask(i,j), t(i,j,k-1,nstp,itrc)*rmask(i,j))
+            tmn(i) = min(tmn(i), ta(i,j,k-1)+landbig(i,j),&
+            &t(i,j,k-1,nstp,itrc)+landbig(i,j))
+            c1(i) = c1(i) + ta(i,j,k-1)*max(0._8,wo(i,j,k-1))
+            c2(i) = c2(i) - ta(i,j,k)*min(0._8,wo(i,j,k-1))
+          enddo
+        endif
+        if (k < nz) then
+          do i = ib0+1, ib1-1
+            tmx(i) = max(tmx(i), ta(i,j,k+1)*rmask(i,j), t(i,j,k+1,nstp,itrc)*rmask(i,j))
+            tmn(i) = min(tmn(i), ta(i,j,k+1)+landbig(i,j),&
+            &t(i,j,k+1,nstp,itrc)+landbig(i,j))
+            c1(i) = c1(i) - ta(i,j,k+1)*min(0._8,wo(i,j,k))
+            c2(i) = c2(i) + ta(i,j,k)*max(0._8,wo(i,j,k))
+          enddo
+        endif
+        do i = ib0+1, ib1-1
+          c1(i) = (tmx(i)-ta(i,j,k))/(c1(i)+eps)
+          c2(i) = (ta(i,j,k)-tmn(i))/(c2(i)+eps)
+        enddo
+        do i = ib0+1, ib1-1
+          bup(i,j,k) = merge(c1(i), 2._8, rmask(i,j) /= 0._8)
+          bdn(i,j,k) = merge(c2(i), 2._8, rmask(i,j) /= 0._8)
         enddo
       enddo
     enddo
@@ -763,49 +956,52 @@ contains
 
   contains
 
-    real(kind=8) function zgrad(i, j, k, im, jm)
-      ! Vertical-gradient term C (before the division by the sum of Ta) at the
-      ! face between columns (im,jm) and (i,j), as in Rutgers mpdata_adiff
-      integer(kind=4), intent(in) :: i, j, k, im, jm
+    subroutine face_zgrad(k, i0, i1, j0, j1, di, dj, cz)
+      ! Vertical-gradient term C (before the division by the sum of Ta) at
+      ! the faces of level k between columns (i-di,j-dj) and (i,j), as in
+      ! Rutgers mpdata_adiff, from the w-face gradients gz
+      integer(kind=4), intent(in) :: k, i0, i1, j0, j1, di, dj
+      real(kind=8), intent(out) :: cz(-1:nx+2,-1:ny+2)
+      integer(kind=4) :: i, j
       if (k == 1) then
-        zgrad = 0.25_8*((ta(i,j,2)-ta(i,j,1))/(z_r(i,j,2)-z_r(i,j,1))&
-        &+(ta(im,jm,2)-ta(im,jm,1))/(z_r(im,jm,2)-z_r(im,jm,1)))&
-        &*(z_r(i,j,2)-z_r(i,j,1)+z_r(im,jm,2)-z_r(im,jm,1))
+        do j = j0, j1
+          do i = i0, i1
+            cz(i,j) = 0.25_8*(gz(i,j,1)+gz(i-di,j-dj,1))&
+            &*(z_r(i,j,2)-z_r(i,j,1)+z_r(i-di,j-dj,2)-z_r(i-di,j-dj,1))
+          enddo
+        enddo
       elseif (k == nz) then
-        zgrad = 0.25_8*((ta(i,j,nz)-ta(i,j,nz-1))/(z_r(i,j,nz)-z_r(i,j,nz-1))&
-        &+(ta(im,jm,nz)-ta(im,jm,nz-1))/(z_r(im,jm,nz)-z_r(im,jm,nz-1)))&
-        &*(z_r(i,j,nz)-z_r(i,j,nz-1)+z_r(im,jm,nz)-z_r(im,jm,nz-1))
+        do j = j0, j1
+          do i = i0, i1
+            cz(i,j) = 0.25_8*(gz(i,j,nz-1)+gz(i-di,j-dj,nz-1))&
+            &*(z_r(i,j,nz)-z_r(i,j,nz-1)+z_r(i-di,j-dj,nz)-z_r(i-di,j-dj,nz-1))
+          enddo
+        enddo
       else
-        zgrad = 0.0625_8*((ta(i,j,k+1)-ta(i,j,k))/(z_r(i,j,k+1)-z_r(i,j,k))&
-        &+(ta(i,j,k)-ta(i,j,k-1))/(z_r(i,j,k)-z_r(i,j,k-1))&
-        &+(ta(im,jm,k+1)-ta(im,jm,k))/(z_r(im,jm,k+1)-z_r(im,jm,k))&
-        &+(ta(im,jm,k)-ta(im,jm,k-1))/(z_r(im,jm,k)-z_r(im,jm,k-1)))&
-        &*(z_r(i,j,k+1)-z_r(i,j,k-1)+z_r(im,jm,k+1)-z_r(im,jm,k-1))
+        do j = j0, j1
+          do i = i0, i1
+            cz(i,j) = 0.0625_8*(gz(i,j,k)+gz(i,j,k-1)+gz(i-di,j-dj,k)+gz(i-di,j-dj,k-1))&
+            &*(z_r(i,j,k+1)-z_r(i,j,k-1)+z_r(i-di,j-dj,k+1)-z_r(i-di,j-dj,k-1))
+          enddo
+        enddo
       endif
-    end function zgrad
-
-    subroutine nbr_range(ii, jj, kk, Tmax, Tmin)
-      ! Extend the local range by a neighbour (Ta and t(nstp)); land
-      ! neighbours do not count towards the minimum
-      integer(kind=4), intent(in) :: ii, jj, kk
-      real(kind=8), intent(inout) :: Tmax, Tmin
-      Tmax = max(Tmax, ta(ii,jj,kk)*rmask(ii,jj), t(ii,jj,kk,nstp,itrc)*rmask(ii,jj))
-      if (rmask(ii,jj) /= 0._8) Tmin = min(Tmin, ta(ii,jj,kk), t(ii,jj,kk,nstp,itrc))
-    end subroutine nbr_range
+    end subroutine face_zgrad
 
   end subroutine adiff_velocities
 
+
 !------------------------------------------------------------------------------
-  subroutine adiff_fluxes(uo, vo, wo)
+  subroutine adiff_fluxes(ta, uo, vo, wo)
     ! Dimensional antidiffusive fluxes (m3/s times tracer) of the current Ta
     ! into fxa, fea, fca: velocity = Courant number*(grid spacing)/dt, upwind
-    ! Ta, face thickness from hzx.
+    ! Ta, face thickness from hzx. Only the faces used later are set; the
+    ! top and bottom faces of fca stay zero from allocation.
+    real(kind=8), intent(in) :: ta(-1:nx+2,-1:ny+2,nz)
     real(kind=8), intent(in) :: uo(-1:nx+2,-1:ny+2,nz), vo(-1:nx+2,-1:ny+2,nz), wo(-1:nx+2,-1:ny+2,0:nz)
     integer(kind=4) :: i, j, k
     real(kind=8) :: odt
 
     odt = 1._8/dt
-    fxa = 0._8; fea = 0._8; fca = 0._8
     do k = 1, nz
       do j = 1, ny
         do i = 1, nx+1
