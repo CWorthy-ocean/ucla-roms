@@ -5,7 +5,7 @@ module zslice_output
   use namelist_open_mod, only: open_namelist_file
   use grid, only: rmask
   use param, only: max_name_size
-  use param, only: lm, mm, mynode, ocean_grid_comm, nt
+  use param, only: lm, mm, mynode, ocean_grid_comm, nt, nml_unset, nml_unset_int
   use roms_mpi, only: exchange_xxx
   use dimensions, only: nx, ny, nz, i0, i1, j0, j1, eta_rho, eta_v, xi_rho, xi_u&
 &, ds_xr, ds_yr, ds_xu, ds_yv
@@ -42,10 +42,12 @@ module zslice_output
 
   real(kind=8), public    :: output_period_zslice = 1200 ! in seconds
   integer(kind=4), public :: nrpf_zslice   = 72          ! number of frames per file
+  ! vecdep and trc2zsc start unset, so read_nml_zslice can tell how many
+  ! entries the namelist lists and compare that with ndep and nt_zslice
   integer(kind=4)        :: ndep   =  0          ! number of depth slice (1..max_ndep with do_zslice)
-  real(kind=8), dimension(max_ndep) :: vecdep = (/0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0/) ! depths slice
+  real(kind=8), dimension(max_ndep) :: vecdep = nml_unset ! depths slice
   integer(kind=4)        :: nt_zslice   =  0        ! number of tracers to slice (1..max_nt_z with wrt_T_zslice)
-  integer(kind=4), dimension(max_nt_z) :: trc2zsc = (/0,0,0,0,0,0,0,0,0,0/) ! index of the tracer to slice
+  integer(kind=4), dimension(max_nt_z) :: trc2zsc = nml_unset_int ! index of the tracer to slice
   logical, public :: do_zslice = .false.,&
   &zslice_avg = .false., wrt_T_zslice = .false., wrt_U_zslice = .false., wrt_V_zslice = .false.
 
@@ -103,10 +105,19 @@ contains
       if (ndep < 1 .or. ndep > max_ndep) then
         write(msg,'(A,I0,A,I0)') 'ndep must be between 1 and ', max_ndep, '; it is ', ndep
         call error_log%raise_global(context=module_name//'/'//sr_name, info=trim(msg))
+      else if (count(vecdep /= nml_unset) /= ndep .or. any(vecdep(1:ndep) == nml_unset)) then
+        write(msg,'(A,I0,A,I0,A)') 'ndep = ', ndep, ' but vecdep lists ',&
+        &count(vecdep /= nml_unset), ' depths: give exactly ndep depths'
+        call error_log%raise_global(context=module_name//'/'//sr_name, info=trim(msg))
       end if
       if (wrt_T_zslice) then
         if (nt_zslice < 1 .or. nt_zslice > max_nt_z) then
           write(msg,'(A,I0,A,I0)') 'nt_zslice must be between 1 and ', max_nt_z, '; it is ', nt_zslice
+          call error_log%raise_global(context=module_name//'/'//sr_name, info=trim(msg))
+        else if (count(trc2zsc /= nml_unset_int) /= nt_zslice .or.&
+        &any(trc2zsc(1:nt_zslice) == nml_unset_int)) then
+          write(msg,'(A,I0,A,I0,A)') 'nt_zslice = ', nt_zslice, ' but trc2zsc lists ',&
+          &count(trc2zsc /= nml_unset_int), ' tracers: give exactly nt_zslice tracer indices'
           call error_log%raise_global(context=module_name//'/'//sr_name, info=trim(msg))
         else if (any(trc2zsc(1:nt_zslice) < 1 .or. trc2zsc(1:nt_zslice) > nt)) then
           write(msg,'(A,I0,A)') 'trc2zsc entries must be tracer indices between 1 and nt = ', nt,&

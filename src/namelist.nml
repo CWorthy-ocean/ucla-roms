@@ -503,8 +503,8 @@ pflx_timescale = 0.0        ! (needed with calc_pflx) timescale for filtering pr
 
 &ZSLICE_SETTINGS                                               !zslice_output.F90
 !----------------
-! With do_zslice, give ndep (up to 20) depths in vecdep, and with wrt_T_zslice
-! nt_zslice (up to 10) tracer indices in trc2zsc, e.g.
+! With do_zslice, give exactly ndep (up to 20) depths in vecdep, and with wrt_T_zslice
+! exactly nt_zslice (up to 10) tracer indices in trc2zsc, e.g.
 ! ndep = 2, vecdep = -2.0, -15.0, nt_zslice = 2, trc2zsc = 1, 2
 !----------------
 do_zslice = .false.   ! Output certain variables on regular z-levels
