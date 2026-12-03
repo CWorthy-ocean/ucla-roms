@@ -1711,6 +1711,167 @@ contains
   end subroutine sl_sweep
 
 ! ----------------------------------------------------------------------
+  subroutine sl_sweep2(k, msub, vx, vy, q1, q2, Fsx1, Fsy1, Fsx2, Fsy2, istr, iend, jstr, jend, rtrc1, rtrc2, idle)
+    ! sl_sweep for two fields q1, q2 of level k, which share the face volumes, the level-n volumes and the sub-pass
+    ! count. Per pass: each field's concentrations by sl_sweep's own loop (the pseudo-volumes vs do not depend on
+    ! the field and are set by both loops), ONE exchange of (qs1, qs2, vs) in place of two of (qs, vs), vol and the
+    ! Lin-Rood coefficients once (lr_coef), and each field's fluxes (lr_fluxes) with its own river concentrations
+    ! (rtrc1, rtrc2). An idle rank sends the start values, as sl_sweep does
+    !DIR$ ATTRIBUTES NOINLINE :: sl_sweep2
+    use river_frc, only: river_source
+    use dimensions, only: nz
+    use grid, only: pm, pn
+    use roms_mpi, only: exchange_xxx
+    use swept_flux_mod, only: lr_coef, lr_fluxes
+    implicit none
+    integer(kind=4), intent(in) :: k, msub, istr, iend, jstr, jend, rtrc1, rtrc2
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(in) :: vx, vy, q1, q2
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: Fsx1, Fsy1, Fsx2, Fsy2
+    logical, intent(in) :: idle
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: vol, cc1, cc2, vxf, cxf, vyf, cyf, dnx, dny,&
+    &                                                      Fx, Fy, Fxi, Fyi, sx, sy, dx2, dy2, rcu1, rcv1, rcu2, rcv2
+    real(kind=8), allocatable, dimension(:,:), save :: qs1, qs2, vs
+    real(kind=8) :: fm
+    integer(kind=4) :: i, j, isub, ilo, ihi, jlo, jhi
+    call sl_ranges(istr, iend, jstr, jend, ilo, ihi, jlo, jhi)
+    if (.not. allocated(qs1)) then
+      allocate(qs1(istr-2:iend+2,jstr-2:jend+2), qs2(istr-2:iend+2,jstr-2:jend+2), vs(istr-2:iend+2,jstr-2:jend+2))
+      qs1 = 0._8 ; qs2 = 0._8 ; vs = 0._8
+    end if
+    if (idle) then
+      Fsx1 = 0._8 ; Fsy1 = 0._8 ; Fsx2 = 0._8 ; Fsy2 = 0._8
+      if (msub > 1) then
+        do j = jlo, jhi
+          do i = ilo, ihi
+            qs1(i,j) = q1(i,j) ; qs2(i,j) = q2(i,j) ; vs(i,j) = sl_hz0(i,j,k)
+          end do
+        end do
+      end if
+      do isub = 2, msub
+        call exchange_xxx(qs1, qs2, vs)
+      end do
+      return
+    end if
+    fm = 1._8/dble(msub)
+    do j = jlo, jhi
+      do i = ilo, ihi
+        qs1(i,j) = q1(i,j)
+        vs(i,j) = sl_hz0(i,j,k)
+        vol(i,j) = sl_hz0(i,j,k)/(pm(i,j)*pn(i,j))
+      end do
+    end do
+    do j = jlo, jhi
+      do i = ilo, ihi
+        qs2(i,j) = q2(i,j)
+      end do
+    end do
+    do j = jstr, jend
+      do i = istr, iend
+        cc1(i,j) = sl_hz0(i,j,k)*q1(i,j)
+      end do
+    end do
+    do j = jstr, jend
+      do i = istr, iend
+        cc2(i,j) = sl_hz0(i,j,k)*q2(i,j)
+      end do
+    end do
+    Fsx1 = 0._8 ; Fsy1 = 0._8 ; Fsx2 = 0._8 ; Fsy2 = 0._8
+    if (river_source) then
+      call sl_rivconc(rtrc1, q1, rcu1, rcv1, istr, iend, jstr, jend)
+      call sl_rivconc(rtrc2, q2, rcu2, rcv2, istr, iend, jstr, jend)
+    end if
+    do isub = 1, msub
+      if (isub > 1) then
+        ! pseudo-volumes and concentrations after the previous passes
+        ! (interior; the boundary rows keep the start values)
+        do j = jstr, jend
+          do i = istr, iend
+            vs(i,j) = sl_hz0(i,j,k) - dble(isub-1)*fm*pm(i,j)*pn(i,j)*(vx(i+1,j)-vx(i,j)+vy(i,j+1)-vy(i,j))
+            if (sl_keept(k)) then                ! (e) the floor: a drained cell keeps its concentration
+              if (vs(i,j) < sl_vfloor*sl_hz0(i,j,k)) then
+                vs(i,j) = sl_vfloor*sl_hz0(i,j,k)
+              else
+                qs1(i,j) = cc1(i,j)/vs(i,j)
+              end if
+            else
+              if (vs(i,j) > 0._8) qs1(i,j) = cc1(i,j)/vs(i,j)
+            end if
+          end do
+        end do
+        do j = jstr, jend                        ! the same loop for the second field (vs takes the same values)
+          do i = istr, iend
+            vs(i,j) = sl_hz0(i,j,k) - dble(isub-1)*fm*pm(i,j)*pn(i,j)*(vx(i+1,j)-vx(i,j)+vy(i,j+1)-vy(i,j))
+            if (sl_keept(k)) then
+              if (vs(i,j) < sl_vfloor*sl_hz0(i,j,k)) then
+                vs(i,j) = sl_vfloor*sl_hz0(i,j,k)
+              else
+                qs2(i,j) = cc2(i,j)/vs(i,j)
+              end if
+            else
+              if (vs(i,j) > 0._8) qs2(i,j) = cc2(i,j)/vs(i,j)
+            end if
+          end do
+        end do
+        call exchange_xxx(qs1, qs2, vs)
+        do j = jlo, jhi
+          do i = ilo, ihi
+            vol(i,j) = vs(i,j)/(pm(i,j)*pn(i,j))
+          end do
+        end do
+      end if
+      call lr_coef(vol, vx, vy, fm, vxf, cxf, vyf, cyf, dnx, dny, istr, iend, jstr, jend, ilo, ihi, jlo, jhi)
+      if (river_source) then
+        call lr_fluxes(qs1, vol, vxf, cxf, vyf, cyf, dnx, dny, Fx, Fy, Fxi, Fyi, sx, sy, dx2, dy2,&
+        &              istr, iend, jstr, jend, ilo, ihi, jlo, jhi, sl_rfu, rcu1, sl_rfv, rcv1)
+      else
+        call lr_fluxes(qs1, vol, vxf, cxf, vyf, cyf, dnx, dny, Fx, Fy, Fxi, Fyi, sx, sy, dx2, dy2,&
+        &              istr, iend, jstr, jend, ilo, ihi, jlo, jhi)
+      end if
+      do j = jstr, jend
+        do i = istr, iend+1
+          Fsx1(i,j) = Fsx1(i,j) + Fx(i,j)
+        end do
+      end do
+      do j = jstr, jend+1
+        do i = istr, iend
+          Fsy1(i,j) = Fsy1(i,j) + Fy(i,j)
+        end do
+      end do
+      if (isub < msub) then
+        do j = jstr, jend
+          do i = istr, iend
+            cc1(i,j) = cc1(i,j) - pm(i,j)*pn(i,j)*(Fx(i+1,j)-Fx(i,j)+Fy(i,j+1)-Fy(i,j))
+          end do
+        end do
+      end if
+      if (river_source) then
+        call lr_fluxes(qs2, vol, vxf, cxf, vyf, cyf, dnx, dny, Fx, Fy, Fxi, Fyi, sx, sy, dx2, dy2,&
+        &              istr, iend, jstr, jend, ilo, ihi, jlo, jhi, sl_rfu, rcu2, sl_rfv, rcv2)
+      else
+        call lr_fluxes(qs2, vol, vxf, cxf, vyf, cyf, dnx, dny, Fx, Fy, Fxi, Fyi, sx, sy, dx2, dy2,&
+        &              istr, iend, jstr, jend, ilo, ihi, jlo, jhi)
+      end if
+      do j = jstr, jend
+        do i = istr, iend+1
+          Fsx2(i,j) = Fsx2(i,j) + Fx(i,j)
+        end do
+      end do
+      do j = jstr, jend+1
+        do i = istr, iend
+          Fsy2(i,j) = Fsy2(i,j) + Fy(i,j)
+        end do
+      end do
+      if (isub < msub) then
+        do j = jstr, jend
+          do i = istr, iend
+            cc2(i,j) = cc2(i,j) - pm(i,j)*pn(i,j)*(Fx(i+1,j)-Fx(i,j)+Fy(i,j+1)-Fy(i,j))
+          end do
+        end do
+      end if
+    end do
+  end subroutine sl_sweep2
+
+! ----------------------------------------------------------------------
   subroutine sl_wave_incr(ua, va, e)
     ! e(:,:,:,itrc), itrc = 1..iTandS, interior cells: dt A(sl_tref; PF,
     ! W_PF), the advective-form change of the reference T, S by the
@@ -2164,7 +2325,9 @@ contains
     ! FE: on the hot faces the blend (1 - w) FX + w F_swept(t~)/dt; for T, S
     ! the horizontal part of the new carry Gd (the swept fluxes of e^n,
     ! weighted by w) into sl_gdn; with sl_diag the shadow tracer and the
-    ! budget of the changes
+    ! budget of the changes. For T and S the sweep of the departure field and the sweep of e^n are made in one call
+    ! of sl_sweep2 (the pass's coefficients once, one exchange a pass for the two fields)
+    !DIR$ ATTRIBUTES NOINLINE :: sl_hflux_k1
     use dimensions, only: nz, inode, jnode
     use param, only: np_xi, np_eta
     use scalars, only: dt, nstp
@@ -2175,7 +2338,7 @@ contains
     implicit none
     integer(kind=4), intent(in) :: k, itrc, istr, iend, jstr, jend
     real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: FX, FE
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: vx, vy, q, Fsx, Fsy, dfx, dfy
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: vx, vy, q, q2, Fsx, Fsy, Fsx2, Fsy2, dfx, dfy
     real(kind=8) :: w, a, sm
     integer(kind=4) :: i, j, n, ilo, ihi, jlo, jhi
     if (.not. sl_on) return
@@ -2205,10 +2368,20 @@ contains
           q(i,j) = q(i,j) + sl_nu*sl_en(i,j,k,itrc) + sl_rho*sl_et(i,j,k,itrc)
         end do
       end do
+      do j = jlo, jhi
+        do i = ilo, ihi
+          q2(i,j) = sl_en(i,j,k,itrc)
+        end do
+      end do
+      call reg_tic(rg_sl_sweep)
+      call sl_sweep2(k, sl_msubc(k), vx, vy, q, q2, Fsx, Fsy, Fsx2, Fsy2, istr, iend, jstr, jend, itrc, -1,&
+      &              .not. sl_lact(k))
+      call reg_toc(rg_sl_sweep)
+    else
+      call reg_tic(rg_sl_sweep)
+      call sl_sweep(k, sl_msubc(k), vx, vy, q, Fsx, Fsy, istr, iend, jstr, jend, itrc, idle=.not. sl_lact(k))
+      call reg_toc(rg_sl_sweep)
     end if
-    call reg_tic(rg_sl_sweep)
-    call sl_sweep(k, sl_msubc(k), vx, vy, q, Fsx, Fsy, istr, iend, jstr, jend, itrc, idle=.not. sl_lact(k))
-    call reg_toc(rg_sl_sweep)
     dfx = 0._8 ; dfy = 0._8
     do n = hu_off(k-1)+1, hu_off(k)
       i = hu_i(n) ; j = hu_j(n) ; w = sl_wu(i,j,k)
@@ -2224,22 +2397,14 @@ contains
     if (itrc <= iTandS) then
       ! the step's swept fluxes of e^n on the hot faces, weighted by w: the
       ! horizontal part of the next step's Gd (content per area)
-      do j = jlo, jhi
-        do i = ilo, ihi
-          q(i,j) = sl_en(i,j,k,itrc)
-        end do
-      end do
-      call reg_tic(rg_sl_sweep)
-      call sl_sweep(k, sl_msubc(k), vx, vy, q, Fsx, Fsy, istr, iend, jstr, jend, -1, idle=.not. sl_lact(k))
-      call reg_toc(rg_sl_sweep)
       do j = jstr, jend
         do i = istr, iend+1
-          dfx(i,j) = sl_wu(i,j,k)*Fsx(i,j)
+          dfx(i,j) = sl_wu(i,j,k)*Fsx2(i,j)
         end do
       end do
       do j = jstr, jend+1
         do i = istr, iend
-          dfy(i,j) = sl_wv(i,j,k)*Fsy(i,j)
+          dfy(i,j) = sl_wv(i,j,k)*Fsy2(i,j)
         end do
       end do
       do j = jstr, jend
@@ -4089,19 +4254,17 @@ contains
   end subroutine msweep_y
 
 ! ----------------------------------------------------------------------
-  subroutine mlr_pass(qs, vol, vx, vy, fm, mx, my, mc, Fx, Fy, g, istr, iend, jstr, jend)
-    ! one Lin-Rood pass on a grid g (swept_flux_mod's lr_coef + lr_fluxes
-    ! with the grid's ranges and masks; no river faces): the outer swept
-    ! fluxes Fx (x-faces g%i0..g%i1+1 of rows g%j0..g%j1) and Fy (y-faces
-    ! g%j0..g%j1+1 of columns g%i0..g%i1) of qs with the face volumes fm*vx,
-    ! fm*vy in the cell volumes vol (valid on the grid's halo)
+  subroutine mlr_coef(vol, vx, vy, fm, vxf, cxf, vyf, cyf, dnx, dny, g, istr, iend, jstr, jend)
+    ! one Lin-Rood pass on a grid g, the part that does not read the field (swept_flux_mod's lr_coef with the
+    ! grid's ranges): the pass's face volumes fm*vx, fm*vy and Courant numbers, and the cell volumes after the y
+    ! and the x pass, from the cell volumes vol (valid on the grid's halo). Two fields that share the volumes
+    ! share these
     implicit none
     type(mgrid_t), intent(in) :: g
     integer(kind=4), intent(in) :: istr, iend, jstr, jend
     real(kind=8), intent(in) :: fm
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(in) :: qs, vol, vx, vy, mx, my, mc
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: Fx, Fy
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: vxf, cxf, vyf, cyf, dnx, dny, Fxi, Fyi, sx, sy, dx2, dy2
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(in) :: vol, vx, vy
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: vxf, cxf, vyf, cyf, dnx, dny
     real(kind=8) :: vv
     integer(kind=4) :: ii, jj
     do jj = g%jlo, g%jhi
@@ -4140,6 +4303,21 @@ contains
         dnx(ii,jj) = vol(ii,jj) - fm*(vx(ii+1,jj)-vx(ii,jj))
       end do
     end do
+  end subroutine mlr_coef
+
+! ----------------------------------------------------------------------
+  subroutine mlr_flux(qs, vol, vxf, cxf, vyf, cyf, dnx, dny, mx, my, mc, Fx, Fy, g, istr, iend, jstr, jend)
+    ! one Lin-Rood pass on a grid g, the part that reads the field qs (swept_flux_mod's lr_fluxes with the grid's
+    ! ranges and masks; no river faces), with mlr_coef's arrays: the inner fluxes, the half-updated values and the
+    ! outer swept fluxes Fx (x-faces g%i0..g%i1+1 of rows g%j0..g%j1) and Fy (y-faces g%j0..g%j1+1 of columns
+    ! g%i0..g%i1) of qs
+    implicit none
+    type(mgrid_t), intent(in) :: g
+    integer(kind=4), intent(in) :: istr, iend, jstr, jend
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(in) :: qs, vol, vxf, cxf, vyf, cyf, dnx, dny, mx, my, mc
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: Fx, Fy
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: Fxi, Fyi, sx, sy, dx2, dy2
+    integer(kind=4) :: ii, jj
     call msweep_y(qs, Fyi, vyf, cyf, dy2, my, g, g%ilo, g%ihi, istr, iend, jstr, jend)
     call msweep_x(qs, Fxi, vxf, cxf, dx2, mx, g, g%jlo, g%jhi, istr, iend, jstr, jend)
     do jj = g%j0, g%j1
@@ -4162,64 +4340,73 @@ contains
     end do
     call msweep_x(sx, Fx, vxf, cxf, dx2, mx, g, g%j0, g%j1, istr, iend, jstr, jend)
     call msweep_y(sy, Fy, vyf, cyf, dy2, my, g, g%i0, g%i1, istr, iend, jstr, jend)
-  end subroutine mlr_pass
+  end subroutine mlr_flux
 
 ! ----------------------------------------------------------------------
-  subroutine msweep(msub, g, vol0, vx, vy, q, mx, my, mc, Fsx, Fsy, istr, iend, jstr, jend, idle, floor)
-    ! as sl_sweep on a grid g: the swept fluxes (volume x value over the
-    ! step) of q (valid on the grid's halo) as msub Lin-Rood passes of the
+  subroutine msweep2(msub, g, vol0, vx, vy, q1, q2, mx, my, mc, Fsx1, Fsy1, Fsx2, Fsy2, istr, iend, jstr, jend, idle, fl)
+    ! as sl_sweep2 on a grid g: the swept fluxes (volume x value over the
+    ! step) of two fields q1, q2 (valid on the grid's halo), which share the cell volumes, the face volumes, the
+    ! masks and the sub-pass count, as msub Lin-Rood passes of the
     ! face volumes vx/msub, vy/msub in the cell volumes vol0, each pass from
     ! the previous one's pseudo-densities (exchanged; msub is the same on
-    ! all ranks); summed over the passes
+    ! all ranks); summed over the passes. Per pass: each field's pseudo-densities by its own loop (the
+    ! pseudo-volumes vs do not depend on the field and are set by both loops), ONE exchange of (qs1, qs2, vs), the
+    ! Lin-Rood coefficients once (mlr_coef) and each field's fluxes (mlr_flux)
+    !DIR$ ATTRIBUTES NOINLINE :: msweep2
     use roms_mpi, only: exchange_xxx
     use param, only: lm, mm
     implicit none
     type(mgrid_t), intent(in) :: g
     integer(kind=4), intent(in) :: msub, istr, iend, jstr, jend
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(in) :: vol0, vx, vy, q, mx, my, mc
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: Fsx, Fsy
-    logical, intent(in), optional :: idle  ! (O2) no hot face here or next door: only the passes' exchanges
-    logical, intent(in), optional :: floor ! (e) a level with a kept face: pass volumes floored at sl_vfloor
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: cc, Fx, Fy
-    logical :: fl
-    real(kind=8), allocatable, dimension(:,:), save :: qs, vs
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(in) :: vol0, vx, vy, q1, q2, mx, my, mc
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: Fsx1, Fsy1, Fsx2, Fsy2
+    logical, intent(in) :: idle            ! (O2) no hot face here or next door: only the passes' exchanges
+    logical, intent(in) :: fl              ! (e) a level with a kept face: pass volumes floored at sl_vfloor
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: cc1, cc2, Fx, Fy, vxf, cxf, vyf, cyf, dnx, dny
+    real(kind=8), allocatable, dimension(:,:), save :: qs1, qs2, vs
     real(kind=8) :: fm
     integer(kind=4) :: i, j, isub
-    if (.not. allocated(qs)) then
-      allocate(qs(GLOBAL_2D_ARRAY), vs(GLOBAL_2D_ARRAY))
-      qs = 0._8 ; vs = 0._8
+    if (.not. allocated(qs1)) then
+      allocate(qs1(GLOBAL_2D_ARRAY), qs2(GLOBAL_2D_ARRAY), vs(GLOBAL_2D_ARRAY))
+      qs1 = 0._8 ; qs2 = 0._8 ; vs = 0._8
     end if
-    if (present(idle)) then
-      if (idle) then                         ! the neighbours read halos of start values from here (finite, and
-        !                                      the same whatever the run's history: a restart repeats them)
-        Fsx = 0._8 ; Fsy = 0._8
-        if (msub > 1) then
-          do j = g%jlo, g%jhi
-            do i = g%ilo, g%ihi
-              qs(i,j) = q(i,j) ; vs(i,j) = vol0(i,j)
-            end do
+    if (idle) then                           ! the neighbours read halos of start values from here (finite, and
+      !                                        the same whatever the run's history: a restart repeats them)
+      Fsx1 = 0._8 ; Fsy1 = 0._8 ; Fsx2 = 0._8 ; Fsy2 = 0._8
+      if (msub > 1) then
+        do j = g%jlo, g%jhi
+          do i = g%ilo, g%ihi
+            qs1(i,j) = q1(i,j) ; qs2(i,j) = q2(i,j) ; vs(i,j) = vol0(i,j)
           end do
-        end if
-        do isub = 2, msub
-          call exchange_xxx(qs, vs)
         end do
-        return
       end if
+      do isub = 2, msub
+        call exchange_xxx(qs1, qs2, vs)
+      end do
+      return
     end if
-    fl = .false.
-    if (present(floor)) fl = floor
     fm = 1._8/dble(msub)
     do j = g%jlo, g%jhi
       do i = g%ilo, g%ihi
-        qs(i,j) = q(i,j) ; vs(i,j) = vol0(i,j)
+        qs1(i,j) = q1(i,j) ; vs(i,j) = vol0(i,j)
+      end do
+    end do
+    do j = g%jlo, g%jhi
+      do i = g%ilo, g%ihi
+        qs2(i,j) = q2(i,j)
       end do
     end do
     do j = g%j0, g%j1
       do i = g%i0, g%i1
-        cc(i,j) = vol0(i,j)*q(i,j)
+        cc1(i,j) = vol0(i,j)*q1(i,j)
       end do
     end do
-    Fsx = 0._8 ; Fsy = 0._8
+    do j = g%j0, g%j1
+      do i = g%i0, g%i1
+        cc2(i,j) = vol0(i,j)*q2(i,j)
+      end do
+    end do
+    Fsx1 = 0._8 ; Fsy1 = 0._8 ; Fsx2 = 0._8 ; Fsy2 = 0._8
     do isub = 1, msub
       if (isub > 1) then
         do j = g%j0, g%j1
@@ -4229,35 +4416,68 @@ contains
               if (vs(i,j) < sl_vfloor*vol0(i,j)) then
                 vs(i,j) = sl_vfloor*vol0(i,j)
               else
-                qs(i,j) = cc(i,j)/vs(i,j)
+                qs1(i,j) = cc1(i,j)/vs(i,j)
               end if
             else
-              if (vs(i,j) > 0._8) qs(i,j) = cc(i,j)/vs(i,j)
+              if (vs(i,j) > 0._8) qs1(i,j) = cc1(i,j)/vs(i,j)
             end if
           end do
         end do
-        call exchange_xxx(qs, vs)
+        do j = g%j0, g%j1                        ! the same loop for the second field (vs takes the same values)
+          do i = g%i0, g%i1
+            vs(i,j) = vol0(i,j) - dble(isub-1)*fm*(vx(i+1,j)-vx(i,j)+vy(i,j+1)-vy(i,j))
+            if (fl) then
+              if (vs(i,j) < sl_vfloor*vol0(i,j)) then
+                vs(i,j) = sl_vfloor*vol0(i,j)
+              else
+                qs2(i,j) = cc2(i,j)/vs(i,j)
+              end if
+            else
+              if (vs(i,j) > 0._8) qs2(i,j) = cc2(i,j)/vs(i,j)
+            end if
+          end do
+        end do
+        call exchange_xxx(qs1, qs2, vs)
       end if
-      call mlr_pass(qs, vs, vx, vy, fm, mx, my, mc, Fx, Fy, g, istr, iend, jstr, jend)
+      call mlr_coef(vs, vx, vy, fm, vxf, cxf, vyf, cyf, dnx, dny, g, istr, iend, jstr, jend)
+      call mlr_flux(qs1, vs, vxf, cxf, vyf, cyf, dnx, dny, mx, my, mc, Fx, Fy, g, istr, iend, jstr, jend)
       do j = g%j0, g%j1
         do i = g%i0, g%i1+1
-          Fsx(i,j) = Fsx(i,j) + Fx(i,j)
+          Fsx1(i,j) = Fsx1(i,j) + Fx(i,j)
         end do
       end do
       do j = g%j0, g%j1+1
         do i = g%i0, g%i1
-          Fsy(i,j) = Fsy(i,j) + Fy(i,j)
+          Fsy1(i,j) = Fsy1(i,j) + Fy(i,j)
         end do
       end do
       if (isub < msub) then
         do j = g%j0, g%j1
           do i = g%i0, g%i1
-            cc(i,j) = cc(i,j) - (Fx(i+1,j)-Fx(i,j)+Fy(i,j+1)-Fy(i,j))
+            cc1(i,j) = cc1(i,j) - (Fx(i+1,j)-Fx(i,j)+Fy(i,j+1)-Fy(i,j))
+          end do
+        end do
+      end if
+      call mlr_flux(qs2, vs, vxf, cxf, vyf, cyf, dnx, dny, mx, my, mc, Fx, Fy, g, istr, iend, jstr, jend)
+      do j = g%j0, g%j1
+        do i = g%i0, g%i1+1
+          Fsx2(i,j) = Fsx2(i,j) + Fx(i,j)
+        end do
+      end do
+      do j = g%j0, g%j1+1
+        do i = g%i0, g%i1
+          Fsy2(i,j) = Fsy2(i,j) + Fy(i,j)
+        end do
+      end do
+      if (isub < msub) then
+        do j = g%j0, g%j1
+          do i = g%i0, g%i1
+            cc2(i,j) = cc2(i,j) - (Fx(i+1,j)-Fx(i,j)+Fy(i,j+1)-Fy(i,j))
           end do
         end do
       end if
     end do
-  end subroutine msweep
+  end subroutine msweep2
 
 ! ----------------------------------------------------------------------
   real(kind=8) function coru(va, i, j, k)
@@ -5448,11 +5668,14 @@ contains
   subroutine sl_uv_hflux(k, ru, rv, UFx, UFe, VFx, VFe, istr, iend, jstr, jend)
     ! step3d_uv1, level k, after the stock horizontal momentum fluxes of
     ! u* (compute_horiz_rhs_uv_terms.h; ru units): on the hot faces the blend
-    ! (1 - w) F_stock + w F_swept(u~)/dt (msweep: the swept volumes dt (U^n +
+    ! (1 - w) F_stock + w F_swept(u~)/dt (msweep2: the swept volumes dt (U^n +
     ! U*)/2), added to ru, rv as the change of the flux divergence; per cell
     ! the blended advective rate and the blended and stock transport
     ! divergences (the hot columns' pseudo-density); the horizontal part of
-    ! the new carry (the swept fluxes of e^n weighted by w, pg units)
+    ! the new carry (the swept fluxes of e^n weighted by w, pg units). Per
+    ! grid the departure field and e^n are swept in one call of msweep2, which
+    ! shares each pass's coefficients and makes one exchange a pass for both
+    !DIR$ ATTRIBUTES NOINLINE :: sl_uv_hflux
     use dimensions, only: nz, inode, jnode
     use param, only: np_xi, np_eta
     use scalars, only: dt
@@ -5462,7 +5685,7 @@ contains
     integer(kind=4), intent(in) :: k, istr, iend, jstr, jend
     real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2,nz), intent(inout) :: ru, rv
     real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(in) :: UFx, UFe, VFx, VFe
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: q, Fsx, Fsy, dfx, dfy, tx, ty, gx, gy
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: q, q2, Fsx, Fsy, Fsx2, Fsy2, dfx, dfy, tx, ty, gx, gy
     real(kind=8) :: w, a
     integer(kind=4) :: i, j
 # include "compute_auxiliary_bounds.h"
@@ -5474,8 +5697,9 @@ contains
     dfx = 0._8 ; dfy = 0._8 ; gx = tx ; gy = ty
     if (sl_levhm(k)) then
       q = sl_ut(:,:,k)
-      call msweep(sl_msubm(k), gu, mvolu(:,:,k), mvux(:,:,k), mvuy(:,:,k), q, mmxu, mmyu, umask, Fsx, Fsy,&
-      &           istr, iend, jstr, jend, idle=.not. sl_lact(k), floor=sl_keepm(k))
+      q2 = sl_ue(:,:,k)
+      call msweep2(sl_msubm(k), gu, mvolu(:,:,k), mvux(:,:,k), mvuy(:,:,k), q, q2, mmxu, mmyu, umask, Fsx, Fsy,&
+      &            Fsx2, Fsy2, istr, iend, jstr, jend, .not. sl_lact(k), sl_keepm(k))
       do j = gu%j0, gu%j1
         do i = gu%i0, gu%i1+1
           w = mwux(i,j,k)
@@ -5503,13 +5727,10 @@ contains
       end do
       if (sl_diag > 0) call budget(gu, dfx, dfy, 1)
       ! the new carry: swept fluxes of e^n
-      q = sl_ue(:,:,k)
-      call msweep(sl_msubm(k), gu, mvolu(:,:,k), mvux(:,:,k), mvuy(:,:,k), q, mmxu, mmyu, umask, Fsx, Fsy,&
-      &           istr, iend, jstr, jend, idle=.not. sl_lact(k), floor=sl_keepm(k))
       do j = gu%j0, gu%j1
         do i = gu%i0, gu%i1
-          sl_eun(i,j,k) = -(mwux(i+1,j,k)*Fsx(i+1,j) - mwux(i,j,k)*Fsx(i,j)&
-          &               + mwuy(i,j+1,k)*Fsy(i,j+1) - mwuy(i,j,k)*Fsy(i,j))/dt*umask(i,j)
+          sl_eun(i,j,k) = -(mwux(i+1,j,k)*Fsx2(i+1,j) - mwux(i,j,k)*Fsx2(i,j)&
+          &               + mwuy(i,j+1,k)*Fsy2(i,j+1) - mwuy(i,j,k)*Fsy2(i,j))/dt*umask(i,j)
         end do
       end do
     end if
@@ -5525,8 +5746,9 @@ contains
     dfx = 0._8 ; dfy = 0._8 ; gx = tx ; gy = ty
     if (sl_levhm(k)) then
       q = sl_vt(:,:,k)
-      call msweep(sl_msubm(k), gv, mvolv(:,:,k), mvvx(:,:,k), mvvy(:,:,k), q, mmxv, mmyv, vmask, Fsx, Fsy,&
-      &           istr, iend, jstr, jend, idle=.not. sl_lact(k), floor=sl_keepm(k))
+      q2 = sl_ve(:,:,k)
+      call msweep2(sl_msubm(k), gv, mvolv(:,:,k), mvvx(:,:,k), mvvy(:,:,k), q, q2, mmxv, mmyv, vmask, Fsx, Fsy,&
+      &            Fsx2, Fsy2, istr, iend, jstr, jend, .not. sl_lact(k), sl_keepm(k))
       do j = gv%j0, gv%j1
         do i = gv%i0, gv%i1+1
           w = mwvx(i,j,k)
@@ -5553,13 +5775,10 @@ contains
         end do
       end do
       if (sl_diag > 0) call budget(gv, dfx, dfy, 2)
-      q = sl_ve(:,:,k)
-      call msweep(sl_msubm(k), gv, mvolv(:,:,k), mvvx(:,:,k), mvvy(:,:,k), q, mmxv, mmyv, vmask, Fsx, Fsy,&
-      &           istr, iend, jstr, jend, idle=.not. sl_lact(k), floor=sl_keepm(k))
       do j = gv%j0, gv%j1
         do i = gv%i0, gv%i1
-          sl_evn(i,j,k) = -(mwvx(i+1,j,k)*Fsx(i+1,j) - mwvx(i,j,k)*Fsx(i,j)&
-          &               + mwvy(i,j+1,k)*Fsy(i,j+1) - mwvy(i,j,k)*Fsy(i,j))/dt*vmask(i,j)
+          sl_evn(i,j,k) = -(mwvx(i+1,j,k)*Fsx2(i+1,j) - mwvx(i,j,k)*Fsx2(i,j)&
+          &               + mwvy(i,j+1,k)*Fsy2(i,j+1) - mwvy(i,j,k)*Fsy2(i,j))/dt*vmask(i,j)
         end do
       end do
     end if
