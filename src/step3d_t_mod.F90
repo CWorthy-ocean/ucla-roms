@@ -74,6 +74,9 @@ contains
   use surf_flux, only: stflx, srflx
   use tracers, only: t, itands, wrt_t_dia, exchange_tracers
   use advection, only: t_vadv_pre, t_vadv_cor
+  use tracer_adv_mod, only: split_flux, fx3, fe3, scheme, SCHEME_DEFAULT, SCHEME_HSIMT, any_hsimt, any_mpdata
+  use tracer_adv_schemes_mod, only: prepare_schemes_step, hsimt_hflux, upstream_hflux,&
+  &apply_split_corrector
 #ifdef MARBL
   use marbl_driver, only: marbldrv_column_physics, iALK, iDIC,&
   &is_marbl_step, marbldrv_impose_constant_fe
@@ -195,6 +198,8 @@ contains
 !       write(60,*) 't:          ',t(10,10,20,nnew,1)
 !     endif
 
+  if (any_hsimt .or. any_mpdata) call prepare_schemes_step   ! explicit-transport Hz, Courant numbers
+
   do itrc=1,nt
 
 # ifdef ADV_ISONEUTRAL
@@ -212,7 +217,19 @@ contains
 ! concentration of tracer "itrc" taken at time corresponding to "nstp"
 ! and already MULTIPLIED by Hz(:,:,:) at "nstp" in "pre_step3d_tile".
 
+      if (scheme(itrc) == SCHEME_DEFAULT) then
 # include "compute_horiz_tracer_fluxes.h"
+      else
+        ! HSIMT or MPDATA (tracer_adv_schemes_mod): fluxes of t(nstp) with the
+        ! corrector transports, river faces as for the default scheme. For
+        ! MPDATA these are the first-order upstream fluxes, corrected in pass B.
+        if (scheme(itrc) == SCHEME_HSIMT) then
+          call hsimt_hflux(k, itrc, FX, FE)
+        else
+          call upstream_hflux(k, itrc, FX, FE)
+        endif
+# include "compute_horiz_river_fluxes.h"
+      endif
 
 # ifdef DIAGNOSTICS
 #  ifndef ADV_ISONEUTRAL
@@ -222,6 +239,20 @@ contains
 #  endif
 # endif
 
+      if (split_flux(itrc)) then
+        ! Split-flux tracer: keep the final horizontal fluxes of this level for
+        ! the 3-D update after the loop (see below)
+        do j=jstr,jend
+          do i=istr,iend+1
+            fx3(i,j,k)=FX(i,j)
+          enddo
+        enddo
+        do j=jstr,jend+1
+          do i=istr,iend
+            fe3(i,j,k)=FE(i,j)
+          enddo
+        enddo
+      else
       do j=jstr,jend
         do i=istr,iend
           t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc) -dt*pm(i,j)&
@@ -230,6 +261,7 @@ contains
           &)
         enddo
       enddo                 !-->  discard FX,FE
+      endif
 
 #if defined MARBL && defined MARBL_DIAGS && defined UPSCALING
       if (do_upscale) then
@@ -931,7 +963,17 @@ contains
   endif ! cdr_source
 #endif
 
+! Split-flux tracers (tracer_adv_mod): the horizontal fluxes were stored above
+! instead of applied. Right here, per tracer because fx3, fe3, fc3 hold one
+! tracer at a time: vertical fluxes, optional limiter, then both divergences
+! (see apply_split_corrector). The vertical fluxes are then not applied in the
+! row loop below. The cost scales with the number of split tracers. The work
+! is in a separate routine so that this loop, and with it the arithmetic of
+! the default tracers, compiles exactly as without split tracers.
+  if (split_flux(itrc)) call apply_split_corrector(itrc, istr, iend, jstr, jend, FC)
+
 enddo     !<-- itrc (horizontal advection and sources)
+
 
 ! Vertical advection, surface fluxes and implicit vertical mixing. The tracer
 ! loop sits inside the row loop so the row's Hz, Akt, Wi and We stay in cache
@@ -940,7 +982,9 @@ enddo     !<-- itrc (horizontal advection and sources)
   do j=jstr,jend
   do itrc=1,nt
 
+    if (.not. split_flux(itrc)) then   ! split tracers: fluxes done above
 # include "compute_vert_tracer_fluxes.h"
+    endif
 
 # ifdef DIAGNOSTICS
     if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
@@ -957,8 +1001,10 @@ enddo     !<-- itrc (horizontal advection and sources)
 
     do k=1,nz
       do i=istr,iend
-        t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc) -dt*pm(i,j)*pn(i,j)&
-        &*(FC(i,k)-FC(i,k-1))
+        if (.not. split_flux(itrc)) then   ! split tracers: already applied
+          t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc) -dt*pm(i,j)*pn(i,j)&
+          &*(FC(i,k)-FC(i,k-1))
+        endif
 
         if (pipe_source) then
           if (pipe_idx(i,j)>0._8) then                           ! pipe_source parameter will

@@ -55,6 +55,7 @@ contains
     use tides, only: read_nml_tides               !TIDAL_FRC_SETTINGS
     use bulk_frc, only: read_nml_surf_frc         !SURF_FRC_SETTINGS
     use tracers, only: read_nml_tracers           !TS_SETTINGS
+    use tracer_adv_mod, only: read_nml_tracer_adv !TRACER_ADVECTION_SETTINGS (optional)
 #if defined MARBL && defined MARBL_DIAGS && defined UPSCALING
     use upscale_output, only: read_nml_upscale    !UPSCALE_SETTINGS
 #endif
@@ -133,6 +134,7 @@ contains
 #endif
    call read_nml_stdout_diag
    call read_nml_implicit_fs
+   call read_nml_tracer_adv
 
    ! Stop on any namelist error before the values are used (a path cut off
    ! by the read, a missing input file, ...)

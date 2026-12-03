@@ -633,3 +633,35 @@ fs_tol = 1.0e-8                      ! Relative residual of the elliptic solve (
 fs_verbose = 0                       ! 1 FS_SOLVE line per step, FS_COST cost table at the end; 2 + FS_VOL
                                      ! volume budget and FS_SRC source volumes (FS_SRC also with fs_mode = 'split')
 /
+
+
+
+!================================================================================
+!                          TRACER ADVECTION (per tracer)
+!================================================================================
+! Optional group: if it is absent, every tracer keeps the compiled advection
+! scheme and no flux limiter. Tracers are selected by name (t_vname, any case);
+! ALL_BGC selects every tracer after temperature and salinity. An unknown name,
+! or a tracer in both mpdata_tracers and hsimt_tracers, stops the run at start.
+! Listed tracers cannot be combined with ADV_ISONEUTRAL, DIAGNOSTICS, or
+! MARBL_DIAGS with UPSCALING. Each listed tracer adds work and memory traffic
+! per step.
+! HSIMT (Wu and Zhu 2010): third-order, horizontal and vertical together,
+!   monotone (TVD), so it trims extrema; no halo exchange.
+! MPDATA (Smolarkiewicz): horizontal and vertical together, positive definite
+!   with a flux limiter on the antidiffusive pass(es), but more diffusive than
+!   the default and about twice its cost; mpdata_iters halo exchanges of the
+!   intermediate field per step.
+! Both are forward in time and use the explicit vertical velocity only; the
+! implicit part is handled by the vertical solve as for other tracers.
+! posdef_limit_tracers (default scheme or HSIMT/MPDATA): keeps each cell
+!   non-negative, conserves exactly, does not bound from above; one halo
+!   exchange per tracer per step.
+!================================================================================
+&TRACER_ADVECTION_SETTINGS                                     !tracer_adv_mod.F90
+mpdata_tracers = ' '            ! Tracers advected with MPDATA (horizontal + vertical)
+hsimt_tracers = ' '             ! Tracers advected with HSIMT (horizontal + vertical)
+posdef_limit_tracers = ' '      ! Tracers whose corrector fluxes get the positivity-only
+                                ! limiter (conservative, not monotone; Skamarock 2006)
+mpdata_iters = 1                ! Antidiffusive passes of MPDATA (>= 1)
+/
