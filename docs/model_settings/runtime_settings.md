@@ -369,7 +369,7 @@ Write an output file containing CDR-relevant fields.
 
 Optional: if the group is missing, the defaults apply. Used only with `CDR_LITE` tracers (`nt_cdr_oae` or `nt_cdr_dor` > 0 in `PARAM_SETTINGS`).
 
-These settings control the carbonate sensitivities (beta = dDIC/dCO2, eta = dDIC/dALK) used in the linearized air-sea CO2 flux of the `CDR_LITE` DIC tracers.
+These settings control the carbonate sensitivities (beta = dDIC/dCO2, eta = dDIC/dALK) used in the linearized air-sea CO2 flux of the `CDR_LITE` DIC tracers. The [CDR-LiTE](cdr_lite.md) page explains the method, which is that of {cite:t}`loose2026`.
 
 | Setting | Description |
 |--------|-------------|
