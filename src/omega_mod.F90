@@ -206,9 +206,34 @@ contains
       enddo
     enddo
 
-    if (WESTERN_EDGE) then                       ! Set lateral
-      do k=0,nz                                   ! boundary
-        do j=jstr,jend                           ! conditions
+    call omega_bc_tile (istr,iend,jstr,jend)     ! Set lateral boundary conditions
+
+!      call wrt_instant(We, 'We')
+!      call wrt_instant(Wi, 'Wi')
+
+    call exchange_xxx(We,Wi)
+
+!      call wrt_instant(We, 'We')
+!      call wrt_instant(Wi, 'Wi')
+
+  end subroutine omega_tile
+
+  subroutine omega_bc_tile (istr,iend,jstr,jend)
+
+! Lateral boundary conditions of We, Wi for omega_tile and omega_cols_tile: at each physical edge of the tile the
+! first row or column outside takes the values of the edge row or column, and each physical corner those of the
+! corner cell. Copies only.
+
+    use param, only: np_eta, np_xi
+    use dimensions, only: nz, inode, jnode
+    use ocean_vars, only: wi, we
+    implicit none
+    integer(kind=4), intent(in) :: istr,iend,jstr,jend
+    integer(kind=4) i,j,k
+
+    if (WESTERN_EDGE) then
+      do k=0,nz
+        do j=jstr,jend
           We(istr-1,j,k)=We(istr,j,k)
           Wi(istr-1,j,k)=Wi(istr,j,k)
         enddo
@@ -263,15 +288,7 @@ contains
       enddo
     endif
 
-!      call wrt_instant(We, 'We')
-!      call wrt_instant(Wi, 'Wi')
-
-    call exchange_xxx(We,Wi)
-
-!      call wrt_instant(We, 'We')
-!      call wrt_instant(Wi, 'Wi')
-
-  end subroutine omega_tile
+  end subroutine omega_bc_tile
 
   subroutine omega_cols_tile (istr,iend,jstr,jend, rd)
 
@@ -461,62 +478,7 @@ contains
     enddo
 
     ! omega_tile's lateral boundary conditions and exchange, as they are
-    if (WESTERN_EDGE) then
-      do k=0,nz
-        do j=jstr,jend
-          We(istr-1,j,k)=We(istr,j,k)
-          Wi(istr-1,j,k)=Wi(istr,j,k)
-        enddo
-      enddo
-    endif
-    if (EASTERN_EDGE) then
-      do k=0,nz
-        do j=jstr,jend
-          We(iend+1,j,k)=We(iend,j,k)
-          Wi(iend+1,j,k)=Wi(iend,j,k)
-        enddo
-      enddo
-    endif
-    if (SOUTHERN_EDGE) then
-      do k=0,nz
-        do i=istr,iend
-          We(i,jstr-1,k)=We(i,jstr,k)
-          Wi(i,jstr-1,k)=Wi(i,jstr,k)
-        enddo
-      enddo
-    endif
-    if (NORTHERN_EDGE) then
-      do k=0,nz
-        do i=istr,iend
-          We(i,jend+1,k)=We(i,jend,k)
-          Wi(i,jend+1,k)=Wi(i,jend,k)
-        enddo
-      enddo
-    endif
-    if (WESTERN_EDGE .and. SOUTHERN_EDGE) then
-      do k=0,nz
-        We(istr-1,jstr-1,k)=We(istr,jstr,k)
-        Wi(istr-1,jstr-1,k)=Wi(istr,jstr,k)
-      enddo
-    endif
-    if (WESTERN_EDGE .and. NORTHERN_EDGE) then
-      do k=0,nz
-        We(istr-1,jend+1,k)=We(istr,jend,k)
-        Wi(istr-1,jend+1,k)=Wi(istr,jend,k)
-      enddo
-    endif
-    if (EASTERN_EDGE .and. SOUTHERN_EDGE) then
-      do k=0,nz
-        We(iend+1, jstr-1,k)=We(iend,jstr,k)
-        Wi(iend+1, jstr-1,k)=Wi(iend,jstr,k)
-      enddo
-    endif
-    if (EASTERN_EDGE .and. NORTHERN_EDGE) then
-      do k=0,nz
-        We(iend+1,jend+1,k)=We(iend,jend,k)
-        Wi(iend+1,jend+1,k)=Wi(iend,jend,k)
-      enddo
-    endif
+    call omega_bc_tile (istr,iend,jstr,jend)
 
     call exchange_xxx(We,Wi)
 
