@@ -316,12 +316,12 @@ output_period_bgc_avg = 100     ! Averaging and output period (s)
 nrpf_bgc_avg = 10               ! Number of time records per BGC average file
 !
 wrt_bgc_dia_his = .false.   ! Write instantaneous BGC diagnostics to output
-output_period_bgc_his_dia = 100 ! Period of diagnostics output (s)
-nrpf_bgc_his_dia = 10           ! Number of time records per BGC diagnostics file
+output_period_bgc_dia_his = 100 ! Period of diagnostics output (s)
+nrpf_bgc_dia_his = 10           ! Number of time records per BGC diagnostics file
 !
 wrt_bgc_dia_avg = .false.   ! Write averaged BGC diagnostics to output
-output_period_bgc_avg_dia = 100 ! Averaging and output period of diagnostics (s)
-nrpf_bgc_avg_dia = 10           ! Number of time records per BGC diagnostics file
+output_period_bgc_dia_avg = 100 ! Averaging and output period of diagnostics (s)
+nrpf_bgc_dia_avg = 10           ! Number of time records per BGC diagnostics file
 /
 
 &MARBL_BIOGEOCHEMISTRY_SETTINGS                                 !marbl_driver.F90
@@ -361,9 +361,7 @@ cdr_source = .false.             ! Apply CDR perturbation (T) or not (F)
 cdr_file = "cdr_release.nc"      ! File path to CDR perturbation
 cdr_ncdr_parm = 1                    ! Parameterized releases: number of releases
 cdr_nz_chd = 0                       ! Depth profiles: levels in the forcing file (0: take from its s_rho)
-cdr_forcing_depth_profiles = .false. ! Apply CDR forcing from a depth profile
-cdr_forcing_3d = .false.             ! Apply CDR forcing from a fully 3D distribution
-cdr_forcing_parameterized = .false.  ! Apply CDR forcing from Gaussian parameters
+cdr_forcing_type = ''                ! Required with cdr_source: 'parameterized' (Gaussian parameters), 'depth_profiles' or '3d' (fully 3D distribution)
 cdr_time_interpolation = .false.     ! Interpolate linearly between forcing records
 cdr_relocate_to_wet_pts = .false. ! Relocate CDR perturbation to sea if on land
 cdr_volume = .false.             ! Read in volume flux/tracer concentration
@@ -454,8 +452,8 @@ nrpf_cdr_gas = 4                     ! Time records per output file
 ! tracers (their own boundary fluxes), or both
 !----------------
 do_upscale = .false.           ! Record CDR tracer fluxes through domain boundaries
-nrpf_uscl = 48                 ! Number of records per file
-output_period_uscl = 100       ! Output period (s)
+nrpf_upscale = 48                 ! Number of records per file
+output_period_upscale = 100       ! Output period (s)
 /
 
 !================================================================================
@@ -500,12 +498,11 @@ linear_drag = .false. ! T: linear drag rdrg only (no quadratic or log-layer drag
 !------------------------
 akv_bak = 0.0        ! Background vertical viscosity (m2/s)
 akt_bak = 0.0 0.0    ! Background vertical diffusivity (m2/s) for each tracer; values beyond the number of tracers are ignored
-ana_vmix = .false.   ! T: Akv and Akt from the case's ana_vmix.h (needs lmd_mixing = .false.)
-lmd_mixing = .true.    ! T: vertical mixing of Large et al. (1994); F: Akv, Akt = akv_bak, akt_bak (or ana_vmix)
-lmd_kpp = .true.       ! T: with lmd_mixing, the KPP surface boundary layer
-lmd_bkpp = .true.      ! T: with lmd_mixing, the KPP bottom boundary layer
+vmix_scheme = 'lmd'  ! 'lmd': Large et al. (1994); 'background': Akv, Akt = akv_bak, akt_bak; 'analytical': Akv, Akt from the case's ana_vmix.h
+lmd_kpp = .true.       ! T: with vmix_scheme = 'lmd', the KPP surface boundary layer
+lmd_bkpp = .true.      ! T: with vmix_scheme = 'lmd', the KPP bottom boundary layer
 lmd_nonlocal = .true.  ! T: with lmd_kpp, the nonlocal flux of the surface boundary layer
-lmd_rimix = .true.     ! T: with lmd_mixing, interior mixing by shear instability (gradient Richardson number)
+lmd_rimix = .true.     ! T: with vmix_scheme = 'lmd', interior mixing by shear instability (gradient Richardson number)
 lmd_convec = .false.   ! T: with lmd_rimix, convective adjustment where the Richardson number is negative
 /
 
@@ -554,9 +551,8 @@ uv_cor = .true.                 ! T: Coriolis force in the momentum equations
 
 &V_SPONGE_SETTINGS                                                   !scalars.F90
 !-----------------
-! Optional group; without it there is no sponge (v_sponge = 0)
+! Optional group; without it, or with v_sponge = 0 and v_sponge_trc = 0, there is no sponge
 !-----------------
-use_boundary_sponge = .true. ! Extra viscosity and diffusivity along the open boundaries if T (the default)
 v_sponge = 1.0 ! Maximum viscosity in sponge layer (m2/s)
 v_sponge_trc = -1.0 ! Maximum tracer diffusivity in sponge layer (m2/s); 0 for a sponge on currents only, negative for the same as v_sponge
 sponge_profile = 'linear' ! Profile of the sponge across its width: 'linear' or 'cosine'

@@ -707,8 +707,7 @@ def test_converted_filament(tmp_path, input_dir, reference_results):
     nml["PARAM_SETTINGS"].update({"NP_XI": 2, "NP_ETA": 2, "LLm": 64, "MMm": 64, "nz": 32})
     nml["VERTICAL_MIXING_SETTINGS"] = {"akv_bak": 0., "akt_bak": 0.}
     nml["TRACER_DIFF2"] = {"tnu2": 0.}
-    nml["LIN_RHO_EOS_SETTINGS"] = {"Tcoef": 0.2, "T0": 1.0}
-    nml["RHO0_SETTINGS"]["rho0"] = 1000
+    nml["EOS_SETTINGS"].update({"rho0": 1000, "Tcoef": 0.2, "T0": 1.0})
     nml["S_COORD"]["theta_b"] = 2.0
     converted, p = _convert(tmp_path, FILAMENT_KEYS, nml, force=True)
     assert p.returncode == 1 and "FILAMENT_IDEAL was retired" in p.stderr

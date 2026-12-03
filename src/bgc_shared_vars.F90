@@ -44,11 +44,11 @@ module bgc_shared_vars
   real(kind=8)    :: output_period_bgc_avg = 0._8        ! output averaging period in seconds
   integer(kind=4) :: nrpf_bgc_avg          = 0                  ! total recs per file
 
-  real(kind=8)    :: output_period_bgc_his_dia = 0._8  ! output period in seconds
-  integer(kind=4) :: nrpf_bgc_his_dia          = 0             ! total recs per file
+  real(kind=8)    :: output_period_bgc_dia_his = 0._8  ! output period in seconds
+  integer(kind=4) :: nrpf_bgc_dia_his          = 0             ! total recs per file
 
-  real(kind=8)    :: output_period_bgc_avg_dia = 0._8    ! output period in seconds
-  integer(kind=4) :: nrpf_bgc_avg_dia          = 0              ! total recs per file
+  real(kind=8)    :: output_period_bgc_dia_avg = 0._8    ! output period in seconds
+  integer(kind=4) :: nrpf_bgc_dia_avg          = 0              ! total recs per file
 
   logical, public :: wrt_bgc_his = .false., wrt_bgc_avg = .false.,&
   &wrt_bgc_dia_his = .false., wrt_bgc_dia_avg = .false.
@@ -57,8 +57,8 @@ module bgc_shared_vars
   &wrt_bgc_his, wrt_bgc_avg, wrt_bgc_dia_his, wrt_bgc_dia_avg,&
   &output_period_bgc_his, nrpf_bgc_his,&
   &output_period_bgc_avg, nrpf_bgc_avg,&
-  &output_period_bgc_his_dia, nrpf_bgc_his_dia,&
-  &output_period_bgc_avg_dia, nrpf_bgc_avg_dia
+  &output_period_bgc_dia_his, nrpf_bgc_dia_his,&
+  &output_period_bgc_dia_avg, nrpf_bgc_dia_avg
 !
 ! Diagnostic variables appearing in average and history files:
 !
@@ -97,9 +97,9 @@ contains
     call check_stream(wrt_bgc_avg, 'wrt_bgc_avg',&
     &output_period_bgc_avg, 'output_period_bgc_avg', nrpf_bgc_avg, 'nrpf_bgc_avg')
     call check_stream(wrt_bgc_dia_his, 'wrt_bgc_dia_his',&
-    &output_period_bgc_his_dia, 'output_period_bgc_his_dia', nrpf_bgc_his_dia, 'nrpf_bgc_his_dia')
+    &output_period_bgc_dia_his, 'output_period_bgc_dia_his', nrpf_bgc_dia_his, 'nrpf_bgc_dia_his')
     call check_stream(wrt_bgc_dia_avg, 'wrt_bgc_dia_avg',&
-    &output_period_bgc_avg_dia, 'output_period_bgc_avg_dia', nrpf_bgc_avg_dia, 'nrpf_bgc_avg_dia')
+    &output_period_bgc_dia_avg, 'output_period_bgc_dia_avg', nrpf_bgc_dia_avg, 'nrpf_bgc_dia_avg')
 
   contains
 

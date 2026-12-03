@@ -85,13 +85,16 @@ module cdr_frc
 
   integer(kind=4) :: cdr_nz_chd = 0  ! Number of vertical layers in the forcing file, or, if upscaling,
 ! the number of vertical layers in the child grid.
-  logical, public :: cdr_source = .false.,&
-  &cdr_forcing_depth_profiles = .false., cdr_forcing_3d = .false., cdr_forcing_parameterized = .false.,&
-  &cdr_time_interpolation = .false., cdr_relocate_to_wet_pts = .false., cdr_volume = .false.
+  logical, public :: cdr_source = .false.
+  ! CDR_FRC_SETTINGS cdr_forcing_type: 'parameterized', 'depth_profiles' or '3d' ('' = unset).
+  ! The code tests the three logicals, which read_nml_cdr_frc sets from the string.
+  character(len=16) :: cdr_forcing_type = ''
+  logical, public :: cdr_forcing_depth_profiles = .false., cdr_forcing_3d = .false.,&
+  &cdr_forcing_parameterized = .false.
+  logical, public :: cdr_time_interpolation = .false., cdr_relocate_to_wet_pts = .false., cdr_volume = .false.
 
   namelist /CDR_FRC_SETTINGS/ cdr_file, cdr_ncdr_parm, cdr_nz_chd, cdr_source,&
-  &cdr_forcing_depth_profiles, cdr_forcing_3d, cdr_forcing_parameterized,&
-  &cdr_time_interpolation, cdr_relocate_to_wet_pts, cdr_volume
+  &cdr_forcing_type, cdr_time_interpolation, cdr_relocate_to_wet_pts, cdr_volume
 
 
   !!! (1) Parameterized releases
@@ -267,6 +270,21 @@ contains
     call check_nml_string(cdr_file, 'CDR_FRC_SETTINGS cdr_file', module_name//'/'//sr_name)
     close(namelist_unit)
 
+    select case (trim(cdr_forcing_type))
+    case ('')
+    case ('parameterized')
+      cdr_forcing_parameterized = .true.
+    case ('depth_profiles')
+      cdr_forcing_depth_profiles = .true.
+    case ('3d')
+      cdr_forcing_3d = .true.
+    case default
+      call error_log%raise_global(&
+      &context = module_name//'/'//sr_name,&
+      &info="CDR_FRC_SETTINGS cdr_forcing_type = '"//trim(cdr_forcing_type)//"' is not a choice:"//&
+      &" use 'parameterized', 'depth_profiles' or '3d'")
+    end select
+
   end subroutine read_nml_cdr_frc
 
 ! ----------------------------------------------------------------------
@@ -278,27 +296,15 @@ contains
     implicit none
     character(len=12) :: sr_name = "init_cdr_frc"
     ! local
-    integer(kind=4)      :: ierr, type_count =0
+    integer(kind=4)      :: ierr
     integer(kind=4)      :: ncid
     character(1) :: tmp1
 
-    ! Check if we selected too many forcing types
-    if (cdr_forcing_depth_profiles) type_count = type_count+1
-    if (cdr_forcing_3d)             type_count = type_count+1
-    if (cdr_forcing_parameterized)  type_count = type_count+1
-
-    if (type_count==0) then
+    if (cdr_forcing_type == '') then
       call error_log%raise_global(&
-      &context=module_name//"/"//sr_name,&
-      &info="cdr_source set to true, "//&
-      &"but no forcing type selected")
-    else if (type_count>1) then
-      ! checked before the 3D branch: set_cdr_frc tests the types in another
-      ! order than this routine, so two types would read unallocated arrays
-      call error_log%raise_global(&
-      &context=module_name//"/"//sr_name,&
-      &info="More than one CDR forcing type selected: set only one of "//&
-      &"cdr_forcing_parameterized, cdr_forcing_depth_profiles, cdr_forcing_3d")
+      &context=module_name//'/'//sr_name,&
+      &info="CDR_FRC_SETTINGS cdr_source = .true. needs cdr_forcing_type: "//&
+      &"'parameterized', 'depth_profiles' or '3d'")
     endif
 
     ! cdr_vol, which step2d and omega read whenever cdr_volume is set, only
@@ -306,8 +312,8 @@ contains
     if (cdr_volume .and. .not. cdr_forcing_parameterized) then
       call error_log%raise_global(&
       &context=module_name//"/"//sr_name,&
-      &info="cdr_volume = .true. requires "//&
-      &"cdr_forcing_parameterized = .true.")
+      &info="CDR_FRC_SETTINGS cdr_volume = .true. requires "//&
+      &"cdr_forcing_type = 'parameterized'")
     endif
 
     if (.not. spherical) then
@@ -317,7 +323,7 @@ contains
       if (.not. cdr_forcing_3d) then
         call error_log%raise_global(&
         &context=module_name//"/"//sr_name,&
-        &info="cdr_forcing_parameterized and cdr_forcing_depth_profiles "//&
+        &info="CDR_FRC_SETTINGS cdr_forcing_type 'parameterized' and 'depth_profiles' "//&
         &"place releases by cdr_lon/cdr_lat and need a spherical grid "//&
         &"(lon_rho/lat_rho): GRID_SETTINGS spherical = .true.")
       endif
@@ -327,9 +333,8 @@ contains
     if (cdr_forcing_3d .and. .not. use_marbl) then
       call error_log%raise_global(&
       &context=module_name//"/"//sr_name,&
-      &info="cdr_forcing_3d forces MARBL's ALK and DIC and needs MARBL (use_marbl = .true.); "//&
-      &"without MARBL use cdr_forcing_parameterized or "//&
-      &"cdr_forcing_depth_profiles")
+      &info="CDR_FRC_SETTINGS cdr_forcing_type = '3d' forces MARBL's ALK and DIC and needs MARBL "//&
+      &"(use_marbl = .true.); without MARBL use 'parameterized' or 'depth_profiles'")
     endif
     call error_log%abort_check()
 

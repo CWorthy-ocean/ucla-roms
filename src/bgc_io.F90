@@ -19,8 +19,8 @@ module bgc_io
 ! imports from bgc_shared_vars
   use bgc_shared_vars, only: wrt_bgc_his, wrt_bgc_avg,&
        & wrt_bgc_dia_his, wrt_bgc_dia_avg,&
-       & nrpf_bgc_avg, nrpf_bgc_his, nrpf_bgc_avg_dia,&
-       & nrpf_bgc_his_dia, t, nc_dust, nc_iron,&
+       & nrpf_bgc_avg, nrpf_bgc_his, nrpf_bgc_dia_avg,&
+       & nrpf_bgc_dia_his, t, nc_dust, nc_iron,&
        & nc_xco2air, nc_xco2air_alt, nc_nox, nc_nhy,&
        & bgc_idx, t_idx, lm, mm, itands,&
        & mynode, nt_passive, output_period_bgc_avg, output_period_bgc_his,&
@@ -28,8 +28,8 @@ module bgc_io
   use bgc_forces, only: use_xco2air_forcing, use_nox_forcing, use_nhy_forcing, interp_bgc_frc
   use bgc_shared_vars, only: bgc_diag_2d_avg, bgc_diag_3d_avg,&
        &bgc_diag_2d, bgc_diag_3d, nr_bgc_diag_2d, nr_bgc_diag_3d,&
-       &nr_bgc_wrdiag_2d, nr_bgc_wrdiag_3d, output_period_bgc_avg_dia,&
-       &output_period_bgc_his_dia,&
+       &nr_bgc_wrdiag_2d, nr_bgc_wrdiag_3d, output_period_bgc_dia_avg,&
+       &output_period_bgc_dia_his,&
        &wrt_bgc_diag_2d, idx_bgc_diag_2d, vname_bgc_diag_2d,&
        &wrt_bgc_diag_3d, idx_bgc_diag_3d, vname_bgc_diag_3d
 ! /bgc_shared_vars
@@ -409,22 +409,22 @@ contains
     integer(kind=4)                :: itrc, ierr, idiag
     logical,save           :: first_step_dia_his=.true.
 
-    if (wrt_bgc_dia_his .and. mod(output_period_bgc_his_dia, dt) /= 0) then
+    if (wrt_bgc_dia_his .and. mod(output_period_bgc_dia_his, dt) /= 0) then
       write(error_info, *)&
       &"dt (", dt, ") is not a factor of ",&
-      &"output_period_bgc_his_dia (",&
-      &output_period_bgc_his_dia, ")"
+      &"output_period_bgc_dia_his (",&
+      &output_period_bgc_dia_his, ")"
 
       call error_log%raise_global(&
       &context=module_name//"/"//sr_name,&
       &info=error_info)
     endif
 
-    if (wrt_bgc_dia_avg .and. mod(output_period_bgc_avg_dia,dt) /= 0) then
+    if (wrt_bgc_dia_avg .and. mod(output_period_bgc_dia_avg,dt) /= 0) then
       write(error_info, *)&
       &"dt (", dt, ") is not a factor of ",&
-      &"output_period_bgc_avg_dia (",&
-      &output_period_bgc_avg_dia, ")"
+      &"output_period_bgc_dia_avg (",&
+      &output_period_bgc_dia_avg, ")"
 
       call error_log%raise_global(&
       &context=module_name//"/"//sr_name,&
@@ -442,9 +442,9 @@ contains
         if (is_marbl_step(iic)) call accumulate_dia_bgc
       endif
 
-      if (output_time_dia_avg>=output_period_bgc_avg_dia) then  ! time for an output
+      if (output_time_dia_avg>=output_period_bgc_dia_avg) then  ! time for an output
         call finalize_dia_bgc                            ! sums -> averages
-        if (mod(record_dia_avg,nrpf_bgc_avg_dia)==0) then
+        if (mod(record_dia_avg,nrpf_bgc_dia_avg)==0) then
           if (mynode == 0) then
             call create_bgc_dia_file(fname_avg,.true.)
           endif
@@ -499,9 +499,9 @@ contains
         if (is_marbl_step(iic)) call accumulate_dia_bgc
       endif
 
-      if (output_time_dia_avg>=output_period_bgc_avg_dia) then  ! time for an output
+      if (output_time_dia_avg>=output_period_bgc_dia_avg) then  ! time for an output
         call finalize_dia_bgc                            ! sums -> averages
-        if (mod(record_dia_avg,nrpf_bgc_avg_dia)==0) then
+        if (mod(record_dia_avg,nrpf_bgc_dia_avg)==0) then
           call create_bgc_dia_file(fname_avg,.true.)
           record_dia_avg = 0
         endif
@@ -544,9 +544,9 @@ contains
       endif
       first_step_dia_his=.false.
 
-      if (output_time_dia_his>=output_period_bgc_his_dia .or.&
+      if (output_time_dia_his>=output_period_bgc_dia_his .or.&
       &output_time_dia_his==0                     ) then  ! time for an output
-        if (mod(record_dia_his,nrpf_bgc_his_dia)==0) then
+        if (mod(record_dia_his,nrpf_bgc_dia_his)==0) then
           if (mynode == 0) then
             call create_bgc_dia_file(fname_his,.false.)
           endif
@@ -599,9 +599,9 @@ contains
       endif
       first_step_dia_his=.false.
 
-      if (output_time_dia_his>=output_period_bgc_his_dia .or.&
+      if (output_time_dia_his>=output_period_bgc_dia_his .or.&
       &output_time_dia_his==0                     ) then  ! time for an output
-        if (mod(record_dia_his,nrpf_bgc_his_dia)==0) then
+        if (mod(record_dia_his,nrpf_bgc_dia_his)==0) then
           call create_bgc_dia_file(fname_his,.false.)
           record_dia_his = 0
         endif
@@ -788,7 +788,7 @@ contains
     if (coef==1) then                                    ! this refreshes average (1-coef)=0
       if (mynode==0) write(*,'(7x,2A,F9.1)')&
       &'bgc diag :: started averaging. ',&
-      &'output_period_bgc_avg_dia (s) =', output_period_bgc_avg_dia
+      &'output_period_bgc_dia_avg (s) =', output_period_bgc_dia_avg
       avg_begin_dia_bgc = time - dt                      ! the window starts at the state of time n
     endif
 
@@ -811,7 +811,7 @@ contains
     ! window that ends on a MARBL step averages exactly the diagnostics
     ! behind its tracer changes. A restart file does not carry the held
     ! values, and this way no average needs them from before a restart.
-    ! The precheck makes output_period_bgc_avg_dia a multiple of the MARBL
+    ! The precheck makes output_period_bgc_dia_avg a multiple of the MARBL
     ! timestep, so every window ends on a MARBL step and the call in
     ! finalize_dia_bgc adds nothing.
     implicit none

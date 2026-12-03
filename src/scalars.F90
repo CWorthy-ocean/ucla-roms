@@ -88,12 +88,14 @@ module scalars
 
   real(kind=8) :: Akv_bak = 0._8
   real(kind=8), allocatable :: Akt_bak(:)
-  ! VERTICAL_MIXING_SETTINGS ana_vmix: Akv, Akt from the case's ana_vmix.h
-  ! (analytical ana_vmix, once at start-up)
+  ! VERTICAL_MIXING_SETTINGS vmix_scheme: 'lmd' (Large et al. 1994), 'background' (Akv, Akt =
+  ! Akv_bak, Akt_bak) or 'analytical' (Akv, Akt from the case's ana_vmix.h, once at start-up).
+  ! read_vertical_mixing derives the two logicals the code tests from it.
+  character(len=16) :: vmix_scheme = 'lmd'
   logical :: ana_vmix_on = .false.
   ! VERTICAL_MIXING_SETTINGS: the vertical mixing of Large, McWilliams and Doney
   ! (1994) (were the cpp keys LMD_MIXING, LMD_KPP, LMD_BKPP, LMD_NONLOCAL, LMD_RIMIX
-  ! and LMD_CONVEC). lmd_mixing switches the scheme on (lmd_vmix); within it, lmd_kpp
+  ! and LMD_CONVEC). lmd_mixing (vmix_scheme = 'lmd') switches the scheme on (lmd_vmix); within it, lmd_kpp
   ! and lmd_bkpp add the KPP surface and bottom boundary layers, lmd_nonlocal the
   ! nonlocal flux of the surface layer, lmd_rimix the interior mixing by shear
   ! instability (gradient Richardson number) and lmd_convec a convective adjustment
@@ -108,7 +110,8 @@ module scalars
   ! quadratic or log-layer drag; compute_rd_bott_drag.h)
   logical :: linear_drag = .false.
 
-  logical :: use_boundary_sponge = .true.   ! sponge along the open boundaries (V_SPONGE_SETTINGS)
+  ! sponge along the open boundaries (V_SPONGE_SETTINGS): on when v_sponge or v_sponge_trc is not 0
+  logical :: sponge_on = .false.
   ! the sponge's profile across its width (set_nudgcof): 'linear' or 'cosine'
   character(len=8) :: sponge_profile = 'linear'
   real(kind=8) :: v_sponge = 0._8, v_sponge_trc = -1._8
@@ -147,7 +150,7 @@ module scalars
   & rdrg, rdrg2, linear_drag
   namelist /LATERAL_VISC_SETTINGS/ visc2
   namelist /TIME_STEPPING/ dt, ndtfast, ntimes, ninfo
-  namelist /V_SPONGE_SETTINGS/ use_boundary_sponge, v_sponge, v_sponge_trc, sponge_profile
+  namelist /V_SPONGE_SETTINGS/ v_sponge, v_sponge_trc, sponge_profile
   ! tnu2 and akt_bak lists may hold values for this many tracers, as in the GPU code
   integer(kind=4), parameter :: max_nml_tracers = 512
   public read_nml_scalars
@@ -237,7 +240,7 @@ contains
 !================================================================================
 !Akv_bak, Akt_bak
     allocate(Akt_bak(NT))
-    call read_vertical_mixing(namelist_unit, Akv_bak, Akt_bak, ana_vmix_on, ios, msg)
+    call read_vertical_mixing(namelist_unit, Akv_bak, Akt_bak, ios, msg)
 
     if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global( &
@@ -247,25 +250,25 @@ contains
       &        //trim(msg) &
       &      )
     end if
-    if (ana_vmix_on .and. lmd_mixing) then
+    if (vmix_scheme /= 'lmd' .and. vmix_scheme /= 'background' .and. vmix_scheme /= 'analytical') then
       call error_log%raise_global( &
       &   context = module_name//'/'//sr_name, &
-      &   info='VERTICAL_MIXING_SETTINGS ana_vmix = .true. cannot be used with lmd_mixing = .true.'&
-      &        //' (the default): choose one vertical mixing scheme; with ana_vmix.h set lmd_mixing = .false.')
+      &   info="VERTICAL_MIXING_SETTINGS vmix_scheme = '"//trim(vmix_scheme)//"' is not a choice:"&
+      &        //" use 'lmd', 'background' or 'analytical'")
     end if
     if (lmd_convec .and. .not. (lmd_mixing .and. lmd_rimix)) then
       call error_log%raise_global( &
       &   context = module_name//'/'//sr_name, &
-      &   info='VERTICAL_MIXING_SETTINGS lmd_convec = .true. needs lmd_mixing = .true. and'&
-      &        //' lmd_rimix = .true.: the convective adjustment acts where the gradient Richardson'&
-      &        //' number of lmd_rimix is negative')
+      &   info="VERTICAL_MIXING_SETTINGS lmd_convec = .true. needs vmix_scheme = 'lmd' and"&
+      &        //" lmd_rimix = .true.: the convective adjustment acts where the gradient Richardson"&
+      &        //" number of lmd_rimix is negative")
     end if
-    mpi_master_only write(*,'(1x,A,6(A,L1))') 'VERTICAL_MIXING_SETTINGS:', &
-    &    ' lmd_mixing = ', lmd_mixing, ', lmd_kpp = ', lmd_kpp, ', lmd_bkpp = ', lmd_bkpp, &
+    mpi_master_only write(*,'(1x,A,2A,5(A,L1))') 'VERTICAL_MIXING_SETTINGS:', &
+    &    ' vmix_scheme = ', trim(vmix_scheme), ', lmd_kpp = ', lmd_kpp, ', lmd_bkpp = ', lmd_bkpp, &
     &    ', lmd_nonlocal = ', lmd_nonlocal, ', lmd_rimix = ', lmd_rimix, ', lmd_convec = ', lmd_convec
     if (.not. lmd_mixing) then
       if (lmd_kpp .or. lmd_bkpp .or. lmd_nonlocal .or. lmd_rimix) then
-        mpi_master_only write(*,'(3x,A)') 'lmd_mixing = F: lmd_kpp, lmd_bkpp, lmd_nonlocal and lmd_rimix are not used'
+        mpi_master_only write(*,'(3x,A)') "vmix_scheme /= 'lmd': lmd_kpp, lmd_bkpp, lmd_nonlocal and lmd_rimix are not used"
       end if
       lmd_kpp = .false.; lmd_bkpp = .false.; lmd_nonlocal = .false.; lmd_rimix = .false.
     else if (lmd_nonlocal .and. .not. lmd_kpp) then
@@ -273,7 +276,7 @@ contains
       lmd_nonlocal = .false.
     end if
     if (ana_vmix_on) then
-      mpi_master_only write(*,'(3x,A)') 'ana_vmix = T  vertical mixing from ana_vmix.h'
+      mpi_master_only write(*,'(3x,A)') "vmix_scheme = 'analytical'  vertical mixing from ana_vmix.h"
     end if
     ! MARBL, the CDR output and the CDR gas exchange output read salinity
     if (use_marbl .and. .not. salinity) then
@@ -348,9 +351,6 @@ contains
       &   info='V_SPONGE_SETTINGS v_sponge must not be negative'&
       &      )
     end if
-    mpi_master_only write(*,'(3x,A,L1,2x,A)')&
-    &      'use_boundary_sponge = ', use_boundary_sponge,&
-    &      'sponge layer along the open boundaries'
     mpi_master_only write(*,'(3x,A,F10.2,2x,A)')&
     &      'v_sponge =', v_sponge,&
     &      'maximum viscosity in sponge layer [m^2/s]'
@@ -367,8 +367,9 @@ contains
     &      'v_sponge_trc =', v_sponge_trc,&
     &      'maximum tracer diffusivity in sponge layer [m^2/s]'
 
-    visc_on = visc2 /= 0._8 .or. (use_boundary_sponge .and. v_sponge /= 0._8)
-    diff_on = any(tnu2 /= 0._8) .or. (use_boundary_sponge .and. v_sponge_trc /= 0._8)
+    sponge_on = v_sponge /= 0._8 .or. v_sponge_trc /= 0._8
+    visc_on = visc2 /= 0._8 .or. v_sponge /= 0._8
+    diff_on = any(tnu2 /= 0._8) .or. v_sponge_trc /= 0._8
 !===============================================================================
     close(namelist_unit)
   end subroutine read_nml_scalars
@@ -392,33 +393,30 @@ contains
     tnu2_nt = tnu2(1:size(tnu2_nt))
   end subroutine read_tracer_diff2
 
-  subroutine read_vertical_mixing(namelist_unit, akv, akt, ana_vmix_out, ios, msg)
-!     Read akv_bak, akt_bak, ana_vmix and the module's lmd_* settings from
-!     VERTICAL_MIXING_SETTINGS. As for tnu2, akt_bak values beyond the run's number
-!     of tracers are ignored. (ana_vmix is a local: the module's subroutine of that
-!     name is in analytical.)
+  subroutine read_vertical_mixing(namelist_unit, akv, akt, ios, msg)
+!     Read akv_bak, akt_bak, vmix_scheme and the module's lmd_* settings from
+!     VERTICAL_MIXING_SETTINGS, and set lmd_mixing and ana_vmix_on from vmix_scheme.
+!     As for tnu2, akt_bak values beyond the run's number of tracers are ignored.
     implicit none
     integer(kind=4), intent(in) :: namelist_unit
     real(kind=8), intent(inout) :: akv
     real(kind=8), intent(out) :: akt(:)
-    logical, intent(out) :: ana_vmix_out
     integer(kind=4), intent(out) :: ios
     character(len=*), intent(inout) :: msg
     real(kind=8) :: akv_bak
     real(kind=8), allocatable :: akt_bak(:)
-    logical :: ana_vmix
-    namelist /VERTICAL_MIXING_SETTINGS/ akv_bak, akt_bak, ana_vmix,&
-    &  lmd_mixing, lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix, lmd_convec
+    namelist /VERTICAL_MIXING_SETTINGS/ akv_bak, akt_bak, vmix_scheme,&
+    &  lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix, lmd_convec
 
     akv_bak = akv
     allocate(akt_bak(max(max_nml_tracers, size(akt))))
     akt_bak = 0._8
-    ana_vmix = .false.
     rewind(namelist_unit)
     read (unit=namelist_unit, nml=VERTICAL_MIXING_SETTINGS, iostat=ios, iomsg=msg)
     akv = akv_bak
     akt = akt_bak(1:size(akt))
-    ana_vmix_out = ana_vmix
+    lmd_mixing = vmix_scheme == 'lmd'
+    ana_vmix_on = vmix_scheme == 'analytical'
   end subroutine read_vertical_mixing
 
 

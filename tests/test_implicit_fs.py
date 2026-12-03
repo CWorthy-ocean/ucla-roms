@@ -48,7 +48,7 @@ def implicit_fs_namelist(input_dir, **implicit_fs):
     """The test namelist with the tidal potential and the implicit free surface."""
     nml = create_test_namelist_dict(input_dir)
     nml["VERTICAL_MIXING_SETTINGS"]["lmd_convec"] = True
-    nml["V_SPONGE_SETTINGS"]["use_boundary_sponge"] = False  # the references have no sponge
+    nml["V_SPONGE_SETTINGS"].update(v_sponge=0., v_sponge_trc=0.)  # the references have no sponge
     nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 400
     nml["TIDAL_FRC_SETTINGS"].update({"pot_tides": True, "ntides": 2})
     nml["FORCING_FILES"]["frcfiles"].append(str(input_dir / "example_input_tides.nc"))
@@ -239,7 +239,7 @@ def bulk_pio_namelist(conf: ROMSConfiguration, **implicit_fs) -> dict:
     nml = create_test_namelist_dict(conf.inputs)
     nml["VERTICAL_MIXING_SETTINGS"]["lmd_convec"] = True
     nml["PIO_SETTINGS"]["parallel_io"] = True
-    nml["V_SPONGE_SETTINGS"]["use_boundary_sponge"] = False  # the references have no sponge
+    nml["V_SPONGE_SETTINGS"].update(v_sponge=0., v_sponge_trc=0.)  # the references have no sponge
     nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 400
     nml["FORCING_FILES"]["frcfiles"] = [
         str(conf.inputs / "example_input_boundary_forcing.nc"),
@@ -358,7 +358,7 @@ def test_implicit_fs_cdr_volume(bulk_pio_configuration, cdr_volume_file, tmp_pat
         "cdr_source": True,
         "cdr_file": str(cdr_volume_file),
         "cdr_ncdr_parm": 1,
-        "cdr_forcing_parameterized": True,
+        "cdr_forcing_type": "parameterized",
         "cdr_relocate_to_wet_pts": True,
         "cdr_volume": True,
     })

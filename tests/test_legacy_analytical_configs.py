@@ -132,7 +132,7 @@ def test_filament(tmp_path, input_dir, reference_results):
         {"NP_XI": 2, "NP_ETA": 2, "LLm": 64, "MMm": 64, "nz": 32, "salinity": False}
     )
     # no LMD mixing: Akv and Akt from ana_vmix.h
-    nml["VERTICAL_MIXING_SETTINGS"] = {"akv_bak": 0., "akt_bak": 0., "ana_vmix": True, "lmd_mixing": False}
+    nml["VERTICAL_MIXING_SETTINGS"] = {"akv_bak": 0., "akt_bak": 0., "vmix_scheme": "analytical"}
     nml["TRACER_DIFF2"] = {"tnu2": 0.}  # one tracer (no salinity), like akt_bak
     # linear equation of state: no Scoef and S0 without salinity
     nml["EOS_SETTINGS"] = {"eos": "linear", "rho0": 1000, "Tcoef": 0.2, "T0": 1.0}

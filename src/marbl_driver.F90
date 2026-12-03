@@ -2127,15 +2127,15 @@ contains
     use error_handling_mod, only: error_log
     use namelist_open_mod, only: open_namelist_file, gated_nml_found
     logical :: wrt_bgc_his, wrt_bgc_avg, wrt_bgc_dia_his, wrt_bgc_dia_avg
-    real(kind=8) :: output_period_bgc_his, output_period_bgc_avg, output_period_bgc_his_dia
-    real(kind=8) :: output_period_bgc_avg_dia
-    integer(kind=4) :: nrpf_bgc_his, nrpf_bgc_avg, nrpf_bgc_his_dia, nrpf_bgc_avg_dia
+    real(kind=8) :: output_period_bgc_his, output_period_bgc_avg, output_period_bgc_dia_his
+    real(kind=8) :: output_period_bgc_dia_avg
+    integer(kind=4) :: nrpf_bgc_his, nrpf_bgc_avg, nrpf_bgc_dia_his, nrpf_bgc_dia_avg
     namelist /BGC_SETTINGS/&
     &wrt_bgc_his, wrt_bgc_avg, wrt_bgc_dia_his, wrt_bgc_dia_avg,&
     &output_period_bgc_his, nrpf_bgc_his,&
     &output_period_bgc_avg, nrpf_bgc_avg,&
-    &output_period_bgc_his_dia, nrpf_bgc_his_dia,&
-    &output_period_bgc_avg_dia, nrpf_bgc_avg_dia
+    &output_period_bgc_dia_his, nrpf_bgc_dia_his,&
+    &output_period_bgc_dia_avg, nrpf_bgc_dia_avg
     integer(kind=4) :: namelist_unit, ios
     character(len=12) :: sr_name = "read_nml_bgc"
     character(len=512) :: msg

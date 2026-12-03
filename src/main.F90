@@ -98,7 +98,7 @@ contains
   subroutine record_settings
     ! The settings that replaced the former cpp keys, in the order of their namelist
     ! groups, as in effect after the namelists were read (for example, the other LMD
-    ! settings are .false. without lmd_mixing): the line ROMS prints at start-up and
+    ! settings are .false. without vmix_scheme = 'lmd'): the line ROMS prints at start-up and
     ! writes as the global attribute "settings" of its output files (settings_record_mod)
     use settings_record_mod, only: add_setting, add_build_option
     use param, only: salinity, nt_cdr_oae, nt_cdr_dor
@@ -106,8 +106,8 @@ contains
     use roms_read_write, only: ana_initial
     use numerics_settings_mod, only: eos, uv_adv, uv_cor, adv_isoneutral,&
     &  upstream_ts_land_curv, parabolic_splines
-    use scalars, only: ana_vmix_on, lmd_mixing, lmd_kpp, lmd_bkpp, lmd_nonlocal,&
-    &  lmd_rimix, lmd_convec, use_boundary_sponge, sponge_profile, linear_drag
+    use scalars, only: vmix_scheme, lmd_kpp, lmd_bkpp, lmd_nonlocal,&
+    &  lmd_rimix, lmd_convec, sponge_profile, linear_drag
     use open_boundary_mod, only: ew_periodic, ns_periodic, obc_west, obc_east,&
     &  obc_south, obc_north, obc_m2_flather, obc_m2_specified, obc_m3_orlanski,&
     &  obc_t_orlanski, obc_rad_normal, obc_rad_npo, use_m3_boundary_data,&
@@ -154,8 +154,7 @@ contains
     call add_setting('adv_isoneutral', adv_isoneutral)
     call add_setting('upstream_ts_land_curv', upstream_ts_land_curv)
     call add_setting('parabolic_splines', parabolic_splines)
-    call add_setting('ana_vmix', ana_vmix_on)                       ! VERTICAL_MIXING_SETTINGS
-    call add_setting('lmd_mixing', lmd_mixing)
+    call add_setting('vmix_scheme', vmix_scheme)                    ! VERTICAL_MIXING_SETTINGS
     call add_setting('lmd_kpp', lmd_kpp)
     call add_setting('lmd_bkpp', lmd_bkpp)
     call add_setting('lmd_nonlocal', lmd_nonlocal)
@@ -187,8 +186,7 @@ contains
     call add_setting('restore_sss', restore_sss)                    ! SURFACE_RESTORING_SETTINGS
     call add_setting('restore_sst', restore_sst)
     call add_setting('restore_dic_alk', restore_dic_alk)
-    call add_setting('use_boundary_sponge', use_boundary_sponge)    ! V_SPONGE_SETTINGS
-    call add_setting('sponge_profile', sponge_profile)
+    call add_setting('sponge_profile', sponge_profile)              ! V_SPONGE_SETTINGS
     call add_setting('apply_sponge_tune', apply_sponge_tune)        ! SPONGE_TUNE_SETTINGS
     call add_setting('linear_drag', linear_drag)                    ! BOTTOM_DRAG_SETTINGS
     call add_setting('diag_uv', diag_uv)                            ! DIAGNOSTICS_SETTINGS
@@ -294,7 +292,7 @@ contains
     use set_depth_mod, only: set_depth, set_HUV, set_HUV1
     use set_scoord_mod, only: set_scoord
     use set_nudgcof_mod, only: set_nudgcof
-    use scalars, only: use_boundary_sponge, ana_vmix_on
+    use scalars, only: sponge_on, ana_vmix_on
     use setup_grid_mod, only: setup_grid1, setup_grid2
 
     implicit none
@@ -446,7 +444,7 @@ contains
 
     ! we should have a grid and z_r by now
 
-    if (use_boundary_sponge) call set_nudgcof(0)
+    if (sponge_on) call set_nudgcof(0)
     ! The optional argument refers to
     ! blowup if true, and initial if false.
 ! Come up with a better name!

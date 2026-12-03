@@ -2827,7 +2827,7 @@ contains
   subroutine put_global_atts (ncid, ierr)  ![
 
     use scalars, only:&
-    &use_boundary_sponge, v_sponge, v_sponge_trc,&
+    &sponge_on, v_sponge, v_sponge_trc,&
     &dtfast, gamma2, ndtfast, ntimes, rdrg, rdrg2,&
     &rho0, tnu2, visc2, zob, lmd_mixing
     use scoord, only:&
@@ -2956,7 +2956,7 @@ contains
       ierr=nf90_put_att (ncid, nf90_global, 'ubind_units', 'm/s')
     endif
 
-    if (use_boundary_sponge) then
+    if (sponge_on) then
       ierr=nf90_put_att(ncid, nf90_global, 'v_sponge', v_sponge)   ! Maximum viscosity in sponge layer
       ierr=nf90_put_att (ncid, nf90_global, 'v_sponge_units','m^2/s')
       ierr=nf90_put_att(ncid, nf90_global, 'v_sponge_trc', v_sponge_trc) ! Maximum tracer diffusivity in sponge layer

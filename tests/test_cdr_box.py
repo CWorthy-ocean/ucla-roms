@@ -112,7 +112,7 @@ def box_namelist(input_dir, cdr_file, np_xi=2, np_eta=2) -> dict:
         "cdr_source": True,
         "cdr_file": str(cdr_file),
         "cdr_ncdr_parm": 2,
-        "cdr_forcing_parameterized": True,
+        "cdr_forcing_type": "parameterized",
         "cdr_volume": True,
     })
     return nml

@@ -300,7 +300,7 @@ def test_diagnostics_do_not_change_the_run(tmp_path, marbl_conf, input_dir):
     off_dir, on_dir = tmp_path / "off", tmp_path / "on"
     off = _bgc_state(marbl_conf, nml, off_dir)
     nml["BGC_SETTINGS"].update(
-        wrt_bgc_dia_his=True, output_period_bgc_his_dia=100, nrpf_bgc_his_dia=10
+        wrt_bgc_dia_his=True, output_period_bgc_dia_his=100, nrpf_bgc_dia_his=10
     )
     on = _bgc_state(marbl_conf, nml, on_dir)
     assert on == off
@@ -312,8 +312,8 @@ def test_diagnostics_do_not_change_the_run(tmp_path, marbl_conf, input_dir):
 @pytest.mark.parametrize("stream, period, nrpf", [
     ("wrt_bgc_his", "output_period_bgc_his", "nrpf_bgc_his"),
     ("wrt_bgc_avg", "output_period_bgc_avg", "nrpf_bgc_avg"),
-    ("wrt_bgc_dia_his", "output_period_bgc_his_dia", "nrpf_bgc_his_dia"),
-    ("wrt_bgc_dia_avg", "output_period_bgc_avg_dia", "nrpf_bgc_avg_dia"),
+    ("wrt_bgc_dia_his", "output_period_bgc_dia_his", "nrpf_bgc_dia_his"),
+    ("wrt_bgc_dia_avg", "output_period_bgc_dia_avg", "nrpf_bgc_dia_avg"),
 ])
 def test_stream_without_length_rejected(tmp_path, marbl_conf, input_dir, stream, period, nrpf):
     """An output stream that is on needs its period and its records per file. With

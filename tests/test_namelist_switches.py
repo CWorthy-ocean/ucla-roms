@@ -153,15 +153,41 @@ STOPS = {
     "bad_sponge_profile": ("V_SPONGE_SETTINGS", {"sponge_profile": "cosin"},
                            ["V_SPONGE_SETTINGS sponge_profile = 'cosin' is not a choice",
                             "use 'linear' or 'cosine'"]),
-    # lmd_mixing left at its default, .true.
-    "ana_vmix_with_lmd_mixing": ("VERTICAL_MIXING_SETTINGS", {"ana_vmix": True},
-                                 ["VERTICAL_MIXING_SETTINGS ana_vmix = .true. cannot be used with lmd_mixing = .true.",
-                                  "with ana_vmix.h set lmd_mixing = .false."]),
+    "bad_vmix_scheme": ("VERTICAL_MIXING_SETTINGS", {"vmix_scheme": "kpp"},
+                        ["VERTICAL_MIXING_SETTINGS vmix_scheme = 'kpp' is not a choice",
+                         "use 'lmd', 'background' or 'analytical'"]),
+    "bad_cdr_forcing_type": ("CDR_FRC_SETTINGS", {"cdr_forcing_type": "gaussian"},
+                             ["CDR_FRC_SETTINGS cdr_forcing_type = 'gaussian' is not a choice",
+                              "use 'parameterized', 'depth_profiles' or '3d'"]),
+    "retired_cdr_forcing_parameterized": ("CDR_FRC_SETTINGS", {"cdr_forcing_parameterized": True},
+                                          ["cdr_forcing_parameterized is now named cdr_forcing_type in CDR_FRC_SETTINGS"]),
+    "retired_cdr_forcing_depth_profiles": ("CDR_FRC_SETTINGS", {"cdr_forcing_depth_profiles": True},
+                                           ["cdr_forcing_depth_profiles is now named cdr_forcing_type in CDR_FRC_SETTINGS"]),
+    "retired_cdr_forcing_3d": ("CDR_FRC_SETTINGS", {"cdr_forcing_3d": True},
+                               ["cdr_forcing_3d is now named cdr_forcing_type in CDR_FRC_SETTINGS"]),
+    "retired_lmd_mixing": ("VERTICAL_MIXING_SETTINGS", {"lmd_mixing": False},
+                           ["lmd_mixing is now named vmix_scheme in VERTICAL_MIXING_SETTINGS"]),
+    "retired_ana_vmix": ("VERTICAL_MIXING_SETTINGS", {"ana_vmix": True},
+                         ["ana_vmix is now named vmix_scheme in VERTICAL_MIXING_SETTINGS"]),
+    "retired_use_boundary_sponge": ("V_SPONGE_SETTINGS", {"use_boundary_sponge": False},
+                                    ["use_boundary_sponge is gone: v_sponge = 0 (and v_sponge_trc = 0) means no sponge"]),
+    "retired_output_period_bgc_his_dia": ("BGC_SETTINGS", {"output_period_bgc_his_dia": 100},
+                                          ["output_period_bgc_his_dia is now named output_period_bgc_dia_his in BGC_SETTINGS"]),
+    "retired_nrpf_bgc_his_dia": ("BGC_SETTINGS", {"nrpf_bgc_his_dia": 10},
+                                 ["nrpf_bgc_his_dia is now named nrpf_bgc_dia_his in BGC_SETTINGS"]),
+    "retired_output_period_bgc_avg_dia": ("BGC_SETTINGS", {"output_period_bgc_avg_dia": 100},
+                                          ["output_period_bgc_avg_dia is now named output_period_bgc_dia_avg in BGC_SETTINGS"]),
+    "retired_nrpf_bgc_avg_dia": ("BGC_SETTINGS", {"nrpf_bgc_avg_dia": 10},
+                                 ["nrpf_bgc_avg_dia is now named nrpf_bgc_dia_avg in BGC_SETTINGS"]),
+    "retired_output_period_uscl": ("UPSCALE_SETTINGS", {"output_period_uscl": 100},
+                                   ["output_period_uscl is now named output_period_upscale in UPSCALE_SETTINGS"]),
+    "retired_nrpf_uscl": ("UPSCALE_SETTINGS", {"nrpf_uscl": 10},
+                          ["nrpf_uscl is now named nrpf_upscale in UPSCALE_SETTINGS"]),
     "lmd_convec_without_rimix": ("VERTICAL_MIXING_SETTINGS", {"lmd_convec": True, "lmd_rimix": False},
-                                 ["VERTICAL_MIXING_SETTINGS lmd_convec = .true. needs lmd_mixing = .true. and",
+                                 ["VERTICAL_MIXING_SETTINGS lmd_convec = .true. needs vmix_scheme = 'lmd' and",
                                   "lmd_rimix = .true."]),
-    "lmd_convec_without_lmd_mixing": ("VERTICAL_MIXING_SETTINGS", {"lmd_convec": True, "lmd_mixing": False},
-                                      ["VERTICAL_MIXING_SETTINGS lmd_convec = .true. needs lmd_mixing = .true."]),
+    "lmd_convec_without_lmd_mixing": ("VERTICAL_MIXING_SETTINGS", {"lmd_convec": True, "vmix_scheme": "background"},
+                                      ["VERTICAL_MIXING_SETTINGS lmd_convec = .true. needs vmix_scheme = 'lmd'"]),
     "vertical_mixing_misspelled": ("VERTICAL_MIXING_SETTINGS", {"lmd_kp": False},
                                    ["could not read VERTICAL_MIXING_SETTINGS"]),
     "calc_pflx_without_timescale": ("CALC_PFLX_SETTINGS", {"calc_pflx": True, "pflx_timescale": 0},
@@ -218,6 +244,18 @@ def test_switch_stops(physics_conf, input_dir, tmp_path, case):
         nml[group].update(keys)
     assert_run_rejected(
         physics_conf, nml, tmp_path, messages, label=case, absent=[AFTER_NAMELISTS]
+    )
+
+
+def test_cdr_source_without_forcing_type(physics_conf, input_dir, tmp_path):
+    """cdr_source = .true. with no cdr_forcing_type stops when the CDR forcing is initialized
+    (after the namelists are read), naming the choices."""
+    nml = _namelist(input_dir)
+    nml["CDR_FRC_SETTINGS"] = {"cdr_source": True}
+    assert_run_rejected(
+        physics_conf, nml, tmp_path,
+        ["CDR_FRC_SETTINGS cdr_source = .true. needs cdr_forcing_type: 'parameterized', 'depth_profiles' or '3d'"],
+        label="cdr_source_without_type",
     )
 
 

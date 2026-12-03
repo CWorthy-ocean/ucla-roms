@@ -42,7 +42,7 @@ def _namelist(input_dir, **settings) -> dict:
     nml["BASIC_OUTPUT_SETTINGS"].update({"output_period_his": NSTEPS * DT, "nrpf_his": 1})
     nml["TS_OUTPUT_SETTINGS"].update({"wrt_temp": True, "wrt_salt": True})
     # no sponge: its diffusion comes after the boundary condition of the tracers
-    nml["V_SPONGE_SETTINGS"]["use_boundary_sponge"] = False
+    nml["V_SPONGE_SETTINGS"].update(v_sponge=0., v_sponge_trc=0.)
     nml["BOUNDARY_SETTINGS"].update(settings)
     return nml
 

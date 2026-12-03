@@ -26,12 +26,14 @@ module namelist_scan_mod
 
   !-----------------------------------------------------------------------
   ! Retired groups and keys: (old group, old key or blank for the whole
-  ! group, what replaces it). The message reads "<old> is now named <new>".
+  ! group, what replaces it). The message reads "<old> is now named <new>", or
+  ! "<old> is gone: <new>" when `gone` is set (a key with no replacement key).
   !-----------------------------------------------------------------------
   type :: retired_t
     character(len=name_len) :: group
     character(len=name_len) :: key
     character(len=96)       :: new
+    logical                 :: gone = .false.
   end type retired_t
 
   type(retired_t), parameter :: retired(*) = [ &
@@ -53,7 +55,19 @@ module namelist_scan_mod
   & retired_t('BGC_SETTINGS', 'USE_NOX_FORCING', 'use_nox_forcing in MARBL_BIOGEOCHEMISTRY_SETTINGS'), &
   & retired_t('BGC_SETTINGS', 'USE_NHY_FORCING', 'use_nhy_forcing in MARBL_BIOGEOCHEMISTRY_SETTINGS'), &
   & retired_t('BGC_SETTINGS', 'XCO2AIR_DEFAULT', 'xco2air_default in MARBL_BIOGEOCHEMISTRY_SETTINGS'), &
-  & retired_t('BGC_SETTINGS', 'INTERP_BGC_FRC', 'interp_bgc_frc in MARBL_BIOGEOCHEMISTRY_SETTINGS') &
+  & retired_t('BGC_SETTINGS', 'INTERP_BGC_FRC', 'interp_bgc_frc in MARBL_BIOGEOCHEMISTRY_SETTINGS'), &
+  & retired_t('CDR_FRC_SETTINGS', 'CDR_FORCING_PARAMETERIZED', 'cdr_forcing_type in CDR_FRC_SETTINGS'), &
+  & retired_t('CDR_FRC_SETTINGS', 'CDR_FORCING_DEPTH_PROFILES', 'cdr_forcing_type in CDR_FRC_SETTINGS'), &
+  & retired_t('CDR_FRC_SETTINGS', 'CDR_FORCING_3D', 'cdr_forcing_type in CDR_FRC_SETTINGS'), &
+  & retired_t('VERTICAL_MIXING_SETTINGS', 'LMD_MIXING', 'vmix_scheme in VERTICAL_MIXING_SETTINGS'), &
+  & retired_t('VERTICAL_MIXING_SETTINGS', 'ANA_VMIX', 'vmix_scheme in VERTICAL_MIXING_SETTINGS'), &
+  & retired_t('V_SPONGE_SETTINGS', 'USE_BOUNDARY_SPONGE', 'v_sponge = 0 (and v_sponge_trc = 0) means no sponge', .true.), &
+  & retired_t('BGC_SETTINGS', 'OUTPUT_PERIOD_BGC_HIS_DIA', 'output_period_bgc_dia_his in BGC_SETTINGS'), &
+  & retired_t('BGC_SETTINGS', 'NRPF_BGC_HIS_DIA', 'nrpf_bgc_dia_his in BGC_SETTINGS'), &
+  & retired_t('BGC_SETTINGS', 'OUTPUT_PERIOD_BGC_AVG_DIA', 'output_period_bgc_dia_avg in BGC_SETTINGS'), &
+  & retired_t('BGC_SETTINGS', 'NRPF_BGC_AVG_DIA', 'nrpf_bgc_dia_avg in BGC_SETTINGS'), &
+  & retired_t('UPSCALE_SETTINGS', 'OUTPUT_PERIOD_USCL', 'output_period_upscale in UPSCALE_SETTINGS'), &
+  & retired_t('UPSCALE_SETTINGS', 'NRPF_USCL', 'nrpf_upscale in UPSCALE_SETTINGS') &
   & ]
 
   !-----------------------------------------------------------------------
@@ -174,6 +188,7 @@ contains
     ! `before`: the text of the line up to an "=" outside a string
     character(len=*), intent(in) :: group, before
     character(len=name_len) :: key
+    character(len=14) :: verb
     integer :: k
 
     call key_before(before, key)
@@ -181,9 +196,11 @@ contains
     do k = 1, size(retired)
       if (retired(k)%key == '') cycle
       if (retired(k)%group == group .and. retired(k)%key == to_upper(key)) then
+        verb = ' is now named '
+        if (retired(k)%gone) verb = ' is gone: '
         call error_log%raise_global(context=module_name//'/scan_namelist', &
         & info='namelist section &'//trim(group)//': '//trim(to_lower(retired(k)%key))// &
-        & ' is now named '//trim(retired(k)%new)//'. '//convert_hint)
+        & trim(verb)//' '//trim(retired(k)%new)//'. '//convert_hint)
       end if
     end do
   end subroutine check_key
