@@ -1882,8 +1882,7 @@ contains
     ! over the step at that velocity's level (the T, S counterpart of the
     ! A(b_ref; PF, W_PF) that imex_advb_rhs removes from X).
     use dimensions, only: nz
-    use scalars, only: dt
-    use grid, only: pm, pn, umask, vmask, rmask, dn_u, dm_v
+    use grid, only: umask, vmask, dn_u, dm_v
     use tracers, only: iTandS
     use param, only: ieast, iwest, jnorth, jsouth, nsub_e, nsub_x, lm, mm
     implicit none
@@ -1891,7 +1890,7 @@ contains
     real(kind=8), dimension(GLOBAL_2D_ARRAY,nz,iTandS), intent(inout) :: e
     real(kind=8), allocatable, dimension(:,:,:), save :: pfu, pfv
     real(kind=8), allocatable, dimension(:,:), save :: fx, fy
-    real(kind=8) :: sf, hs, q(nz), hzc(nz), w(0:nz), fz(0:nz), az
+    real(kind=8) :: sf, hs
     integer(kind=4) :: i, j, k, itrc
     integer(kind=4), save :: tile = 0
 # include "compute_tile_bounds.h"
@@ -1944,15 +1943,41 @@ contains
           end do
         end do
       end do
-      ! vertical, column by column, and the scaling
-      do j = jstr, jend
-        do i = istr, iend
-          w(0) = 0._8 ; w(nz) = 0._8
-          do k = 1, nz-1
-            w(k) = w(k-1) - (pfu(i+1,j,k) - pfu(i,j,k) + pfv(i,j+1,k) - pfv(i,j,k))
-          end do
+    end do
+    ! vertical, column by column, and the scaling, for every tracer
+    call sl_wave_vcol(pfu, pfv, e, istr, iend, jstr, jend)
+  end subroutine sl_wave_incr
+
+! ----------------------------------------------------------------------
+  subroutine sl_wave_vcol(pfu, pfv, e, istr, iend, jstr, jend)
+    ! sl_wave_incr's vertical part and scaling, column by column, once the horizontal part of every tracer is in e.
+    ! What the tracers share is computed once a column: W_PF, the column recursion of the projected transports
+    ! pfu, pfv (0 at bottom and top), and the column of Hz. Then, per tracer: the U3 interface values (u3col), the
+    ! advective form of the vertical term, and the scaling of the sum into e
+    !DIR$ ATTRIBUTES NOINLINE :: sl_wave_vcol
+    use dimensions, only: nz
+    use scalars, only: dt
+    use grid, only: pm, pn, rmask
+    use tracers, only: iTandS
+    use param, only: lm, mm
+    implicit none
+    integer(kind=4), intent(in) :: istr, iend, jstr, jend
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2,nz), intent(in) :: pfu, pfv
+    real(kind=8), dimension(GLOBAL_2D_ARRAY,nz,iTandS), intent(inout) :: e
+    real(kind=8) :: q(nz), hzc(nz), w(0:nz), fz(0:nz), az
+    integer(kind=4) :: i, j, k, itrc
+    do j = jstr, jend
+      do i = istr, iend
+        w(0) = 0._8 ; w(nz) = 0._8
+        do k = 1, nz-1
+          w(k) = w(k-1) - (pfu(i+1,j,k) - pfu(i,j,k) + pfv(i,j+1,k) - pfv(i,j,k))
+        end do
+        do k = 1, nz
+          hzc(k) = sl_hz0(i,j,k)
+        end do
+        do itrc = 1, iTandS
           do k = 1, nz
-            q(k) = sl_tref(i,j,k,itrc) ; hzc(k) = sl_hz0(i,j,k)
+            q(k) = sl_tref(i,j,k,itrc)
           end do
           call u3col(nz, hzc, q, w, fz)
           do k = 1, nz
@@ -1962,7 +1987,7 @@ contains
         end do
       end do
     end do
-  end subroutine sl_wave_incr
+  end subroutine sl_wave_vcol
 
 ! ----------------------------------------------------------------------
   subroutine sl_ts_prep
