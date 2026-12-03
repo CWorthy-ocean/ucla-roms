@@ -887,6 +887,20 @@ def test_migrate_drops_old_key_the_cpp_conversion_decided():
     assert any("cppdefs.opt decided" in line for line in m.report)
 
 
+@pytest.mark.parametrize("open_, end", [("&", "/"), ("&", "&end"), ("$", "$end")])
+def test_migrate_group_terminators(open_, end):
+    """Groups closed with &end or $end (and opened with $), which Fortran reads accept too,
+    are migrated like those closed with /."""
+    text = (f"{open_}SURF_FRC_SETTINGS\n  surf_frc_type = 'flux'\n  sflx_corr = .true.\n{end}\n"
+            f"{open_}SSS_CORRECTION\n  dSSSdt = 7.\n{end}\n")
+    m = cc.migrate(text)
+    assert not m.errors, m.errors
+    new = f90nml.Parser().reads(m.text)
+    assert new["surface_restoring_settings"] == {"restore_sss": True, "dsssdt": 7.0}
+    assert new["surf_frc_settings"] == {"surf_frc_type": "flux"}
+    assert "sss_correction" not in new
+
+
 def test_table_matches_roms_scan():
     """The migration table and the start-up scan of ROMS (the `retired` table in
     src/namelist_scan_mod.F90) list the same old keys and groups, so that ROMS stops on

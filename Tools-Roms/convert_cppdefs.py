@@ -953,26 +953,24 @@ def _split_comment(line):
     return line, ""
 
 
+# The end of a namelist group: "/", or "&end" / "$end" (which Fortran reads accept too)
+_GROUP_END = re.compile(r"/|[&$]end\b", re.I)
+
+
 def _group_lines(lines, group):
-    """The indices of the lines of the namelist group `group` (from its &group line to the
-    line that ends it with /), or None."""
+    """The indices of the lines of the namelist group `group` (from its &group (or $group)
+    line to the line that ends it with /, &end or $end), or None."""
     start = None
     for i, line in enumerate(lines):
-        code, _ = _split_comment(line)
+        code = _mask(_split_comment(line)[0])
+        lo = 0
         if start is None:
-            m = re.match(r"\s*&" + re.escape(group) + r"\b", code, re.I)
+            m = re.match(r"\s*[&$]" + re.escape(group) + r"\b", code, re.I)
             if not m:
                 continue
-            start, code = i, code[m.end():]
-        quote = None
-        for c in code:
-            if quote:
-                if c == quote:
-                    quote = None
-            elif c in "'\"":
-                quote = c
-            elif c == "/":
-                return range(start, i + 1)
+            start, lo = i, m.end()
+        if _GROUP_END.search(code, lo):
+            return range(start, i + 1)
     return None
 
 
@@ -1075,8 +1073,8 @@ def _mask(code):
 
 def _items(lines, group):
     """The items of the namelist group `group` in `lines`: (rows, items, end). rows is the
-    range of its lines, end the (line, column) of the / that ends it, and every item a dict
-    with name (lower case), line, col (where `name =` starts), stop (line, column where the
+    range of its lines, end the (line, column) of the / (or &end) that ends it, and every
+    item a dict with name (lower case), line, col (where `name =` starts), stop (line, column where the
     next item or the / starts) and last (the last line with code of the item). None if the
     group is not there."""
     rows = _group_lines(lines, group)
@@ -1086,11 +1084,11 @@ def _items(lines, group):
     for i in rows:
         code, _ = _split_comment(lines[i])
         masked = _mask(code)
-        lo = re.match(r"\s*&\w+", masked).end() if i == rows[0] else 0
+        lo = re.match(r"\s*[&$]\w+", masked).end() if i == rows[0] else 0
         hi = len(masked)
-        pos = masked.find("/", lo)
-        if pos >= 0:
-            hi, end = pos, (i, pos)
+        m = _GROUP_END.search(masked, lo)
+        if m:
+            hi, end = m.start(), (i, m.start())
         starts += [(i, lo + m.start(1), m.group(1).lower()) for m in _ITEM.finditer(masked[lo:hi])]
         if end is not None:
             break

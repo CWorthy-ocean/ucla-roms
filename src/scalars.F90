@@ -156,7 +156,7 @@ module scalars
   namelist /V_SPONGE_SETTINGS/ v_sponge, v_sponge_trc, sponge_profile
   ! tnu2 and akt_bak lists may hold values for this many tracers, as in the GPU code
   integer(kind=4), parameter :: max_nml_tracers = 512
-  public read_nml_scalars
+  public read_nml_scalars, check_ndtfast
 contains
 
   subroutine read_nml_scalars
@@ -388,6 +388,23 @@ contains
 !===============================================================================
     close(namelist_unit)
   end subroutine read_nml_scalars
+
+  subroutine check_ndtfast(implicit_fs)
+!     TIME_STEPPING ndtfast has no default and the split free surface needs it. The implicit
+!     free surface does not use it (only set_weights and the output attributes read it), so
+!     there it falls back to a harmless 30. Called once IMPLICIT_FS is read; sets dtfast.
+    use error_handling_mod, only: error_log
+    logical, intent(in) :: implicit_fs
+    if (ndtfast == nml_unset_int) then
+      if (implicit_fs) then
+        ndtfast = 30
+      else
+        call error_log%raise_global(context=module_name//'/check_ndtfast', &
+        &   info="TIME_STEPPING ndtfast is required (no default) unless fs_mode = 'implicit' (IMPLICIT_FS)")
+      end if
+    end if
+    if (ndtfast /= nml_unset_int .and. dt /= nml_unset) dtfast = dt/dble(ndtfast)
+  end subroutine check_ndtfast
 
   subroutine require_real(group, key, value, context)
 !     Stop if a required key is still the "not set" marker after its group was read

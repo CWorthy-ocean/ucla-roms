@@ -103,8 +103,8 @@ contains
     !     group and for a retired key; abort_check stops the run at the end.
     !
     !     METHOD:
-    !     A group opens with "&name" as the first non-blank text of a line and
-    !     closes at "/" (or "&end") outside a quoted string. Comments start at
+    !     A group opens with "&name" (or "$name") as the first non-blank text of
+    !     a line and closes at "/" (or "&end", "$end") outside a quoted string. Comments start at
     !     "!" outside a string; strings use ' or " and end with their line.
     !     Each "=" outside a string ends a key (an identifier, with optional
     !     subscripts and %components, before it): the values never hold "=".
@@ -127,7 +127,7 @@ contains
           j = verify(clean(i:ln), ' ')            ! only a line that opens a group matters
           if (j == 0) exit
           i = i + j - 1
-          if (clean(i:i) /= '&') exit
+          if (clean(i:i) /= '&' .and. clean(i:i) /= '$') exit
           j = i + 1
           do while (j <= ln)
             if (.not. is_name_char(clean(j:j))) exit
@@ -147,7 +147,7 @@ contains
           case ('/')
             in_group = .false.
             i = i + 1
-          case ('&')
+          case ('&', '$')
             if (i + 3 <= ln) then
               if (to_upper(clean(i+1:i+3)) == 'END') in_group = .false.
             end if
