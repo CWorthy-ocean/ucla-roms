@@ -1,4 +1,4 @@
-"""Open boundaries: which sides are open, and the schemes (OPEN_BOUNDARY_SETTINGS).
+"""Open boundaries: which sides are open, and the schemes (BOUNDARY_SETTINGS).
 
 One physics build for the whole module, run for a few steps with different
 settings. The runs are compared with each other, so they need no reference
@@ -42,8 +42,8 @@ def _namelist(input_dir, **settings) -> dict:
     nml["BASIC_OUTPUT_SETTINGS"].update({"output_period_his": NSTEPS * DT, "nrpf_his": 1})
     nml["TS_OUTPUT_SETTINGS"].update({"wrt_temp": True, "wrt_salt": True})
     # no sponge: its diffusion comes after the boundary condition of the tracers
-    nml["V_SPONGE_SETTINGS"]["use_boundary_sponge"] = False
-    nml["OPEN_BOUNDARY_SETTINGS"].update(settings)
+    nml["V_SPONGE_SETTINGS"].update(v_sponge=0., v_sponge_trc=0.)
+    nml["BOUNDARY_SETTINGS"].update(settings)
     return nml
 
 
@@ -61,9 +61,9 @@ def _run(conf, nml, cwd) -> tuple[xr.Dataset, str]:
 
 @pytest.fixture(scope="module")
 def default_run(obc_conf, input_dir, tmp_path_factory) -> xr.Dataset:
-    """The default settings, with no OPEN_BOUNDARY_SETTINGS group in the namelist."""
+    """The default settings: BOUNDARY_SETTINGS has only ubind (the other runs' value)."""
     nml = _namelist(input_dir)
-    del nml["OPEN_BOUNDARY_SETTINGS"]
+    nml["BOUNDARY_SETTINGS"] = {"ubind": nml["BOUNDARY_SETTINGS"]["ubind"]}
     ds, log = _run(obc_conf, nml, tmp_path_factory.mktemp("obc_default") / "run")
     assert "open sides: west east south north" in log
     assert "obc_m2 = flather, obc_m3 = orlanski, obc_t = orlanski, obc_rad = oblique" in log
@@ -124,12 +124,12 @@ def test_one_open_side(obc_conf, input_dir, tmp_path):
 
 
 def test_no_open_side(obc_conf, input_dir, tmp_path):
-    """All sides closed: no boundary file and no UBIND_SETTINGS group."""
+    """All sides closed: no boundary file and no ubind."""
     nml = _namelist(input_dir, **{f"obc_{s}": False for s in SIDES})
     nml["FORCING_FILES"]["frcfiles"] = [
         f for f in nml["FORCING_FILES"]["frcfiles"] if BRY_FILE not in f
     ]
-    del nml["UBIND_SETTINGS"]
+    del nml["BOUNDARY_SETTINGS"]["ubind"]
     ds, log = _run(obc_conf, nml, tmp_path / "run")
     assert "no open side" in log
     for name, dim, index in NORMAL.values():
@@ -158,7 +158,7 @@ def scheme_runs(obc_conf, input_dir, tmp_path_factory, default_run) -> dict:
         nml = _namelist(input_dir, **settings)
         _without(nml, input_dir, directory / "inputs", [f"{v}_{s}" for v in unused for s in SIDES])
         if "u" in unused:
-            del nml["UBIND_SETTINGS"]
+            del nml["BOUNDARY_SETTINGS"]["ubind"]
         runs[case], _ = _run(obc_conf, nml, directory / "run")
     return runs
 
@@ -196,7 +196,7 @@ BAD_SETTINGS = {
     "m3": ({"obc_m3": "specified"}, ["obc_m3 = 'specified' is not a choice"]),
     "t": ({"obc_t": "flather"}, ["obc_t = 'flather' is not a choice"]),
     "rad": ({"obc_rad": "nope"}, ["obc_rad = 'nope' is not a choice"]),
-    "misspelled": ({"obc_wset": True}, ["could not read the OPEN_BOUNDARY_SETTINGS section"]),
+    "misspelled": ({"obc_wset": True}, ["could not read the BOUNDARY_SETTINGS section"]),
 }
 
 
@@ -216,9 +216,13 @@ def test_implicit_fs_needs_m2_scheme(obc_conf, input_dir, tmp_path):
                         ["needs obc_m2 = 'flather' or 'specified'"], absent=["Git hash:"])
 
 
-def test_ubind_needed(obc_conf, input_dir, tmp_path):
-    """UBIND_SETTINGS is needed when u and v are relaxed toward boundary data."""
+def test_ubind_optional(obc_conf, input_dir, tmp_path):
+    """ubind is optional (ubind = 0 without it), but a misspelled key in BOUNDARY_SETTINGS stops the run."""
     nml = _namelist(input_dir)
-    del nml["UBIND_SETTINGS"]
-    assert_run_rejected(obc_conf, nml, tmp_path, ["could not read UBIND_SETTINGS"],
+    del nml["BOUNDARY_SETTINGS"]["ubind"]
+    log = obc_conf.run(nml, cwd=tmp_path, capture_output=True)  # raises on a non-zero exit
+    assert "ubind =" in log and "Git hash:" in log
+    nml = _namelist(input_dir)
+    nml["BOUNDARY_SETTINGS"]["ubnd"] = 1.0
+    assert_run_rejected(obc_conf, nml, tmp_path, ["could not read the BOUNDARY_SETTINGS section"],
                         absent=["Git hash:"])

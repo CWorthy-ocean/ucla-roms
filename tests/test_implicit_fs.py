@@ -2,7 +2,7 @@
 
 Two builds: the open-boundary physics with flux forcing and the tidal potential
 (the hashed run, exact restarts, rejected settings, rivers and pipes), and one
-with bulk forcing and parallel_io (exact restart, a CDR volume release).
+with bulk forcing and PIO (exact restart, a CDR volume release).
 """
 import re
 import sys
@@ -48,7 +48,7 @@ def implicit_fs_namelist(input_dir, **implicit_fs):
     """The test namelist with the tidal potential and the implicit free surface."""
     nml = create_test_namelist_dict(input_dir)
     nml["VERTICAL_MIXING_SETTINGS"]["lmd_convec"] = True
-    nml["V_SPONGE_SETTINGS"]["use_boundary_sponge"] = False  # the references have no sponge
+    nml["V_SPONGE_SETTINGS"].update(v_sponge=0., v_sponge_trc=0.)  # the references have no sponge
     nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 400
     nml["TIDAL_FRC_SETTINGS"].update({"pot_tides": True, "ntides": 2})
     nml["FORCING_FILES"]["frcfiles"].append(str(input_dir / "example_input_tides.nc"))
@@ -102,7 +102,7 @@ def test_tide_forcing_info(implicit_fs_configuration, input_dir, tmp_path, data_
 
     nml = implicit_fs_namelist(input_dir)
     if data_source is not None:
-        # the joined tide file and its per-rank pieces (read without parallel_io), each
+        # the joined tide file and its per-rank pieces (read without PIO), each
         # with the attribute added
         for src in input_dir.glob("example_input_tides*.nc"):
             dst = tmp_path / src.name.replace("example_input_tides", "tides_with_data_source")
@@ -221,7 +221,7 @@ def test_implicit_fs_rivers_and_pipes(implicit_fs_configuration, input_dir, tmp_
 
 @pytest.fixture(scope="module")
 def bulk_pio_configuration(input_dir, tmp_path_factory) -> ROMSConfiguration:
-    """Bulk forcing and parallel_io (no MARBL), compiled once; ``conf.inputs``
+    """Bulk forcing and PIO (no MARBL), compiled once; ``conf.inputs``
     holds classic-format copies of its inputs."""
     conf = ROMSConfiguration(
         location=tmp_path_factory.mktemp("implicit_fs_bulk_pio_build"), pio=True,
@@ -238,8 +238,7 @@ def bulk_pio_namelist(conf: ROMSConfiguration, **implicit_fs) -> dict:
     """The test namelist with bulk surface forcing and the implicit free surface."""
     nml = create_test_namelist_dict(conf.inputs)
     nml["VERTICAL_MIXING_SETTINGS"]["lmd_convec"] = True
-    nml["PIO_SETTINGS"]["parallel_io"] = True
-    nml["V_SPONGE_SETTINGS"]["use_boundary_sponge"] = False  # the references have no sponge
+    nml["V_SPONGE_SETTINGS"].update(v_sponge=0., v_sponge_trc=0.)  # the references have no sponge
     nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 400
     nml["FORCING_FILES"]["frcfiles"] = [
         str(conf.inputs / "example_input_boundary_forcing.nc"),
@@ -251,7 +250,7 @@ def bulk_pio_namelist(conf: ROMSConfiguration, **implicit_fs) -> dict:
 
 
 def test_implicit_fs_bulk_pio_exact_restart(bulk_pio_configuration, tmp_path):
-    """With bulk forcing and parallel_io a restart reproduces the continuous run bit
+    """With bulk forcing and PIO a restart reproduces the continuous run bit
     for bit, and the volume budget, with the bulk surface freshwater flux, closes.
 
     The restart after step 10 (20 solves) falls inside a period of the
@@ -358,7 +357,7 @@ def test_implicit_fs_cdr_volume(bulk_pio_configuration, cdr_volume_file, tmp_pat
         "cdr_source": True,
         "cdr_file": str(cdr_volume_file),
         "cdr_ncdr_parm": 1,
-        "cdr_forcing_parameterized": True,
+        "cdr_forcing_type": "parameterized",
         "cdr_relocate_to_wet_pts": True,
         "cdr_volume": True,
     })

@@ -25,7 +25,7 @@ module tracers
   &,ieast, iwest, jnorth, jsouth, nt_bgc, cdr_lite_on, salinity, use_marbl
   use dimensions, only: i0, i1, j0, j1, nx, ny, eta_rho, xi_rho&
   &, ds_xr, ds_yr, ds_zr
-  use surf_flux, only: cflx_corr
+  use surf_flux, only: restore_dic_alk
   use surf_flux, only: stflx                          ! surface tracer flux should possibly live in this module rath
   use surf_flux, only: ddic_dco2, ddic_dalk, k_gas, uwnd, vwnd,&
   &cdr_online_carbonate_sensitivity
@@ -90,7 +90,7 @@ module tracers
   integer(kind=4),dimension(:),public, allocatable :: NT_2_t_avg                     ! convert index from t(itrc) to
   integer(kind=4),public        :: n_t_avg                               ! number of tracer averages to output <= NT
 
-  logical, public :: wrt_temp, wrt_salt, wrt_temp_dia, wrt_salt_dia
+  logical, public :: wrt_temp = .false., wrt_salt = .false., wrt_temp_dia = .false., wrt_salt_dia = .false.
   logical, public :: wrt_avg_temp = .false., wrt_avg_salt = .false.  ! .false. if absent from namelist
   logical, public :: wrt_passive = .true.  ! passive and CDR_LITE tracers in history files
   namelist /TS_OUTPUT_SETTINGS/ wrt_temp, wrt_salt, wrt_avg_temp, wrt_avg_salt,&
@@ -111,6 +111,7 @@ contains
 
 !     ----------------------------------------------------------------------
   subroutine read_nml_tracers
+    use, intrinsic :: iso_fortran_env, only: iostat_end
     use error_handling_mod, only: error_log
     use namelist_open_mod, only: open_namelist_file
 !     Read the "TS_OUTPUT_SETTINGS" section of the namelist file
@@ -123,7 +124,7 @@ contains
 
     read (unit=namelist_unit, nml=TS_OUTPUT_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info='could not read TS_OUTPUT_SETTINGS'&
@@ -212,7 +213,7 @@ contains
 
     ! calc_all_bulk_forces (called before this routine) sets the DIC and ALK
     ! restoring flux every step, so it must not be zeroed on the first step
-    if (cflx_corr) then
+    if (restore_dic_alk) then
       if (trim(t_vname(itrc))=='DIC' .or. trim(t_vname(itrc))=='ALK' .or. &
         & trim(t_vname(itrc))=='DIC_ALT_CO2' .or. trim(t_vname(itrc))=='ALK_ALT_CO2') return
     endif

@@ -23,9 +23,12 @@ contains
 
     use error_handling_mod, only: error_log
     use param, only: read_nml_param, use_marbl
+    use namelist_scan_mod, only: scan_namelist
     use dimensions, only: read_nml_grid           !GRID_SETTINGS
 #ifdef MARBL
     use bgc_shared_vars, only: read_nml_bgc       !BGC_SETTINGS
+#else
+    use marbl_driver, only: read_nml_bgc          !BGC_SETTINGS (only to catch a misspelled key)
 #endif
     ! CDR_OUTPUT and CDR_GAS_EXCH_OUTPUT settings are read whatever their cpp
     ! keys: with a key off, the reader only stops if the group switches the
@@ -50,20 +53,18 @@ contains
     use tracers, only: read_nml_tracers           !TS_SETTINGS
     use upscale_output, only: read_nml_upscale    !UPSCALE_SETTINGS
     use zslice_output, only: read_nml_zslice      !ZSLICE_SETTINGS
-    use eos_vars, only: read_nml_lin_rho_eos      !LIN_RHO_EOS_SETTINGS (eos = 'linear')
+    use eos_vars, only: read_nml_eos              !EOS_SETTINGS (required)
     use roms_read_write, only: read_nml_roms_read_write  ! SIMULATION_NAME_SETTINGS,
                                                          ! INITIAL_CONDITIONS
     use marbl_driver, only: read_nml_marbl         !MARBL_BIOGEOCHEMISTRY_SETTINGS (use_marbl)
-    use scalars, only: read_nml_scalars !GAMMA2_SETTINGS, TRACER_DIFF2, BOTTOM_DRAG_SETTINGS,
-    !                                    VERTICAL_MIXING_SETTINGS, LATERAL_VISC_SETTINGS,
-    !                                    TIME_STEPPING, UBIND_SETTINGS, V_SPONGE_SETTINGS,
-    !                                    RHO0_SETTINGS
+    use scalars, only: read_nml_scalars, check_ndtfast !GAMMA2_SETTINGS, TRACER_DIFF2, BOTTOM_DRAG_SETTINGS,
+    !                                                  VERTICAL_MIXING_SETTINGS, LATERAL_VISC_SETTINGS,
+    !                                                  TIME_STEPPING, V_SPONGE_SETTINGS
     use scoord, only: read_nml_scoord !SCOORD_SETTINGS
-    use pio_roms, only: read_nml_pio              !PIO_SETTINGS (parallel_io)
+    use pio_roms, only: read_nml_pio              !PIO_SETTINGS (pio_stride, pio_direct_read)
     use diag_mod, only: read_nml_stdout_diag
-    use open_boundary_mod, only: read_nml_periodic, read_nml_open_boundary  !PERIODIC_SETTINGS,
-                                                                  !OPEN_BOUNDARY_SETTINGS (optional)
-    use numerics_settings_mod, only: read_nml_numerics, nonlin_eos  !NUMERICS_SETTINGS (optional)
+    use open_boundary_mod, only: read_nml_boundary  !BOUNDARY_SETTINGS (optional)
+    use numerics_settings_mod, only: read_nml_numerics  !NUMERICS_SETTINGS (optional)
     use implicit_fs_mod, only: read_nml_implicit_fs, fs_on !IMPLICIT_FS (optional)
     use nhmg_settings_mod, only: read_nml_nhmg, nhmg_on  !NHMG_SETTINGS (optional)
 #ifdef MARBL
@@ -73,15 +74,13 @@ contains
 #endif
     implicit none
     call read_nml_param
-    call read_nml_pio        ! parallel_io, checked against the build before any file is looked for
+    call scan_namelist       ! retired and unknown groups, before any group is read
+    call read_nml_pio        ! mpi_masking against the build, before any file is looked for
     call read_nml_marbl      ! use_marbl, which the readers and checks below use
-    call read_nml_periodic
-    call read_nml_open_boundary
+    call read_nml_boundary
     call read_nml_numerics
     call read_nml_grid
-#ifdef MARBL
-    if (use_marbl) call read_nml_bgc
-#endif
+    call read_nml_bgc        ! read whenever present; used with use_marbl
     call read_nml_cdr_frc
     call read_nml_diagnostics
     call read_nml_basic_output
@@ -101,13 +100,14 @@ contains
     call read_nml_tides
     call read_nml_upscale
     call read_nml_zslice
-    if (.not. nonlin_eos) call read_nml_lin_rho_eos
+    call read_nml_eos
     call read_nml_roms_read_write
     call read_nml_scalars
    call read_nml_scoord
    call read_nml_tracers
    call read_nml_stdout_diag
    call read_nml_implicit_fs
+   call check_ndtfast(fs_on)   ! TIME_STEPPING ndtfast: required with the split free surface
    call read_nml_nhmg
    if (nhmg_on .and. fs_on) call error_log%raise_global(context=trim(module_name)//"/read_namelists",&
    &info="nhmg = .true. (NHMG_SETTINGS) does not work with fs_mode = 'implicit' (IMPLICIT_FS)")

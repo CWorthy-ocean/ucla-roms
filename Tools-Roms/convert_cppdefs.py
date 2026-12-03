@@ -29,6 +29,29 @@ the conversion, asking for --since; so does a key defined that ROMS no longer ac
 the --since version. When nothing is left to convert, the converter says that cppdefs.opt
 can be deleted.
 
+Besides the keys, release 0.17 moved and renamed namelist keys between groups (the boundary
+settings into BOUNDARY_SETTINGS, the surface restoring switches and rates into
+SURFACE_RESTORING_SETTINGS, the equation of state into EOS_SETTINGS, and so on; the table MOVES
+below has every one), and replaced some keys by one value (cdr_forcing_type, vmix_scheme,
+v_sponge = 0 for use_boundary_sponge = .false.). The conversion applies that migration to the
+namelist after the cpp keys. It goes by what is in the namelist, not by the version it came
+from, so it serves a namelist of 0.16.0 and one written for a later main alike, and does
+nothing for a key that is not there. Each key moves with its value and its comment; a group
+that is needed is created where the first old group it replaces was, and an old group left
+empty is deleted. When a key's new place holds a value already, the new value is kept and the
+old key dropped: a warning if the values agree, an error if they differ (nothing is written
+unless --force). A namelist that sets two cdr_forcing flags, or lmd_mixing and ana_vmix both
+.true., is an error as well (ROMS refused it). The cpp-key tables write the new names
+directly; a key that cppdefs.opt decided replaces the namelist's old setting.
+
+A case without cppdefs.opt (set up after #521) may still have an older namelist:
+
+    convert_cppdefs.py --namelist-only NAMELIST [-o new.nml] [--force]
+
+runs only the migration, writes <NAMELIST>_converted.nml (never over the input), and prints
+each move; when nothing in the namelist is old it says "Nothing to convert" and writes no file.
+The group TIDES_SETTINGS (read by the GPU model only) is renamed TIDAL_FRC_SETTINGS the same way.
+
 Check a case directory (used by the case Makefiles before every build; standard library only):
 
     convert_cppdefs.py --check-case DIR
@@ -55,8 +78,9 @@ Switch = namedtuple("Switch", "group name")
 # A key that gated a namelist switch: without the key the switch must be .false.; with it,
 # the namelist's own value stands. old_names: a former name of the switch in the same group.
 Partner = namedtuple("Partner", "group names old_names")
-# A key that is a make option now, plus the run-time switch that goes with it.
-BuildOption = namedtuple("BuildOption", "option group name")
+# A key that is a make option now, plus the run-time switch that goes with it (none: group
+# and name are None, the build alone decides).
+BuildOption = namedtuple("BuildOption", "option group name", defaults=(None, None))
 # Defining the key has no effect now; nothing to set.
 Noop = namedtuple("Noop", "reason")
 # The key's feature was removed: the conversion cannot reproduce the old build.
@@ -64,21 +88,19 @@ Retired = namedtuple("Retired", "reason")
 
 
 SWITCHES = {
-    "SFLX_CORR": Switch("surf_frc_settings", "sflx_corr"),
-    "QCORRECTION": Switch("surf_frc_settings", "qcorrection"),
-    "CFLX_CORR": Switch("surf_frc_settings", "cflx_corr"),
-    "SPONGE": Switch("v_sponge_settings", "use_boundary_sponge"),
-    "OBC_WEST": Switch("open_boundary_settings", "obc_west"),
-    "OBC_EAST": Switch("open_boundary_settings", "obc_east"),
-    "OBC_SOUTH": Switch("open_boundary_settings", "obc_south"),
-    "OBC_NORTH": Switch("open_boundary_settings", "obc_north"),
-    "M3_FRC_BRY": Switch("open_boundary_settings", "use_m3_boundary_data"),
-    "T_FRC_BRY": Switch("open_boundary_settings", "use_t_boundary_data"),
-    "EW_PERIODIC": Switch("periodic_settings", "ew_periodic"),
-    "NS_PERIODIC": Switch("periodic_settings", "ns_periodic"),
+    "SFLX_CORR": Switch("surface_restoring_settings", "restore_sss"),
+    "QCORRECTION": Switch("surface_restoring_settings", "restore_sst"),
+    "CFLX_CORR": Switch("surface_restoring_settings", "restore_dic_alk"),
+    "OBC_WEST": Switch("boundary_settings", "obc_west"),
+    "OBC_EAST": Switch("boundary_settings", "obc_east"),
+    "OBC_SOUTH": Switch("boundary_settings", "obc_south"),
+    "OBC_NORTH": Switch("boundary_settings", "obc_north"),
+    "M3_FRC_BRY": Switch("boundary_settings", "use_m3_boundary_data"),
+    "T_FRC_BRY": Switch("boundary_settings", "use_t_boundary_data"),
+    "EW_PERIODIC": Switch("boundary_settings", "ew_periodic"),
+    "NS_PERIODIC": Switch("boundary_settings", "ns_periodic"),
     "ANA_GRID": Switch("grid_settings", "ana_grid"),
     "ANA_INITIAL": Switch("initial_conditions", "ana_initial"),
-    "ANA_VMIX": Switch("vertical_mixing_settings", "ana_vmix"),
     "LINEAR_DRAG_ONLY": Switch("bottom_drag_settings", "linear_drag"),
     "SALINITY": Switch("param_settings", "salinity"),
     "MPI_MASKING": Switch("param_settings", "mpi_masking"),
@@ -90,7 +112,6 @@ SWITCHES = {
     "UV_COR": Switch("numerics_settings", "uv_cor"),
     "CURVGRID": Switch("grid_settings", "curvgrid"),
     "SPHERICAL": Switch("grid_settings", "spherical"),
-    "LMD_MIXING": Switch("vertical_mixing_settings", "lmd_mixing"),
     "LMD_KPP": Switch("vertical_mixing_settings", "lmd_kpp"),
     "LMD_BKPP": Switch("vertical_mixing_settings", "lmd_bkpp"),
     "LMD_NONLOCAL": Switch("vertical_mixing_settings", "lmd_nonlocal"),
@@ -98,11 +119,11 @@ SWITCHES = {
     "LMD_CONVEC": Switch("vertical_mixing_settings", "lmd_convec"),
 }
 
-# BGC_SETTINGS is read only with MARBL, so these are written only for a MARBL case
+# These are settings of a MARBL case only, so they are written only for one
 MARBL_SWITCHES = {
-    "PCO2AIR_FORCING": Switch("bgc_settings", "use_xco2air_forcing"),
-    "NOX_FORCING": Switch("bgc_settings", "use_nox_forcing"),
-    "NHY_FORCING": Switch("bgc_settings", "use_nhy_forcing"),
+    "PCO2AIR_FORCING": Switch("marbl_biogeochemistry_settings", "use_xco2air_forcing"),
+    "NOX_FORCING": Switch("marbl_biogeochemistry_settings", "use_nox_forcing"),
+    "NHY_FORCING": Switch("marbl_biogeochemistry_settings", "use_nhy_forcing"),
 }
 
 PARTNERS = {
@@ -114,7 +135,7 @@ PARTNERS = {
 
 BUILD_OPTIONS = {
     "MARBL": BuildOption("MARBL=yes", "marbl_biogeochemistry_settings", "use_marbl"),
-    "PARALLEL_IO": BuildOption("PIO=yes", "pio_settings", "parallel_io"),
+    "PARALLEL_IO": BuildOption("PIO=yes"),
 }
 
 # Keys handled by special rules in convert() (several keys behind one setting)
@@ -122,7 +143,7 @@ SPECIAL = {
     "NONLIN_EOS", "BULK_FRC", "ANA_SMFLUX", "ANA_STFLUX", "ANA_SSFLUX", "ANA_SRFLUX",
     "OBC_M2FLATHER", "OBC_M2SPECIFIED", "OBC_M3ORLANSKI", "OBC_TORLANSKI",
     "OBC_RAD_NORMAL", "OBC_RAD_NPO", "PACIFIC", "UV_VIS2", "TS_DIF2", "CDR_LITE",
-    "MARBL_DIAGS",
+    "MARBL_DIAGS", "SPONGE", "LMD_MIXING", "ANA_VMIX",
 }
 
 NOOPS = {
@@ -370,6 +391,10 @@ def replacement_hint(key):
                 "(and any #else branch) and keep the code inside")
     if key == "SALINITY":
         return "use if (salinity) (PARAM_SETTINGS salinity) instead of #ifdef SALINITY"
+    if key in ("LMD_MIXING", "ANA_VMIX"):
+        return "it is vmix_scheme in VERTICAL_MIXING_SETTINGS now ('lmd', 'background' or 'analytical')"
+    if key == "SPONGE":
+        return "the sponge is off when v_sponge = 0 and v_sponge_trc = 0 in V_SPONGE_SETTINGS"
     if key in SWITCHES:
         s = SWITCHES[key]
         return f"it is {s.name} in {s.group.upper()} now: test that setting in the code"
@@ -384,6 +409,84 @@ def replacement_hint(key):
     if key in RETIRED:
         return f"it was retired ({RETIRED[key].reason})"
     return "it is a namelist setting now (see docs/model_settings/compile_time_settings.md)"
+
+
+# ---------------------------------------------------------------------------------------
+# Namelist vocabulary of release 0.17: keys that moved to another group or got another name
+# ---------------------------------------------------------------------------------------
+
+# One row per key: (old group, old key) became (new group, new key), value and comment kept.
+# The migration stage looks for each old key in the namelist, whatever ROMS wrote it (0.16.0,
+# or a main between 0.16.0 and 0.17, which may hold intermediate names), and does nothing
+# for a key that is not there. src/namelist_scan_mod.F90 (table `retired`) lists the same
+# old keys, so that ROMS stops on them; a test compares the two.
+Move = namedtuple("Move", "old_group old_key new_group new_key")
+
+
+def _rows(old_group, new_group, keys):
+    """Rows for keys that keep their name; a key given as (old, new) is renamed."""
+    return [Move(old_group, k if isinstance(k, str) else k[0], new_group, k if isinstance(k, str) else k[1])
+            for k in keys]
+
+
+MOVES = (
+    _rows("periodic_settings", "boundary_settings", ["ew_periodic", "ns_periodic"])
+    + _rows("open_boundary_settings", "boundary_settings",
+            ["obc_west", "obc_east", "obc_south", "obc_north", "obc_m2", "obc_m3", "obc_t", "obc_rad",
+             "use_m3_boundary_data", "use_t_boundary_data"])
+    + _rows("ubind_settings", "boundary_settings", ["ubind"])
+    + _rows("surf_frc_settings", "surface_restoring_settings",
+            [("sflx_corr", "restore_sss"), ("qcorrection", "restore_sst"), ("cflx_corr", "restore_dic_alk")])
+    + _rows("sss_correction", "surface_restoring_settings", ["dSSSdt"])
+    + _rows("sst_correction", "surface_restoring_settings", ["dSSTdt"])
+    + _rows("dic_alk_correction", "surface_restoring_settings", ["dCdt"])
+    + _rows("numerics_settings", "eos_settings", ["eos"])
+    + _rows("rho0_settings", "eos_settings", ["rho0"])
+    + _rows("lin_rho_eos_settings", "eos_settings", ["Tcoef", "T0", "Scoef", "S0"])
+    + _rows("bgc_settings", "marbl_biogeochemistry_settings",
+            ["use_xco2air_forcing", "use_nox_forcing", "use_nhy_forcing", "xco2air_default", "interp_bgc_frc"])
+    + _rows("bgc_settings", "bgc_settings",
+            [("output_period_bgc_his_dia", "output_period_bgc_dia_his"),
+             ("nrpf_bgc_his_dia", "nrpf_bgc_dia_his"),
+             ("output_period_bgc_avg_dia", "output_period_bgc_dia_avg"),
+             ("nrpf_bgc_avg_dia", "nrpf_bgc_dia_avg")])
+    + _rows("upscale_settings", "upscale_settings",
+            [("output_period_uscl", "output_period_upscale"), ("nrpf_uscl", "nrpf_upscale")])
+    + _rows("sponge_tune_settings", "sponge_tune_settings", [("ub_tune", "apply_sponge_tune")])
+)
+
+# A group that took a new name whole: every key of it moves, whatever it is called
+GROUP_RENAMES = {"tides_settings": "tidal_frc_settings"}   # TIDES_SETTINGS is read by the GPU model only
+
+# The groups that are gone: one that a migration left without a setting is deleted
+RETIRED_GROUPS = {"periodic_settings", "open_boundary_settings", "ubind_settings", "sss_correction",
+                  "sst_correction", "dic_alk_correction", "rho0_settings", "lin_rho_eos_settings",
+                  "tides_settings"}
+
+# Settings that became one value (see _migrate_value_maps): the old keys, which ROMS stops on
+VALUE_MAP_KEYS = (
+    ("cdr_frc_settings", "cdr_forcing_parameterized"), ("cdr_frc_settings", "cdr_forcing_depth_profiles"),
+    ("cdr_frc_settings", "cdr_forcing_3d"), ("vertical_mixing_settings", "lmd_mixing"),
+    ("vertical_mixing_settings", "ana_vmix"), ("v_sponge_settings", "use_boundary_sponge"),
+    ("pio_settings", "parallel_io"),
+)
+
+CDR_FORCING_FLAGS = (("cdr_forcing_parameterized", "parameterized"),
+                     ("cdr_forcing_depth_profiles", "depth_profiles"), ("cdr_forcing_3d", "3d"))
+
+# new (group, key) -> the old places a namelist may still hold it in
+OLD_LOCATIONS = {}
+for _m in MOVES:
+    OLD_LOCATIONS.setdefault((_m.new_group, _m.new_key.lower()), []).append((_m.old_group, _m.old_key.lower()))
+
+
+def old_pairs():
+    """What the migration stage retires, for the test that compares it with ROMS: the set of
+    (GROUP, KEY) pairs in upper case, and the set of groups retired whole."""
+    pairs = {(m.old_group.upper(), m.old_key.upper()) for m in MOVES if (m.old_group, m.old_key) !=
+             (m.new_group, m.new_key.lower())}
+    pairs |= {(g.upper(), k.upper()) for g, k in VALUE_MAP_KEYS}
+    return pairs, {g.upper() for g in RETIRED_GROUPS}
 
 
 # ---------------------------------------------------------------------------------------
@@ -523,10 +626,20 @@ def _fmt(v):
 
 
 def _nml_get(nml, group, name):
-    try:
-        return nml[group][name]
-    except (KeyError, TypeError):
-        return None
+    """The value of `name` in `group`, or None; if the namelist does not have it there, the
+    value from a place it had before release 0.17 (the input of the conversion is old)."""
+    for g, n in [(group, name)] + OLD_LOCATIONS.get((group, name), []):
+        try:
+            return nml[g][n]
+        except (KeyError, TypeError):
+            continue
+    return None
+
+
+def _old_flag(nml, name, default):
+    """A logical of VERTICAL_MIXING_SETTINGS in an old namelist, with its default."""
+    v = _nml_get(nml, "vertical_mixing_settings", name)
+    return default if v is None else bool(v)
 
 
 def convert(defined, nml, since=None):
@@ -555,6 +668,19 @@ def convert(defined, nml, since=None):
         on = key in keys
         r.set(s.group, s.name, on)
         say(key, f"{'defined' if on else 'not defined'}: {s.group.upper()} {s.name} = {_fmt(on)}")
+    # The vertical mixing scheme: the two keys (or, on a ROMS between #501 and #515, the
+    # namelist's ana_vmix for ANA_VMIX) became one setting
+    if {"LMD_MIXING", "ANA_VMIX"} & active:
+        lmd = ("LMD_MIXING" in keys) if "LMD_MIXING" in active else _old_flag(nml, "lmd_mixing", True)
+        ana = ("ANA_VMIX" in keys) if "ANA_VMIX" in active else _old_flag(nml, "ana_vmix", False)
+        if lmd and ana:
+            both = "ANA_VMIX and LMD_MIXING are both defined" if {"ANA_VMIX", "LMD_MIXING"} <= keys else \
+                "ana_vmix and lmd_mixing are both .true."
+            r.errors.append(f"{both}: ana_vmix needs lmd_mixing = .false.")
+        else:
+            scheme = "lmd" if lmd else "analytical" if ana else "background"
+            r.set("vertical_mixing_settings", "vmix_scheme", scheme)
+            say("LMD_MIXING, ANA_VMIX", f"VERTICAL_MIXING_SETTINGS vmix_scheme = '{scheme}'")
     if "LMD_CONVEC" in active and "LMD_CONVEC" in keys and not {"LMD_MIXING", "LMD_RIMIX"} <= keys:
         # lmd_vmix added the convective mixing where the Richardson number of LMD_RIMIX was
         # negative: without LMD_MIXING it never ran, and without LMD_RIMIX that number was
@@ -607,6 +733,13 @@ def convert(defined, nml, since=None):
         if key not in active:
             continue
         on = key in keys
+        if b.name is None:   # no namelist setting: the build decides
+            if on:
+                r.build_options.append(b.option)
+                say(key, f"defined: build with make {b.option} (no namelist setting)")
+            else:
+                say(key, f"not defined: build without {b.option.split('=')[0]} (the default)")
+            continue
         r.set(b.group, b.name, on)
         if on:
             r.build_options.append(b.option)
@@ -619,10 +752,10 @@ def convert(defined, nml, since=None):
     if "NONLIN_EOS" not in active:
         eos = None
     if eos is not None:
-        r.set("numerics_settings", "eos", eos)
-        say("NONLIN_EOS", f"{'defined' if eos == 'nonlinear' else 'not defined'}: NUMERICS_SETTINGS eos = '{eos}'")
-    if eos == "linear" and _nml_get(nml, "lin_rho_eos_settings", "tcoef") is None:
-        r.warnings.append("eos = 'linear' needs the group LIN_RHO_EOS_SETTINGS (Tcoef, T0, Scoef, S0), "
+        r.set("eos_settings", "eos", eos)
+        say("NONLIN_EOS", f"{'defined' if eos == 'nonlinear' else 'not defined'}: EOS_SETTINGS eos = '{eos}'")
+    if eos == "linear" and _nml_get(nml, "eos_settings", "tcoef") is None:
+        r.warnings.append("eos = 'linear' needs Tcoef, T0, Scoef and S0 in EOS_SETTINGS, "
                           "which the namelist does not have")
 
     # The surface forcing, as set_forces.F90 of 0.16.0 chose it. With BULK_FRC, set_bulk_frc
@@ -670,9 +803,9 @@ def convert(defined, nml, since=None):
     rad = "normal" if "OBC_RAD_NORMAL" in keys else "npo" if "OBC_RAD_NPO" in keys else "oblique"
     for name, value in (("obc_m2", m2), ("obc_m3", m3), ("obc_t", tt), ("obc_rad", rad)):
         if obc:
-            r.set("open_boundary_settings", name, value)
+            r.set("boundary_settings", name, value)
     if obc:
-        say("OBC_M2*, M3*, T*, RAD*", f"OPEN_BOUNDARY_SETTINGS obc_m2 = '{m2}', obc_m3 = '{m3}', "
+        say("OBC_M2*, M3*, T*, RAD*", f"BOUNDARY_SETTINGS obc_m2 = '{m2}', obc_m3 = '{m3}', "
         f"obc_t = '{tt}', obc_rad = '{rad}'")
 
     # The sponge profile
@@ -704,12 +837,17 @@ def convert(defined, nml, since=None):
 
     # The boundary sponge: 0.16.0 added it to the viscosity only with UV_VIS2, and to the
     # tracer diffusivity only with TS_DIF2 (set_nudgcof_mod.F90); now it adds to both
+    if "SPONGE" in active and "SPONGE" not in keys:
+        r.set("v_sponge_settings", "v_sponge", 0.0)
+        r.set("v_sponge_settings", "v_sponge_trc", 0.0)
+        say("SPONGE", "not defined: V_SPONGE_SETTINGS v_sponge = 0.0, v_sponge_trc = 0.0 (no sponge)")
     if "SPONGE" in active and "SPONGE" in keys:
         vis, dif = "UV_VIS2" in keys, "TS_DIF2" in keys
         if not (vis or dif):
-            r.set("v_sponge_settings", "use_boundary_sponge", False)
+            r.set("v_sponge_settings", "v_sponge", 0.0)
+            r.set("v_sponge_settings", "v_sponge_trc", 0.0)
             say("SPONGE", "defined without UV_VIS2 and TS_DIF2, so it had no effect: V_SPONGE_SETTINGS "
-                "use_boundary_sponge = .false.")
+                "v_sponge = 0.0, v_sponge_trc = 0.0")
         elif not vis:
             v = _nml_get(nml, "v_sponge_settings", "v_sponge") or 0.0
             vt = _nml_get(nml, "v_sponge_settings", "v_sponge_trc")
@@ -752,8 +890,6 @@ def convert(defined, nml, since=None):
     if "MASKING" in active and "MASKING" not in keys:
         say("MASKING", "not defined: land masking is always on now (a build without MASKING no longer "
             "compiled on recent versions)")
-    if "ANA_VMIX" in keys and "LMD_MIXING" in keys and {"ANA_VMIX", "LMD_MIXING"} <= active:
-        r.errors.append("ANA_VMIX and LMD_MIXING are both defined: ana_vmix needs lmd_mixing = .false.")
 
     # A case newer than release 0.16.0: its namelist already has settings that replaced keys
     # (the gated switches, the viscosity and diffusion coefficients, the CDR_LITE counts and
@@ -764,8 +900,17 @@ def convert(defined, nml, since=None):
                     ("v_sponge_settings", "v_sponge"), ("v_sponge_settings", "v_sponge_trc"),
                     ("param_settings", "nt_cdr_oae"), ("param_settings", "nt_cdr_dor"),
                     ("bgc_settings", "wrt_bgc_dia_his"), ("bgc_settings", "wrt_bgc_dia_avg")})
-    newer = sorted(f"{g.upper()} {n}" for g, vals in r.settings.items() for n in vals
-                   if (g, n) not in old_names and _nml_get(nml, g, n) is not None)
+    # (vmix_scheme stands for two settings, and the sponge for the switch use_boundary_sponge)
+    extra = [(g, n) for g, n, k in (("vertical_mixing_settings", "lmd_mixing", "LMD_MIXING"),
+                                    ("vertical_mixing_settings", "ana_vmix", "ANA_VMIX"),
+                                    ("v_sponge_settings", "use_boundary_sponge", "SPONGE"))
+             if k in active and _nml_get(nml, g, n) is not None]
+    if _nml_get(nml, "vertical_mixing_settings", "vmix_scheme") is not None and "LMD_MIXING" in active:
+        extra.append(("vertical_mixing_settings", "vmix_scheme"))
+    newer = sorted(f"{g.upper()} {n}" for g, n in extra) + sorted(
+        f"{g.upper()} {n}" for g, vals in r.settings.items() for n in vals
+        if (g, n) not in old_names and (g, n) != ("vertical_mixing_settings", "vmix_scheme")
+        and _nml_get(nml, g, n) is not None)
     if newer and not since.given:
         r.errors.append("the namelist already has settings that replaced cpp keys (" + ", ".join(newer)
                         + "): the case was set up on a ROMS newer than release 0.16.0, on which some keys "
@@ -784,7 +929,8 @@ def convert(defined, nml, since=None):
                         "request>.")
     if since.pos >= 0 and since.pos >= len(PRS[BRANCH]) - 1:
         r.errors.append(f"a case set up after #{PRS[BRANCH][-1][0]} has no cppdefs.opt: there is nothing to "
-                        "convert")
+                        "convert from cpp keys. Its namelist may still hold settings that were renamed or "
+                        "moved later: convert_cppdefs.py --namelist-only NAMELIST migrates those")
 
     # Keys with nothing to set, retired keys, and the rest
     for key in sorted(keys):
@@ -816,26 +962,24 @@ def _split_comment(line):
     return line, ""
 
 
+# The end of a namelist group: "/", or "&end" / "$end" (which Fortran reads accept too)
+_GROUP_END = re.compile(r"/|[&$]end\b", re.I)
+
+
 def _group_lines(lines, group):
-    """The indices of the lines of the namelist group `group` (from its &group line to the
-    line that ends it with /), or None."""
+    """The indices of the lines of the namelist group `group` (from its &group (or $group)
+    line to the line that ends it with /, &end or $end), or None."""
     start = None
     for i, line in enumerate(lines):
-        code, _ = _split_comment(line)
+        code = _mask(_split_comment(line)[0])
+        lo = 0
         if start is None:
-            m = re.match(r"\s*&" + re.escape(group) + r"\b", code, re.I)
+            m = re.match(r"\s*[&$]" + re.escape(group) + r"\b", code, re.I)
             if not m:
                 continue
-            start, code = i, code[m.end():]
-        quote = None
-        for c in code:
-            if quote:
-                if c == quote:
-                    quote = None
-            elif c in "'\"":
-                quote = c
-            elif c == "/":
-                return range(start, i + 1)
+            start, lo = i, m.end()
+        if _GROUP_END.search(code, lo):
+            return range(start, i + 1)
     return None
 
 
@@ -913,16 +1057,332 @@ def _same(a, b):
     return a == b
 
 
-def write_namelist(src, dst, result):
+# ---------------------------------------------------------------------------------------
+# The migration stage: namelist keys of release 0.17 that moved or changed form
+# ---------------------------------------------------------------------------------------
+
+_ITEM = re.compile(r"(?<![\w%])([A-Za-z_]\w*)\s*(?:\([^)]*\))?\s*=")
+
+
+def _mask(code):
+    """`code` with the inside of quoted strings blanked out (same length), so that a = or a /
+    inside a string is not taken for syntax."""
+    out, quote = [], None
+    for c in code:
+        if quote:
+            out.append(c if c == quote else "x")
+            if c == quote:
+                quote = None
+        else:
+            out.append(c)
+            if c in "'\"":
+                quote = c
+    return "".join(out)
+
+
+def _items(lines, group):
+    """The items of the namelist group `group` in `lines`: (rows, items, end). rows is the
+    range of its lines, end the (line, column) of the / (or &end) that ends it, and every
+    item a dict with name (lower case), line, col (where `name =` starts), stop (line, column where the
+    next item or the / starts) and last (the last line with code of the item). None if the
+    group is not there."""
+    rows = _group_lines(lines, group)
+    if rows is None:
+        return None
+    starts, end = [], None
+    for i in rows:
+        code, _ = _split_comment(lines[i])
+        masked = _mask(code)
+        lo = re.match(r"\s*[&$]\w+", masked).end() if i == rows[0] else 0
+        hi = len(masked)
+        m = _GROUP_END.search(masked, lo)
+        if m:
+            hi, end = m.start(), (i, m.start())
+        starts += [(i, lo + m.start(1), m.group(1).lower()) for m in _ITEM.finditer(masked[lo:hi])]
+        if end is not None:
+            break
+    items = []
+    for k, (i, col, name) in enumerate(starts):
+        stop = (starts[k + 1][0], starts[k + 1][1]) if k + 1 < len(starts) else end
+        last = i
+        for j in range(i, stop[0] + 1):
+            if _split_comment(lines[j])[0][(col if j == i else 0):(stop[1] if j == stop[0] else None)].strip():
+                last = j
+        items.append({"name": name, "line": i, "col": col, "stop": stop, "last": last})
+    return rows, items, end
+
+
+def _cut_item(lines, item):
+    """Remove `item` from `lines`; its text (the lines it spans, with the comment after its
+    value, and without the comma that ended it) is returned as a list of lines."""
+    i, col, (sl, sc), last = item["line"], item["col"], item["stop"], item["last"]
+    same = sl == last   # the next item (or the /) starts on the last line of this one
+    stop_col = sc if same else None
+    if i == last:
+        piece = [lines[i][col:stop_col]]
+    else:
+        piece = [lines[i][col:]] + lines[i + 1:last] + [lines[last][:stop_col]]
+    tail = lines[last][sc:] if same else "\n"
+    code, comment = _split_comment(piece[-1].rstrip("\n"))
+    bare = code.rstrip()
+    if bare.endswith(","):
+        bare = bare[:-1].rstrip()
+    # the comment stays where it was, after the same blanks
+    piece[-1] = bare + (code[len(code.rstrip()):] + comment.rstrip() if comment.strip() else "")
+    head = lines[i][:col] + tail
+    lines[i:last + 1] = [head] if head.strip() else []
+    return [p.rstrip("\n") for p in piece]
+
+
+def _add_item(lines, group, text, after_group=None):
+    """Add the item whose lines are `text` at the end of namelist group `group`, creating
+    the group after the group `after_group` if it is not there."""
+    found = _items(lines, group)
+    if found is None:
+        src = _group_lines(lines, after_group)
+        at = (src[-1] + 1) if src is not None else len(lines)
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines[at:at] = ["\n", f"&{group.upper()}\n", "/\n"]
+        found = _items(lines, group)
+    rows, items, (el, ec) = found
+    indent = "  "
+    if items and not lines[items[-1]["line"]][:items[-1]["col"]].strip():
+        indent = lines[items[-1]["line"]][:items[-1]["col"]]
+    new = [indent + text[0]] + text[1:]
+    new = [x + "\n" for x in new]
+    head = lines[el][:ec]
+    if head.strip():   # the / shares its line with items: split it off
+        lines[el:el + 1] = [head.rstrip() + "\n"] + new + [lines[el][ec:]]
+    else:
+        lines[el:el] = new
+
+
+def _drop_empty_group(lines, group):
+    rows = _group_lines(lines, group)
+    if rows is None:
+        return
+    first, last = rows[0], rows[-1] + 1
+    if last < len(lines) and not lines[last].strip() and (first == 0 or not lines[first - 1].strip()):
+        last += 1   # not two blank lines in a row
+    del lines[first:last]
+
+
+class Migration:
+    """What the migration stage did to a namelist text, and what is left to set."""
+
+    def __init__(self, text):
+        self.text = text
+        self.settings = {}    # group -> name -> value: values of existing items, for f90nml.patch
+        self.expected = {}    # group -> name -> value: every setting the stage made, to check
+        self.removed = []     # (group, key) no longer in the text
+        self.report = []
+        self.warnings = []
+        self.errors = []
+
+    @property
+    def changed(self):
+        return bool(self.report)
+
+
+def migrate(text, decided=()):
+    """Bring the namelist `text` to the vocabulary of 0.17: each key of MOVES that is in the
+    text goes to its new group under its new name, with its value and its comment; groups
+    left empty are deleted; the settings that became one value are replaced (see
+    _migrate_value_maps). Only what is present is touched. `decided` is the set of (group,
+    key) that the cpp-key conversion sets already: the namelist's old key is dropped, the
+    cppdefs.opt having decided. When the new place holds a value already, the new value is
+    kept and the old key dropped, with a warning, or an error if the two values differ."""
+    try:
+        import f90nml
+    except ImportError:
+        sys.exit("convert_cppdefs.py needs the Python package f90nml (conda install -c conda-forge f90nml)")
+    mig = Migration(text)
+    try:
+        before = f90nml.Parser().reads(text)
+    except Exception as e:   # f90nml raises assertion and value errors on bad input
+        mig.errors.append(f"the namelist cannot be read ({type(e).__name__}: {e})")
+        return mig
+    lines = text.splitlines(keepends=True)
+    decided = {(g.lower(), n.lower()) for g, n in decided}
+    touched = set()
+
+    def present(group, key):
+        found = _items(lines, group)
+        return found is not None and any(it["name"] == key.lower() for it in found[1])
+
+    def take(group, key):
+        """Cut the item out of the text: its lines."""
+        item = next(it for it in _items(lines, group)[1] if it["name"] == key.lower())
+        return _cut_item(lines, item)
+
+    # the rows to apply, in the file order of their old groups (a created group goes where the
+    # first old group it replaces was)
+    todo = list(MOVES)
+    for old, new in GROUP_RENAMES.items():
+        found = _items(lines, old)
+        if found is not None:
+            todo += [Move(old, it["name"], new, it["name"]) for it in found[1]]
+    todo = [m for m in todo if present(m.old_group, m.old_key)]
+    todo.sort(key=lambda m: _group_lines(lines, m.old_group)[0])
+    for m in todo:
+        og, ok, ng, nk = m.old_group, m.old_key.lower(), m.new_group, m.new_key
+        value = before.get(og, {}).get(ok)
+        where = (f"{og.upper()} {m.old_key} moved to {ng.upper()}" + (f" as {nk}" if nk.lower() != ok else "")
+                 if og != ng else f"{og.upper()} {m.old_key} is now named {nk}")
+        touched.add(og)
+        nk_l = nk.lower()
+        if (ng, nk_l) in decided:
+            take(og, ok)
+            mig.removed.append((og, ok))
+            mig.report.append(f"{where}: dropped, cppdefs.opt decided {nk}")
+        elif present(ng, nk_l):
+            text_old = take(og, ok)
+            mig.removed.append((og, ok))
+            kept = before.get(ng, {}).get(nk_l)
+            if _same(kept, value):
+                mig.warnings.append(f"{where}, and the namelist has {nk} in {ng.upper()} already with the same "
+                                    "value: the old key is dropped")
+            else:
+                mig.errors.append(f"{og.upper()} {ok} = {_fmt(value)} would be {nk} in {ng.upper()}, which "
+                                  f"the namelist sets to {_fmt(kept)} already: the new one is kept and the "
+                                  "old key dropped; choose the value you want")
+            mig.report.append(f"{where}: dropped (the namelist has {nk} in {ng.upper()} already)")
+        else:
+            piece = take(og, ok)
+            piece[0] = re.sub(r"^\w+", nk, piece[0], count=1)   # the new name as the table spells it
+            _add_item(lines, ng, piece, after_group=og)
+            mig.removed.append((og, ok))
+            mig.report.append(where)
+    _migrate_value_maps(lines, before, decided, mig, touched)
+    for g in sorted(touched):
+        found = _items(lines, g)
+        if g in RETIRED_GROUPS and found is not None:
+            if not found[1]:
+                _drop_empty_group(lines, g)
+                mig.report.append(f"{g.upper()} is empty now: deleted")
+            else:
+                mig.warnings.append(f"{g.upper()} is gone, but still holds " + ", ".join(it["name"] for it in found[1])
+                                    + ": ROMS does not know them")
+    mig.text = "".join(lines)
+    return mig
+
+
+def _migrate_value_maps(lines, before, decided, mig, touched):
+    """Settings replaced by one value: the three cdr_forcing flags by cdr_forcing_type,
+    lmd_mixing and ana_vmix by vmix_scheme, use_boundary_sponge by v_sponge and v_sponge_trc;
+    parallel_io is dropped."""
+    def drop(group, keys):
+        for k in keys:
+            found = _items(lines, group)
+            if found is not None and any(it["name"] == k for it in found[1]):
+                _cut_item(lines, next(it for it in found[1] if it["name"] == k))
+                mig.removed.append((group, k))
+                touched.add(group)
+
+    def have(group, keys):
+        found = _items(lines, group)
+        return [k for k in keys if found is not None and any(it["name"] == k for it in found[1])]
+
+    def set_value(group, name, value):
+        """Give an existing item its value (f90nml.patch does that), or add the item."""
+        mig.expected.setdefault(group, {})[name] = value
+        if have(group, [name]):
+            mig.settings.setdefault(group, {})[name] = value
+        else:
+            _add_item(lines, group, [f"{name} = {_fmt(value)}"])
+
+    def put(group, name, value, why):
+        """Set group.name = value, unless the namelist or the cpp conversion sets it already."""
+        if (group, name) in decided:
+            mig.report.append(f"{why}: dropped, cppdefs.opt decided {name}")
+            return
+        kept = before.get(group, {}).get(name)
+        if kept is not None:
+            if not _same(kept, value):
+                mig.errors.append(f"{why} would make {name} = {_fmt(value)} in {group.upper()}, which the "
+                                  f"namelist sets to {_fmt(kept)} already: the new one is kept")
+            else:
+                mig.warnings.append(f"{why}, and the namelist has {name} in {group.upper()} already with "
+                                    "the same value")
+            mig.report.append(f"{why}: dropped (the namelist has {name} already)")
+            return
+        set_value(group, name, value)
+        mig.report.append(f"{why}: {group.upper()} {name} = {_fmt(value)}")
+
+    g = "cdr_frc_settings"
+    flags = have(g, [f for f, _ in CDR_FORCING_FLAGS])
+    if flags:
+        on = [v for f, v in CDR_FORCING_FLAGS if before.get(g, {}).get(f) is True]
+        why = ", ".join(flags)
+        drop(g, flags)
+        if len(on) > 1:
+            mig.errors.append(f"{g.upper()}: more than one of cdr_forcing_parameterized, "
+                              f"cdr_forcing_depth_profiles and cdr_forcing_3d is .true. ({', '.join(on)}): "
+                              "cdr_forcing_type takes one value; choose one")
+        elif on:
+            put(g, "cdr_forcing_type", on[0], why)
+        else:
+            mig.report.append(f"{g.upper()} {why}: all .false., so cdr_forcing_type is left out")
+    g = "vertical_mixing_settings"
+    flags = have(g, ["lmd_mixing", "ana_vmix"])
+    if flags:
+        lmd, ana = before.get(g, {}).get("lmd_mixing"), before.get(g, {}).get("ana_vmix")
+        lmd, ana = True if lmd is None else bool(lmd), bool(ana)   # defaults of the old keys
+        drop(g, flags)
+        if lmd and ana:
+            mig.errors.append(f"{g.upper()}: lmd_mixing and ana_vmix are both .true.; ROMS refused that. "
+                              "Set vmix_scheme to 'lmd' or 'analytical' yourself")
+        else:
+            put(g, "vmix_scheme", "lmd" if lmd else "analytical" if ana else "background",
+                " and ".join(flags))
+    g = "pio_settings"
+    flags = have(g, ["parallel_io"])
+    if flags:
+        on = before.get(g, {}).get("parallel_io")
+        drop(g, flags)
+        mig.report.append(f"{g.upper()} parallel_io = {_fmt(on) if on is not None else 'absent'}: removed, "
+                          "parallel I/O is decided by the build (make PIO=yes), not the namelist")
+    g = "v_sponge_settings"
+    flags = have(g, ["use_boundary_sponge"])
+    if flags:
+        on = before.get(g, {}).get("use_boundary_sponge")
+        drop(g, flags)
+        if on is False:
+            if (g, "v_sponge") in decided or (g, "v_sponge_trc") in decided:
+                mig.report.append(f"{g.upper()} use_boundary_sponge = .false.: dropped, cppdefs.opt decided the sponge")
+            else:
+                set_value(g, "v_sponge", 0.0)
+                set_value(g, "v_sponge_trc", 0.0)
+                mig.report.append(f"{g.upper()} use_boundary_sponge = .false.: v_sponge = 0.0, v_sponge_trc = 0.0")
+        else:
+            mig.report.append(f"{g.upper()} use_boundary_sponge = {_fmt(on) if on is not None else 'absent'}: "
+                              "removed, v_sponge and v_sponge_trc as they are")
+
+
+def plan_conversion(src_text, result):
+    """The namelist text to write, and the settings left for f90nml.patch, when the cpp
+    conversion `result` (an empty Result for --namelist-only) and then the migration stage
+    are applied to `src_text`. Returns (text, patch, migration)."""
+    text, patch = _edit_text(src_text, result)
+    mig = migrate(text, {(g, n) for g, vals in result.settings.items() for n in vals})
+    for group, values in mig.settings.items():
+        patch.setdefault(group, {}).update(values)
+    return mig.text, patch, mig
+
+
+def write_namelist(src, dst, result, plan=None):
     """Write `src` with the result's settings into `dst`, keeping comments and layout, with
-    renamed switches under their new names. Returns the problems found when reading `dst`
-    back: a setting that did not come out as converted, or an old name left behind."""
+    renamed switches under their new names and the keys of release 0.17 migrated (`plan`:
+    the return of plan_conversion, if the caller has it already). Returns the problems found
+    when reading `dst` back: a setting that did not come out as converted, or an old name
+    left behind."""
     try:
         import f90nml
     except ImportError:
         sys.exit("convert_cppdefs.py needs the Python package f90nml (conda install -c conda-forge f90nml)")
     import io
-    text, patch = _edit_text(src.read_text(), result)
+    text, patch, mig = plan or plan_conversion(src.read_text(), result)
     out = io.StringIO()
     f90nml.patch(io.StringIO(text), patch, out)
     dst.write_text(out.getvalue())
@@ -931,15 +1391,22 @@ def write_namelist(src, dst, result):
     except Exception as e:   # f90nml raises assertion and value errors on bad input
         return [f"{dst} cannot be read back as a namelist ({type(e).__name__}: {e})"]
     problems = []
-    for group, values in result.settings.items():
+    expected = {g: dict(v) for g, v in result.settings.items()}
+    for group, values in mig.expected.items():
+        expected.setdefault(group, {}).update(values)
+    for group, values in expected.items():
         for name, value in values.items():
-            got = _nml_get(new, group, name)
+            got = new.get(group, {}).get(name)   # where it is now, not where it was
             if not _same(got, value):
                 problems.append(f"{dst}: {group.upper()} {name} came out as {got!r}, not {_fmt(value)}")
-    for group, renames in result.rename.items():
-        for old in renames:
-            if _nml_get(new, group, old) is not None:
-                problems.append(f"{dst}: {group.upper()} {old} is still there, and ROMS no longer reads it")
+    olds = [(g, o) for g, renames in result.rename.items() for o in renames] + mig.removed
+    for group, old in olds:
+        try:
+            left = new[group][old] is not None
+        except (KeyError, TypeError):
+            left = False
+        if left:
+            problems.append(f"{dst}: {group.upper()} {old} is still there, and ROMS no longer reads it")
     return problems
 
 
@@ -997,6 +1464,40 @@ def check_case(case_dir):
 # ---------------------------------------------------------------------------------------
 
 
+def namelist_only(a, ap):
+    """--namelist-only: the migration stage alone, for a case without cppdefs.opt."""
+    src = a.namelist_only
+    out = a.output or src.with_name(src.stem + "_converted.nml")
+    if out.resolve() == src.resolve():
+        ap.error("the output must be a new file, not the input")
+    if out.exists() and not a.overwrite:
+        ap.error(f"{out} exists; give another -o, or --overwrite")
+    plan = plan_conversion(src.read_text(), Result())
+    mig = plan[2]
+    print(f"Keys of {src} that changed place or name in release 0.17:")
+    for line in mig.report:
+        print("  " + line)
+    for w in mig.warnings:
+        print(f"WARNING: {w}")
+    for e in mig.errors:
+        print(f"ERROR: {e}", file=sys.stderr)
+    if mig.errors and not a.force:
+        print("No namelist written: fix the errors above, or give --force.", file=sys.stderr)
+        return 1
+    if not mig.changed:
+        print(f"Nothing to convert: {src} has no key that changed place or name.")
+        return 0
+    problems = write_namelist(src, out, Result(), plan)
+    print(f"Wrote {out}.")
+    for p in problems:
+        print(f"ERROR: {p}", file=sys.stderr)
+    if problems:
+        print("The new namelist did not come out as converted: please report this, with the namelist, "
+              "at https://github.com/CWorthy-ocean/ucla-roms/issues", file=sys.stderr)
+        return 1
+    return 1 if mig.errors else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1010,6 +1511,9 @@ def main(argv=None):
                     help="the ROMS the case was set up on, if newer than release 0.16.0: a pull request "
                          "number of ucla-roms (#513 or 513) or a commit; only the keys converted after it "
                          "are converted (default: 0.16.0)")
+    ap.add_argument("--namelist-only", type=Path, metavar="NAMELIST",
+                    help="a case without cppdefs.opt: only move the namelist keys that changed place or "
+                         "name in release 0.17 (writes <NAMELIST>_converted.nml, or -o)")
     ap.add_argument("--check-case", type=Path, metavar="DIR",
                     help="check a case directory before a build (used by the case Makefiles)")
     a = ap.parse_args(argv)
@@ -1020,8 +1524,12 @@ def main(argv=None):
             print(f"ERROR: {p}", file=sys.stderr)
         return 1 if problems else 0
 
+    if a.namelist_only is not None:
+        if a.cppdefs is not None or a.namelist is not None or a.since is not None:
+            ap.error("--namelist-only takes the namelist alone (no cppdefs.opt, no --since)")
+        return namelist_only(a, ap)
     if a.cppdefs is None or a.namelist is None:
-        ap.error("give the old cppdefs.opt and the namelist (or --check-case DIR)")
+        ap.error("give the old cppdefs.opt and the namelist (or --namelist-only NAMELIST, or --check-case DIR)")
     out = a.output or a.namelist.with_name(a.namelist.stem + "_converted.nml")
     if out.resolve() in (a.namelist.resolve(), a.cppdefs.resolve()):
         ap.error("the output must be a new file, not one of the inputs")
@@ -1059,11 +1567,23 @@ def main(argv=None):
     if result.errors and not a.force:
         print("No namelist written: fix the errors above, or give --force.", file=sys.stderr)
         return 1
-    if not result.settings and not result.rename and not result.errors:
+    plan = plan_conversion(a.namelist.read_text(), result)
+    mig = plan[2]
+    for line in mig.report:
+        print("  " + line)
+    for w in mig.warnings:
+        print(f"WARNING: {w}")
+    for e in mig.errors:
+        print(f"ERROR: {e}", file=sys.stderr)
+    result.errors += mig.errors
+    if mig.errors and not a.force:
+        print("No namelist written: fix the errors above, or give --force.", file=sys.stderr)
+        return 1
+    if not result.settings and not result.rename and not result.errors and not mig.changed:
         print(f"Nothing to convert: no key of {a.cppdefs} still decided anything on {since.label if since else 'release 0.16.0'}, so the "
               "namelist needs no change. Delete cppdefs.opt from the case directory.")
         return 0
-    problems = write_namelist(a.namelist, out, result)
+    problems = write_namelist(a.namelist, out, result, plan)
     print(f"Wrote {out}.")
     for p in problems:
         print(f"ERROR: {p}", file=sys.stderr)

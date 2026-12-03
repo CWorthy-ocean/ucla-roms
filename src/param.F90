@@ -16,8 +16,13 @@ module param
   integer(kind=4), public :: NP_XI = 1
   integer(kind=4), public :: NP_ETA = 1
   integer(kind=4), public :: Lm, Mm
-  integer(kind=4), public :: LLm, MMm
-  integer(kind=4), public :: nz
+  ! "not set" markers of namelist keys that have no default (required keys): each reader
+  ! checks its keys against them after the read. Not 0, which is a valid value of most.
+  real(kind=8), parameter, public :: nml_unset = -9.99e33_8
+  integer(kind=4), parameter, public :: nml_unset_int = -huge(1_4)
+  ! LLm, MMm and nz have no default: read_nml_param stops without them
+  integer(kind=4), public :: LLm = nml_unset_int, MMm = nml_unset_int
+  integer(kind=4), public :: nz = nml_unset_int
   integer(kind=4), parameter, public :: NSUB_X = 1, NSUB_E = 1  ! shared-memory tiling: hardcoded, no longer namelist-configurable
   integer(kind=4), public :: nt = 1
   integer(kind=4), public :: nt_cdr_oae = 0, nt_cdr_dor = 0
@@ -32,7 +37,7 @@ module param
   ! active tracer is temperature, and the tracers that follow start at isalt.
   logical, public :: salinity = .true.
   ! mpi_masking: choose NP_XI x NP_ETA at start-up from the land mask and run
-  ! without the all-land tiles (mpi_masking_mod). Needs parallel_io = .true.
+  ! without the all-land tiles (mpi_masking_mod). Needs a build with PIO (make PIO=yes).
   logical, public :: mpi_masking = .false.
   namelist /PARAM_SETTINGS/ NP_XI, NP_ETA, LLm, MMm,&
   &nz, nt_passive, nt_cdr_oae, nt_cdr_dor, nt_bgc, salinity, mpi_masking
@@ -82,6 +87,7 @@ contains
 !-----------------------------------------------------------------------
 
     use mpi_f08, only: MPI_BYTE, MPI_Bcast
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 !     Read the "FRC_OUTPUT_SETTINGS" section of the namelist file
     integer(kind=4) ::  namelist_unit, ios, is, ierr
     character(len=20) :: sr_name = "read_nml_frc_output"
@@ -115,8 +121,13 @@ contains
 
 ! Abort if not found
     if (ios /= 0) then
-      write(*,*) "ERROR [param.F]: could not read section ",&
-      &"PARAM_SETTINGS of namelist file: ", trim(msg)
+      if (ios == iostat_end) then
+        write(*,*) "ERROR [param.F]: the PARAM_SETTINGS section is required in the namelist file, ",&
+        &"but it is missing"
+      else
+        write(*,*) "ERROR [param.F]: could not read section ",&
+        &"PARAM_SETTINGS of namelist file: ", trim(msg)
+      end if
 #ifdef MPI
       call MPI_Abort()
 #else
@@ -126,6 +137,18 @@ contains
 
 ! Close the namelist file
     close(namelist_unit)
+
+! Keys without a default
+    if (LLm == nml_unset_int .or. MMm == nml_unset_int .or. nz == nml_unset_int) then
+      if (LLm == nml_unset_int) write(*,*) "ERROR [param.F]: PARAM_SETTINGS LLm is required (no default)"
+      if (MMm == nml_unset_int) write(*,*) "ERROR [param.F]: PARAM_SETTINGS MMm is required (no default)"
+      if (nz == nml_unset_int) write(*,*) "ERROR [param.F]: PARAM_SETTINGS nz is required (no default)"
+#ifdef MPI
+      call MPI_Abort()
+#else
+      error stop
+#endif
+    end if
 
 ! Set relevant variables based on namelist values
 #ifdef MPI

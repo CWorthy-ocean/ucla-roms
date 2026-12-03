@@ -1,0 +1,5 @@
+Every namelist setting has a default in the code, and only ``PARAM_SETTINGS``, ``GRID_SETTINGS``, ``S_COORD``, ``TIME_STEPPING``, ``INITIAL_CONDITIONS``, ``SIMULATION_NAME_SETTINGS``, ``EOS_SETTINGS`` and ``BOTTOM_DRAG_SETTINGS`` are required: any other group may be left out. A missing required group, or a required setting left out (``dt``, ``ntimes``, ``LLm``, ``rho0``, ``rdrg`` and the like, which have no default), stops ROMS with a message that names it.
+- Without ``SURF_FRC_SETTINGS`` there is no surface forcing (``surf_frc_type = 'none'``), and without ``FORCING_FILES`` there are no forcing files.
+- ``GAMMA2_SETTINGS``, ``BGC_SETTINGS`` and the restoring and linear equation of state settings are read whenever present, where ROMS used to read them only under a condition.
+- At start-up ROMS scans the namelist and stops on a group or setting that a release retired, with the replacement named, and on a group name that no part of ROMS reads (a misspelling, which was skipped without a word).
+- ``Tools-Roms/convert_cppdefs.py --namelist-only namelist.nml`` converts a namelist without a ``cppdefs.opt`` to the groups and names of this release.

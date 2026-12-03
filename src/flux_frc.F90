@@ -41,7 +41,7 @@ module flux_frc
   type (ncforce) :: nc_swrad  = ncforce(&
   &vname='swrad', tname='srf_time' ) ! swrad - surface short-wave radiation flux (input data in W/m^2)
 
-  logical, public :: interp_flux_frc   ! read via SURF_FRC_SETTINGS in bulk_frc::read_nml_surf_frc
+  logical, public :: interp_flux_frc = .false.   ! read via SURF_FRC_SETTINGS in bulk_frc::read_nml_surf_frc
   public set_flux_frc
   public init_arrays_flux_frc
   ! swflux as read (cm/day). Its own array, so a run without salinity, which

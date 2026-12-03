@@ -25,7 +25,7 @@ river_frc.o : river_frc.F90 set_global_definitions.h namelist_open_mod.o roms_re
 u3dbc_mod.o : u3dbc_mod.F90 set_global_definitions.h open_boundary_mod.o param.o boundary.o dimensions.o ocean_vars.o scalars.o sponge_tune.o grid.o compute_auxiliary_bounds.h
 zetabc_mod.o : zetabc_mod.F90 set_global_definitions.h open_boundary_mod.o param.o grid.o ocean_vars.o scalars.o dimensions.o compute_auxiliary_bounds.h
 ext_copy_prv2shr_mod.o : ext_copy_prv2shr_mod.F90 open_boundary_mod.o set_global_definitions.h param.o dimensions.o compute_extended_bounds.h
-namelist_read_mod.o : namelist_read_mod.F90 set_global_definitions.h error_handling_mod.o param.o dimensions.o bgc_shared_vars.o cdr_frc.o cdr_output.o cdr_lite_output.o cdr_gas_exch_output.o diagnostics.o basic_output.o calc_pflx_mod.o extract_data.o frc_output.o particles.o pipe_frc.o random_output.o river_frc.o sponge_tune.o surf_flux.o tides.o bulk_frc.o tracers.o upscale_output.o zslice_output.o eos_vars.o roms_read_write.o marbl_driver.o scalars.o scoord.o pio_roms.o diag_mod.o open_boundary_mod.o numerics_settings_mod.o implicit_fs_mod.o nhmg_settings_mod.o
+namelist_read_mod.o : namelist_read_mod.F90 set_global_definitions.h error_handling_mod.o param.o namelist_scan_mod.o dimensions.o bgc_shared_vars.o marbl_driver.o cdr_frc.o cdr_output.o cdr_lite_output.o cdr_gas_exch_output.o diagnostics.o basic_output.o calc_pflx_mod.o extract_data.o frc_output.o particles.o pipe_frc.o random_output.o river_frc.o sponge_tune.o surf_flux.o tides.o bulk_frc.o tracers.o upscale_output.o zslice_output.o eos_vars.o roms_read_write.o scalars.o scoord.o pio_roms.o diag_mod.o open_boundary_mod.o numerics_settings_mod.o implicit_fs_mod.o nhmg_settings_mod.o
 wvlcty_mod.o : wvlcty_mod.F90 set_global_definitions.h open_boundary_mod.o param.o private_scratch.o dimensions.o grid.o ocean_vars.o nhmg_settings_mod.o scalars.o pipe_frc.o cdr_frc.o compute_tile_bounds.h compute_extended_bounds.h
 timers.o : timers.F90 param.o comm_vars.o scalars.o set_global_definitions.h
 eos_vars.o : eos_vars.F90 set_global_definitions.h param.o error_handling_mod.o namelist_open_mod.o scalars.o numerics_settings_mod.o
@@ -88,7 +88,7 @@ visc3d_mod.o : visc3d_mod.F90 set_global_definitions.h open_boundary_mod.o param
 boundary.o : boundary.F90 set_global_definitions.h param.o roms_read_write.o dimensions.o error_handling_mod.o pio_roms.o nhmg_settings_mod.o open_boundary_mod.o tracers.o
 settings_record_mod.o : settings_record_mod.F90
 cdr_frc.o : cdr_frc.F90 set_global_definitions.h namelist_open_mod.o roms_read_write.o scalars.o grid.o roms_mpi.o dimensions.o ocean_vars.o param.o tracers.o nc_read_write.o pio_roms.o marbl_driver.o vertical_remapping.o error_handling_mod.o
-bgc_shared_vars.o : bgc_shared_vars.F90 set_global_definitions.h namelist_open_mod.o error_handling_mod.o param.o roms_read_write.o bgc_forces.o tracers.o marbl_driver.o
+bgc_shared_vars.o : bgc_shared_vars.F90 set_global_definitions.h namelist_open_mod.o error_handling_mod.o param.o roms_read_write.o tracers.o marbl_driver.o
 numerics_settings_mod.o : numerics_settings_mod.F90 set_global_definitions.h namelist_open_mod.o error_handling_mod.o param.o
 zslice_output.o : zslice_output.F90 set_global_definitions.h namelist_open_mod.o grid.o param.o roms_mpi.o dimensions.o roms_read_write.o nc_read_write.o scalars.o ocean_vars.o tracers.o error_handling_mod.o pio_roms.o
 t3dbc_mod.o : t3dbc_mod.F90 set_global_definitions.h open_boundary_mod.o param.o tracers.o boundary.o dimensions.o grid.o ocean_vars.o scalars.o sponge_tune.o compute_auxiliary_bounds.h
@@ -99,3 +99,4 @@ omega_mod.o : omega_mod.F90 set_global_definitions.h open_boundary_mod.o param.o
 lmd_vmix_mod.o : lmd_vmix_mod.F90 set_global_definitions.h open_boundary_mod.o param.o private_scratch.o lmd_kpp_mod.o lmd_swr_frac_mod.o scalars.o tracers.o grid.o mixing.o roms_mpi.o ocean_vars.o dimensions.o compute_tile_bounds.h
 extract_data.o : extract_data.F90 set_global_definitions.h calc_pflx_mod.o namelist_open_mod.o grid.o dimensions.o nc_read_write.o roms_read_write.o tracers.o ocean_vars.o scalars.o param.o scoord.o basic_output.o vertical_remapping.o roms_mpi.o error_handling_mod.o pio_roms.o wvlcty_mod.o
 marbl_driver.o : marbl_driver.F90 set_global_definitions.h param.o dimensions.o surf_flux.o bgc_forces.o scalars.o grid.o ocean_vars.o error_handling_mod.o namelist_open_mod.o utils_mod.o nc_read_write.o roms_mpi.o pio_roms.o instant_output.o roms_read_write.o
+namelist_scan_mod.o : namelist_scan_mod.F90 error_handling_mod.o namelist_open_mod.o

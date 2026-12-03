@@ -31,7 +31,7 @@ def test_pipes_real(tmp_path, input_dir, reference_results):
 
     nml = create_test_namelist_dict(input_dir)
     nml["VERTICAL_MIXING_SETTINGS"]["lmd_convec"] = True
-    nml["V_SPONGE_SETTINGS"]["use_boundary_sponge"] = False  # the references have no sponge
+    nml["V_SPONGE_SETTINGS"].update(v_sponge=0., v_sponge_trc=0.)  # the references have no sponge
     nml["TIME_STEPPING"]["dt"] = 20
     nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 400
     nml["FORCING_FILES"]["frcfiles"].append(
@@ -53,7 +53,7 @@ def test_flux_frc(tmp_path, input_dir, reference_results):
 
     nml = create_test_namelist_dict(input_dir)
     nml["VERTICAL_MIXING_SETTINGS"]["lmd_convec"] = True
-    nml["V_SPONGE_SETTINGS"]["use_boundary_sponge"] = False  # the references have no sponge
+    nml["V_SPONGE_SETTINGS"].update(v_sponge=0., v_sponge_trc=0.)  # the references have no sponge
     nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 400
     nml["NUMERICS_SETTINGS"] = {"adv_isoneutral": True}
     conf.run(nml)

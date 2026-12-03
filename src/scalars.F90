@@ -2,8 +2,8 @@ module scalars
 
 #include "set_global_definitions.h"
 
-  use param, only: nt, nz, mynode
-  use open_boundary_mod, only: ubind_used, ew_periodic, ns_periodic
+  use param, only: nt, nz, mynode, nml_unset, nml_unset_int
+  use open_boundary_mod, only: ew_periodic, ns_periodic
   implicit none
   character(len=7) :: module_name = "scalars"
 ! This is include file "scalars"
@@ -69,15 +69,16 @@ module scalars
 ! levsfrc  Deepest and shallowest level to apply surface momentum
 ! levbfrc                                stress as as bodyforce.
 
-  real(kind=8) start_time, dt, dtfast, time_avg
-  real(kind=8) rdrg,rdrg2,Zob
-  ! Wall slipperiness (GAMMA2_SETTINGS): +1 free slip, -1 no slip. Not read
-  ! when both directions are periodic, so the default must be set here.
+  real(kind=8) start_time, dtfast, time_avg
+  real(kind=8) :: dt = nml_unset                          ! TIME_STEPPING (required)
+  real(kind=8) :: rdrg = nml_unset, rdrg2 = nml_unset, Zob = nml_unset   ! BOTTOM_DRAG_SETTINGS (required)
+  ! Wall slipperiness (GAMMA2_SETTINGS): +1 free slip, -1 no slip. Used
+  ! unless both directions are periodic; the default applies without the group.
   real(kind=8) :: gamma2 = 1._8
   real(kind=8) :: visc2 = 0._8
 !     real :: xl,el
 
-  real(kind=8) rho0
+  real(kind=8) rho0   ! Boussinesq reference density [kg/m^3]; EOS_SETTINGS, read in eos_vars
   real(kind=8), allocatable :: tnu2(:)
 
 ! AM3_crv  Curvature of the LF-AM3 predictor: pre_step3d advances the
@@ -88,12 +89,14 @@ module scalars
 
   real(kind=8) :: Akv_bak = 0._8
   real(kind=8), allocatable :: Akt_bak(:)
-  ! VERTICAL_MIXING_SETTINGS ana_vmix: Akv, Akt from the case's ana_vmix.h
-  ! (analytical ana_vmix, once at start-up)
+  ! VERTICAL_MIXING_SETTINGS vmix_scheme: 'lmd' (Large et al. 1994), 'background' (Akv, Akt =
+  ! Akv_bak, Akt_bak) or 'analytical' (Akv, Akt from the case's ana_vmix.h, once at start-up).
+  ! read_vertical_mixing derives the two logicals the code tests from it.
+  character(len=16) :: vmix_scheme = 'lmd'
   logical :: ana_vmix_on = .false.
   ! VERTICAL_MIXING_SETTINGS: the vertical mixing of Large, McWilliams and Doney
   ! (1994) (were the cpp keys LMD_MIXING, LMD_KPP, LMD_BKPP, LMD_NONLOCAL, LMD_RIMIX
-  ! and LMD_CONVEC). lmd_mixing switches the scheme on (lmd_vmix); within it, lmd_kpp
+  ! and LMD_CONVEC). lmd_mixing (vmix_scheme = 'lmd') switches the scheme on (lmd_vmix); within it, lmd_kpp
   ! and lmd_bkpp add the KPP surface and bottom boundary layers, lmd_nonlocal the
   ! nonlocal flux of the surface layer, lmd_rimix the interior mixing by shear
   ! instability (gradient Richardson number) and lmd_convec a convective adjustment
@@ -108,7 +111,8 @@ module scalars
   ! quadratic or log-layer drag; compute_rd_bott_drag.h)
   logical :: linear_drag = .false.
 
-  logical :: use_boundary_sponge = .true.   ! sponge along the open boundaries (V_SPONGE_SETTINGS)
+  ! sponge along the open boundaries (V_SPONGE_SETTINGS): on when v_sponge or v_sponge_trc is not 0
+  logical :: sponge_on = .false.
   ! the sponge's profile across its width (set_nudgcof): 'linear' or 'cosine'
   character(len=8) :: sponge_profile = 'linear'
   real(kind=8) :: v_sponge = 0._8, v_sponge_trc = -1._8
@@ -120,10 +124,10 @@ module scalars
 
 
 
-  real(kind=8) :: ubind = 0._8   ! UBIND_SETTINGS, read if ubind_used (open_boundary_mod)
-
-  integer(kind=4) ntstart, ntimes, ndtfast, nfast, ninfo, &
-  &                                                barr_count(16)
+  integer(kind=4) ntstart, nfast, barr_count(16)
+  ! TIME_STEPPING: ntimes (required), ndtfast (required with the split free surface; see
+  ! read_namelists) and ninfo (default 1)
+  integer(kind=4) :: ntimes = nml_unset_int, ndtfast = nml_unset_int, ninfo = 1
   integer(kind=4) forw_start
 
 ! Physical constants:  Earth radius [m]; Aceleration of gravity
@@ -149,18 +153,16 @@ module scalars
   & rdrg, rdrg2, linear_drag
   namelist /LATERAL_VISC_SETTINGS/ visc2
   namelist /TIME_STEPPING/ dt, ndtfast, ntimes, ninfo
-  namelist /UBIND_SETTINGS/ ubind
-  namelist /V_SPONGE_SETTINGS/ use_boundary_sponge, v_sponge, v_sponge_trc, sponge_profile
-  namelist /RHO0_SETTINGS/ rho0
+  namelist /V_SPONGE_SETTINGS/ v_sponge, v_sponge_trc, sponge_profile
   ! tnu2 and akt_bak lists may hold values for this many tracers, as in the GPU code
   integer(kind=4), parameter :: max_nml_tracers = 512
-  public read_nml_scalars
+  public read_nml_scalars, check_ndtfast
 contains
 
   subroutine read_nml_scalars
     use param, only: itemp, salinity, use_marbl
     use error_handling_mod, only: error_log
-    use namelist_open_mod, only: open_namelist_file
+    use namelist_open_mod, only: open_namelist_file, check_required_nml
     use, intrinsic :: iso_fortran_env, only: iostat_end
     implicit none
 !     Read the "FRC_OUTPUT_SETTINGS" section of the namelist file
@@ -172,18 +174,18 @@ contains
     call open_namelist_file(namelist_unit)
 
 !================================================================================
-! set `gamma2`
+! set `gamma2` (optional group; read whenever present, used unless the grid is doubly periodic)
+    rewind(namelist_unit)
+    read (unit=namelist_unit, nml=GAMMA2_SETTINGS, iostat=ios, iomsg=msg)
+    if (ios /= 0 .and. ios /= iostat_end) then
+      call error_log%raise_global( &
+      &   context = module_name//'/'//sr_name, &
+      &   info='could not read GAMMA2_SETTINGS' &
+      &        //' section of namelist file: ' &
+      &        //trim(msg) &
+      &      )
+    end if
     if (.not. (ew_periodic .and. ns_periodic)) then
-      rewind(namelist_unit)
-      read (unit=namelist_unit, nml=GAMMA2_SETTINGS, iostat=ios, iomsg=msg)
-      if (ios /= 0) then
-        call error_log%raise_global( &
-        &   context = module_name//'/'//sr_name, &
-        &   info='could not read GAMMA2_SETTINGS' &
-        &        //' section of namelist file: ' &
-        &        //trim(msg) &
-        &      )
-      end if
       mpi_master_only write(*,'(5x,A,ES10.3,2x,2A)') &
       &    'gamma2 =', gamma2, &
       &    'slipperiness parameter: ',&
@@ -221,13 +223,11 @@ contains
 ! set rdrg, rdrg2
     rewind(namelist_unit)
     read (unit=namelist_unit, nml=BOTTOM_DRAG_SETTINGS, iostat=ios, iomsg=msg)
-    if (ios /= 0) then
-      call error_log%raise_global( &
-      &   context = module_name//'/'//sr_name, &
-      &   info='could not read BOTTOM_DRAG_SETTINGS' &
-      &        //' section of namelist file: ' &
-      &        //trim(msg) &
-      &      )
+    call check_required_nml(ios, msg, 'BOTTOM_DRAG_SETTINGS', module_name//'/'//sr_name)
+    if (ios == 0) then
+      call require_real('BOTTOM_DRAG_SETTINGS', 'rdrg', rdrg, module_name//'/'//sr_name)
+      call require_real('BOTTOM_DRAG_SETTINGS', 'rdrg2', rdrg2, module_name//'/'//sr_name)
+      call require_real('BOTTOM_DRAG_SETTINGS', 'zob', Zob, module_name//'/'//sr_name)
     end if
 
     mpi_master_only write(*,'(7x,A,ES10.3,2x,A)') &
@@ -248,9 +248,9 @@ contains
 !================================================================================
 !Akv_bak, Akt_bak
     allocate(Akt_bak(NT))
-    call read_vertical_mixing(namelist_unit, Akv_bak, Akt_bak, ana_vmix_on, ios, msg)
+    call read_vertical_mixing(namelist_unit, Akv_bak, Akt_bak, ios, msg)
 
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global( &
       &   context = module_name//'/'//sr_name, &
       &   info='could not read VERTICAL_MIXING_SETTINGS' &
@@ -258,25 +258,25 @@ contains
       &        //trim(msg) &
       &      )
     end if
-    if (ana_vmix_on .and. lmd_mixing) then
+    if (vmix_scheme /= 'lmd' .and. vmix_scheme /= 'background' .and. vmix_scheme /= 'analytical') then
       call error_log%raise_global( &
       &   context = module_name//'/'//sr_name, &
-      &   info='VERTICAL_MIXING_SETTINGS ana_vmix = .true. cannot be used with lmd_mixing = .true.'&
-      &        //' (the default): choose one vertical mixing scheme; with ana_vmix.h set lmd_mixing = .false.')
+      &   info="VERTICAL_MIXING_SETTINGS vmix_scheme = '"//trim(vmix_scheme)//"' is not a choice:"&
+      &        //" use 'lmd', 'background' or 'analytical'")
     end if
     if (lmd_convec .and. .not. (lmd_mixing .and. lmd_rimix)) then
       call error_log%raise_global( &
       &   context = module_name//'/'//sr_name, &
-      &   info='VERTICAL_MIXING_SETTINGS lmd_convec = .true. needs lmd_mixing = .true. and'&
-      &        //' lmd_rimix = .true.: the convective adjustment acts where the gradient Richardson'&
-      &        //' number of lmd_rimix is negative')
+      &   info="VERTICAL_MIXING_SETTINGS lmd_convec = .true. needs vmix_scheme = 'lmd' and"&
+      &        //" lmd_rimix = .true.: the convective adjustment acts where the gradient Richardson"&
+      &        //" number of lmd_rimix is negative")
     end if
-    mpi_master_only write(*,'(1x,A,6(A,L1))') 'VERTICAL_MIXING_SETTINGS:', &
-    &    ' lmd_mixing = ', lmd_mixing, ', lmd_kpp = ', lmd_kpp, ', lmd_bkpp = ', lmd_bkpp, &
+    mpi_master_only write(*,'(1x,A,2A,5(A,L1))') 'VERTICAL_MIXING_SETTINGS:', &
+    &    ' vmix_scheme = ', trim(vmix_scheme), ', lmd_kpp = ', lmd_kpp, ', lmd_bkpp = ', lmd_bkpp, &
     &    ', lmd_nonlocal = ', lmd_nonlocal, ', lmd_rimix = ', lmd_rimix, ', lmd_convec = ', lmd_convec
     if (.not. lmd_mixing) then
       if (lmd_kpp .or. lmd_bkpp .or. lmd_nonlocal .or. lmd_rimix) then
-        mpi_master_only write(*,'(3x,A)') 'lmd_mixing = F: lmd_kpp, lmd_bkpp, lmd_nonlocal and lmd_rimix are not used'
+        mpi_master_only write(*,'(3x,A)') "vmix_scheme /= 'lmd': lmd_kpp, lmd_bkpp, lmd_nonlocal and lmd_rimix are not used"
       end if
       lmd_kpp = .false.; lmd_bkpp = .false.; lmd_nonlocal = .false.; lmd_rimix = .false.
     else if (lmd_nonlocal .and. .not. lmd_kpp) then
@@ -284,7 +284,7 @@ contains
       lmd_nonlocal = .false.
     end if
     if (ana_vmix_on) then
-      mpi_master_only write(*,'(3x,A)') 'ana_vmix = T  vertical mixing from ana_vmix.h'
+      mpi_master_only write(*,'(3x,A)') "vmix_scheme = 'analytical'  vertical mixing from ana_vmix.h"
     end if
     ! MARBL, the CDR output and the CDR gas exchange output read salinity
     if (use_marbl .and. .not. salinity) then
@@ -329,13 +329,13 @@ contains
     rewind(namelist_unit)
     read (unit=namelist_unit, nml=TIME_STEPPING, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
-      call error_log%raise_global( &
-      &   context = module_name//'/'//sr_name, &
-      &   info='could not read TIME_STEPPING' &
-      &        //' section of namelist file: ' &
-      &        //trim(msg) &
-      &        )
+    call check_required_nml(ios, msg, 'TIME_STEPPING', module_name//'/'//sr_name)
+    if (ios == 0) then
+      call require_real('TIME_STEPPING', 'dt', dt, module_name//'/'//sr_name)
+      if (ntimes == nml_unset_int) call error_log%raise_global( &
+      &   context = module_name//'/'//sr_name, info='TIME_STEPPING ntimes is required (no default)')
+      ! ndtfast is required with the split free surface only: read_namelists checks it, and
+      ! sets dtfast, once IMPLICIT_FS has been read
     end if
     mpi_master_only write(*, &
     &  '(5x,A,I10,3x,A/9x,A,F11.4,2x,A/4x,A,I10,3x,A/6x,A,I10,3x,2A)' &
@@ -345,25 +345,7 @@ contains
     &       'ninfo =',   ninfo, 'number of steps between runtime ', &
     &                                              'diagnostics'
 
-    dtfast = dt/dble(ndtfast)
-!===============================================================================
-! ubind
-    if (ubind_used) then
-      rewind(namelist_unit)
-      read (unit=namelist_unit, nml=UBIND_SETTINGS, iostat=ios, iomsg=msg)
-
-      if (ios /= 0) then
-        call error_log%raise_global( &
-        &   context = module_name//'/'//sr_name,&
-        &   info='could not read UBIND_SETTINGS'&
-        &        //' section of namelist file: '&
-        &        //trim(msg)&
-        &      )
-      end if
-      mpi_master_only write(*,'(6x,A,ES10.3,2x,A)')&
-      &    'ubind =', ubind,&
-      &    'open boundary binding velcity [m/s]'
-    end if
+    if (ndtfast /= nml_unset_int .and. dt /= nml_unset) dtfast = dt/dble(ndtfast)
 !===============================================================================
 !v_sponge (optional group: v_sponge = 0, no sponge)
     v_sponge_trc = -1._8   ! negative (or absent): tracers get the same sponge as momentum
@@ -384,9 +366,6 @@ contains
       &   info='V_SPONGE_SETTINGS v_sponge must not be negative'&
       &      )
     end if
-    mpi_master_only write(*,'(3x,A,L1,2x,A)')&
-    &      'use_boundary_sponge = ', use_boundary_sponge,&
-    &      'sponge layer along the open boundaries'
     mpi_master_only write(*,'(3x,A,F10.2,2x,A)')&
     &      'v_sponge =', v_sponge,&
     &      'maximum viscosity in sponge layer [m^2/s]'
@@ -403,28 +382,38 @@ contains
     &      'v_sponge_trc =', v_sponge_trc,&
     &      'maximum tracer diffusivity in sponge layer [m^2/s]'
 
-    visc_on = visc2 /= 0._8 .or. (use_boundary_sponge .and. v_sponge /= 0._8)
-    diff_on = any(tnu2 /= 0._8) .or. (use_boundary_sponge .and. v_sponge_trc /= 0._8)
+    sponge_on = v_sponge /= 0._8 .or. v_sponge_trc /= 0._8
+    visc_on = visc2 /= 0._8 .or. v_sponge /= 0._8
+    diff_on = any(tnu2 /= 0._8) .or. v_sponge_trc /= 0._8
 !===============================================================================
-! rho0
-    rewind(namelist_unit)
-    read (unit=namelist_unit, nml=RHO0_SETTINGS, iostat=ios, iomsg=msg)
-
-    if (ios /= 0) then
-      call error_log%raise_global(&
-      &   context = module_name//'/'//sr_name,&
-      &   info='could not read RHO0_SETTINGS'&
-      &        //' section of namelist file: '&
-      &        //trim(msg)&
-      &        )
-    end if
-    mpi_master_only write(*,'(7x,A,F10.4,2x,A)')  'rho0 =',&
-    &     rho0, 'Boussinesq reference density [kg/m^3].'
-
-!===============================================================================
-
     close(namelist_unit)
   end subroutine read_nml_scalars
+
+  subroutine check_ndtfast(implicit_fs)
+!     TIME_STEPPING ndtfast has no default and the split free surface needs it. The implicit
+!     free surface does not use it (only set_weights and the output attributes read it), so
+!     there it falls back to a harmless 30. Called once IMPLICIT_FS is read; sets dtfast.
+    use error_handling_mod, only: error_log
+    logical, intent(in) :: implicit_fs
+    if (ndtfast == nml_unset_int) then
+      if (implicit_fs) then
+        ndtfast = 30
+      else
+        call error_log%raise_global(context=module_name//'/check_ndtfast', &
+        &   info="TIME_STEPPING ndtfast is required (no default) unless fs_mode = 'implicit' (IMPLICIT_FS)")
+      end if
+    end if
+    if (ndtfast /= nml_unset_int .and. dt /= nml_unset) dtfast = dt/dble(ndtfast)
+  end subroutine check_ndtfast
+
+  subroutine require_real(group, key, value, context)
+!     Stop if a required key is still the "not set" marker after its group was read
+    use error_handling_mod, only: error_log
+    character(len=*), intent(in) :: group, key, context
+    real(kind=8), intent(in) :: value
+    if (value == nml_unset) call error_log%raise_global( &
+    &   context = context, info=group//' '//key//' is required (no default)')
+  end subroutine require_real
 
   subroutine read_tracer_diff2(namelist_unit, tnu2_nt, ios, msg)
 !     Read tnu2 from the optional TRACER_DIFF2 group (absent: 0). The list
@@ -445,33 +434,30 @@ contains
     tnu2_nt = tnu2(1:size(tnu2_nt))
   end subroutine read_tracer_diff2
 
-  subroutine read_vertical_mixing(namelist_unit, akv, akt, ana_vmix_out, ios, msg)
-!     Read akv_bak, akt_bak, ana_vmix and the module's lmd_* settings from
-!     VERTICAL_MIXING_SETTINGS. As for tnu2, akt_bak values beyond the run's number
-!     of tracers are ignored. (ana_vmix is a local: the module's subroutine of that
-!     name is in analytical.)
+  subroutine read_vertical_mixing(namelist_unit, akv, akt, ios, msg)
+!     Read akv_bak, akt_bak, vmix_scheme and the module's lmd_* settings from
+!     VERTICAL_MIXING_SETTINGS, and set lmd_mixing and ana_vmix_on from vmix_scheme.
+!     As for tnu2, akt_bak values beyond the run's number of tracers are ignored.
     implicit none
     integer(kind=4), intent(in) :: namelist_unit
     real(kind=8), intent(inout) :: akv
     real(kind=8), intent(out) :: akt(:)
-    logical, intent(out) :: ana_vmix_out
     integer(kind=4), intent(out) :: ios
     character(len=*), intent(inout) :: msg
     real(kind=8) :: akv_bak
     real(kind=8), allocatable :: akt_bak(:)
-    logical :: ana_vmix
-    namelist /VERTICAL_MIXING_SETTINGS/ akv_bak, akt_bak, ana_vmix,&
-    &  lmd_mixing, lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix, lmd_convec
+    namelist /VERTICAL_MIXING_SETTINGS/ akv_bak, akt_bak, vmix_scheme,&
+    &  lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix, lmd_convec
 
     akv_bak = akv
     allocate(akt_bak(max(max_nml_tracers, size(akt))))
     akt_bak = 0._8
-    ana_vmix = .false.
     rewind(namelist_unit)
     read (unit=namelist_unit, nml=VERTICAL_MIXING_SETTINGS, iostat=ios, iomsg=msg)
     akv = akv_bak
     akt = akt_bak(1:size(akt))
-    ana_vmix_out = ana_vmix
+    lmd_mixing = vmix_scheme == 'lmd'
+    ana_vmix_on = vmix_scheme == 'analytical'
   end subroutine read_vertical_mixing
 
 

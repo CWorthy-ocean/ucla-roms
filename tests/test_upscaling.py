@@ -59,8 +59,8 @@ def _uscl_nml(input_dir) -> dict:
     nml["V_SPONGE_SETTINGS"]["v_sponge"] = 400.0
     nml["UPSCALE_SETTINGS"].update({
         "do_upscale": True,
-        "output_period_uscl": DT,
-        "nrpf_uscl": 100,
+        "output_period_upscale": DT,
+        "nrpf_upscale": 100,
     })
     nml["CDR_OUTPUT_SETTINGS"].update({
         "do_cdr_output": True,
@@ -95,7 +95,7 @@ def _uscl_export(run_dir, t_start, t_end):
 
     Each record is the average of the per-step boundary rates over its window:
     [avg_begin_time, avg_end_time] where the file has them, else one step
-    starting at ocean_time (one step per record, output_period_uscl = dt).
+    starting at ocean_time (one step per record, output_period_upscale = dt).
     Serial I/O writes one file per boundary rank, each holding the sides of
     its own tile, so the export is summed over all of them.
     """

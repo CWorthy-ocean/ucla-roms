@@ -26,6 +26,7 @@ contains
 
 
   subroutine read_nml_stdout_diag
+    use, intrinsic :: iso_fortran_env, only: iostat_end
     use error_handling_mod, only: error_log
     use namelist_open_mod, only: open_namelist_file
 !     Read the "STDOUT_DIAG_SETTINGS" section of the namelist file
@@ -38,7 +39,7 @@ contains
 
     read (unit=namelist_unit, nml=STDOUT_DIAG_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info='could not read STDOUT_DIAG_SETTINGS'&

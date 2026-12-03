@@ -105,7 +105,7 @@ module extract_data
   ! Per child domain, in the same order in every array. A namelist entry
   ! without an index (extract_file = '...') sets child 1, as before.
   character(len=max_name_size) :: extract_file(max_extract_chd) = ' '      ! nesting file
-  character(len=max_name_size) :: extract_root_name(max_extract_chd) = ' ' ! output root (parallel_io)
+  character(len=max_name_size) :: extract_root_name(max_extract_chd) = ' ' ! output root (PIO build)
 
   ! S-coordinate parameters for child grid. Only child 1 has defaults for
   ! theta_s_chd/theta_b_chd/hc_chd (set in read_nml_extract); every other
@@ -117,7 +117,7 @@ module extract_data
   real(kind=8)     :: theta_s_chd(max_extract_chd) = unset_chd
   real(kind=8)     :: theta_b_chd(max_extract_chd) = unset_chd
   real(kind=8)     :: hc_chd(max_extract_chd)      = unset_chd
-  logical, public  :: do_extract
+  logical, public  :: do_extract = .false.
   integer(kind=4)  :: nchd = 0   ! number of child domains (leading non-blank extract_file entries)
 
   namelist /EXTRACT_DATA_SETTINGS/ output_period_extract, extract_file,&
@@ -235,6 +235,7 @@ module extract_data
 contains
 !     ----------------------------------------------------------------------
   subroutine read_nml_extract
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 !     Read the "EXTRACT_DATA_SETTINGS" section of the namelist file
 
     integer(kind=4) ::  namelist_unit, ios, ic, jc
@@ -246,7 +247,7 @@ contains
     call open_namelist_file(namelist_unit)
     rewind(namelist_unit)
     read (unit=namelist_unit, nml=EXTRACT_DATA_SETTINGS, iostat=ios, iomsg=msg)
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context=module_name//'/'//sr_name, info=&
       &'could not read EXTRACT_DATA_SETTINGS section of namelist file: '//trim(msg)&
@@ -321,7 +322,7 @@ contains
       ! All children share the per-rank _ext files, which have one s_rho
       if (N_chd(ic) /= N_chd(1)) then
         call error_log%raise_global(context=module_name//'/'//sr_name,&
-        &info='with parallel_io = .false. all child domains must have the same N_chd')
+        &info='in a build without PIO all child domains must have the same N_chd')
       endif
 #endif
     enddo
@@ -715,7 +716,7 @@ contains
           call error_log%raise_global(&
           &context=module_name//"/"//sr_name,&
           &info="w extraction ("//trim(objname)//") is not supported "//&
-          &"with parallel_io = .true.")
+          &"in a build with PIO (make PIO=yes)")
         endif
 #endif
 
@@ -757,7 +758,7 @@ contains
           call error_log%raise_global(context=module_name//"/"//sr_name,&
           &info=trim(extract_file(obj(jobj)%ichd))//' and '//&
           &trim(extract_file(obj(iobj)%ichd))//' share the prefix '//&
-          &trim(obj(iobj)%set)//'; with parallel_io = .false. each child domain '//&
+          &trim(obj(iobj)%set)//'; in a build without PIO each child domain '//&
           &'needs its own (roms-tools make_nesting_info prefix=...)')
         endif
       enddo

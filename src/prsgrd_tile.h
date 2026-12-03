@@ -1,5 +1,5 @@
 ! Pressure gradient of prsgrd_mod.F90, included there twice: with PRSGRD_SPLIT
-! defined, as prsgrd_tile_nonlin for eos = 'nonlinear' (NUMERICS_SETTINGS), whose
+! defined, as prsgrd_tile_nonlin for eos = 'nonlinear' (EOS_SETTINGS), whose
 ! density is rho1 + qp1*|z|*(1 - qp2*|z|) (rho_eos); without it, as prsgrd_tile_lin
 ! for eos = 'linear', whose density is rho. Neither copy tests the setting.
 ! The modules both copies use are used at the top of prsgrd_mod.F90, where

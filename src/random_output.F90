@@ -33,7 +33,7 @@ module random_output
 
   real(kind=8), public    :: output_period_random = 3600 ! in seconds
   integer(kind=4), public :: nrpf_random   = 10    ! number of frames per file
-  logical,public :: do_random
+  logical,public :: do_random = .false.
   namelist /RANDOM_OUTPUT_SETTINGS/ output_period_random, nrpf_random, do_random
 
   character(len=13) :: module_name = "random_output"
@@ -47,6 +47,7 @@ contains
 
 !----------------------------------------------------------------------
   subroutine read_nml_random
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 
 !     Read the "RANDOM_OUTPUT_SETTINGS" section of the namelist file
     integer(kind=4) ::  namelist_unit, ios
@@ -58,7 +59,7 @@ contains
 
     read (unit=namelist_unit, nml=RANDOM_OUTPUT_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info='could not read RANDOM_OUTPUT_SETTINGS'&

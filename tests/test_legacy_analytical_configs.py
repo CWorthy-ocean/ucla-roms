@@ -27,7 +27,7 @@ def test_pipes_ana(tmp_path, input_dir, reference_results):
     nml["VERTICAL_MIXING_SETTINGS"]["lmd_convec"] = True
     nml["TIME_STEPPING"]["dt"] = 60
     nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 1200
-    nml["OPEN_BOUNDARY_SETTINGS"].update(CLOSED_BOX)
+    nml["BOUNDARY_SETTINGS"].update(CLOSED_BOX)
     nml["GRID_SETTINGS"] = {"grdname": "", "ana_grid": True, "spherical": False, "curvgrid": False}
     nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "none"
     nml["INITIAL_CONDITIONS"] = {"inifile": "", "ana_initial": True}
@@ -63,7 +63,7 @@ def rivers_ana_namelist(input_dir) -> dict:
     nml["VERTICAL_MIXING_SETTINGS"]["lmd_convec"] = True
     nml["TIME_STEPPING"]["dt"] = 20
     nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 400
-    nml["OPEN_BOUNDARY_SETTINGS"].update(CLOSED_BOX)
+    nml["BOUNDARY_SETTINGS"].update(CLOSED_BOX)
     nml["GRID_SETTINGS"] = {"grdname": "", "ana_grid": True, "spherical": False, "curvgrid": False}
     nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "none"
     nml["INITIAL_CONDITIONS"] = {"inifile": "", "ana_initial": True}
@@ -122,7 +122,7 @@ def test_filament(tmp_path, input_dir, reference_results):
     nml = create_test_namelist_dict(input_dir)
     nml["TIME_STEPPING"].update({"dt": 5, "ndtfast": 60})
     nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 50
-    nml["PERIODIC_SETTINGS"].update({"ew_periodic": True, "ns_periodic": True})
+    nml["BOUNDARY_SETTINGS"].update({"ew_periodic": True, "ns_periodic": True})
     nml["GRID_SETTINGS"] = {"grdname": "", "ana_grid": True, "spherical": False, "curvgrid": False}
     nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "none"
     nml["INITIAL_CONDITIONS"] = {"inifile": "", "ana_initial": True}
@@ -132,11 +132,10 @@ def test_filament(tmp_path, input_dir, reference_results):
         {"NP_XI": 2, "NP_ETA": 2, "LLm": 64, "MMm": 64, "nz": 32, "salinity": False}
     )
     # no LMD mixing: Akv and Akt from ana_vmix.h
-    nml["VERTICAL_MIXING_SETTINGS"] = {"akv_bak": 0., "akt_bak": 0., "ana_vmix": True, "lmd_mixing": False}
+    nml["VERTICAL_MIXING_SETTINGS"] = {"akv_bak": 0., "akt_bak": 0., "vmix_scheme": "analytical"}
     nml["TRACER_DIFF2"] = {"tnu2": 0.}  # one tracer (no salinity), like akt_bak
-    nml["NUMERICS_SETTINGS"]["eos"] = "linear"
-    nml["LIN_RHO_EOS_SETTINGS"] = {"Tcoef": 0.2, "T0": 1.0}
-    nml["RHO0_SETTINGS"]["rho0"] = 1000
+    # linear equation of state: no Scoef and S0 without salinity
+    nml["EOS_SETTINGS"] = {"eos": "linear", "rho0": 1000, "Tcoef": 0.2, "T0": 1.0}
     nml["S_COORD"]["theta_b"] = 2.0
 
     # both directions are periodic, so the template's open sides are ignored
