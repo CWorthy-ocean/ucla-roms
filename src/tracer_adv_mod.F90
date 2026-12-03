@@ -288,7 +288,8 @@ contains
   ! be shared by a batch of tracers: posdef_ratio (per tracer), then
   ! exchange_posdef_ratio (per batch), then each flux is scaled by the R of
   ! its donor cell where the flux divergence is applied
-  ! (tracer_adv_schemes_mod, finish_batch).
+  ! (tracer_adv_schemes_mod, finish_batch; for the lateral diffusion
+  ! fluxes, t3dmix_mod).
   !
   ! The face fluxes FX, FE, FC of slot s (fx3, fe3, fc3) are scaled so that
   ! the explicit update
@@ -302,12 +303,34 @@ contains
   ! scaled by the R of its donor cell. At the domain edge the donor ghost has
   ! R = 1 (inflow carries data values); land cells have R = 1 (their fluxes
   ! are zero except river faces, which bring water in and are not limited).
-  subroutine posdef_ratio(s, C)
-    ! R of every interior cell of slot s from its final fluxes and content C
+  subroutine posdef_ratio(s, C, hz)
+    ! R of every interior cell of slot s from its final fluxes and content C.
+    ! With hz (lateral diffusion, t3dmix): the fluxes are horizontal only
+    ! (fc3 is not used) and C is a concentration, the content being C*hz.
     integer(kind=4), intent(in) :: s
     real(kind=8), intent(in)    :: C(1-bf:nx+bf,1-bf:ny+bf,nz)
+    real(kind=8), intent(in), optional :: hz(1-bf:nx+bf,1-bf:ny+bf,nz)
     integer(kind=4) :: i, j, k
     real(kind=8) :: q, cpos, cff
+
+    if (present(hz)) then
+      do k = 1, nz
+        do j = 1, ny
+          do i = 1, nx
+            cff = dt*pm(i,j)*pn(i,j)
+            q = cff*( max(fx3(i+1,j,k,s),0._8) + max(-fx3(i,j,k,s),0._8)&
+            &       + max(fe3(i,j+1,k,s),0._8) + max(-fe3(i,j,k,s),0._8) )
+            cpos = max(C(i,j,k)*hz(i,j,k),0._8)
+            if (q <= cpos .or. rmask(i,j) == 0._8) then
+              rlim(i,j,k,s) = 1._8
+            else
+              rlim(i,j,k,s) = cpos/q
+            endif
+          enddo
+        enddo
+      enddo
+      return
+    endif
 
     do k = 1, nz
       do j = 1, ny
