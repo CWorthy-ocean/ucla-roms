@@ -567,10 +567,10 @@ module imex_igw
   ! and this rank's clipped and active cell-steps since the last IMEX_CLIP line (imex_verbose >= 1)
   real(kind=8), allocatable, dimension(:,:,:) :: ad_xc
   real(kind=8) :: xc_cnt(2) = 0._8
-  ! imex_corr_bt = 3 (allocated at first use): u, v (nnew) kept before pass 0 (imex_fd_keep), pass 0's
-  ! solution, the feed on the faces [m4 s-2]; the statistics kept before pass 0, and pass 0's own
+  ! imex_corr_bt = 3 (allocated at first use): u, v (nnew) kept before pass 0 (imex_fd_keep),
+  ! the feed on the faces [m4 s-2]; the statistics kept before pass 0, and pass 0's own
   ! counts since the run started (solves, iterations, largest, unconverged)
-  real(kind=8), allocatable, dimension(:,:,:) :: fd_ku, fd_kv, fd_eta0
+  real(kind=8), allocatable, dimension(:,:,:) :: fd_ku, fd_kv
   real(kind=8), allocatable, dimension(:,:)   :: fd_fu, fd_fv
   ! the surface term taken out of the feed, s_u, s_v [m4 s-2] (the IMEX_FEED line only)
   real(kind=8), allocatable, dimension(:,:)   :: fd_su, fd_sv
@@ -3145,8 +3145,8 @@ contains
     ! real(4) set pf_rczk4, pf_czt4, pf_czb4, pf_cu4, pf_cv4 with imex_solver_prec 4, as imex_sf_fin8/4 read them),
     ! otherwise wk_dp with -ad_act/ad_n2k and ad_czt, ad_czb, ad_cu, ad_cv (imex_correct_fused); the current Hz (Hz^n:
     ! the barotropic step has not run) as there; fm (cxo, cyo > 0), umask, vmask and the faces of the correction (u:
-    ! iu0:ib1 x jb0:jb1, v: ib0:ib1 x jv0:jb1); 0 elsewhere. Then fs_feed_set hands it to the barotropic step. Also
-    ! keeps pass 0's solution (fd_eta0) and, imex_verbose >= 1, prints the IMEX_FEED line (rank 0):
+    ! iu0:ib1 x jb0:jb1, v: ib0:ib1 x jv0:jb1); 0 elsewhere. Then fs_feed_set hands it to the barotropic step. Also,
+    ! imex_verbose >= 1, prints the IMEX_FEED line (rank 0):
     ! pass 0's iterations and unconverged solve (0/1) of this step, pass 0's counts since the run started, the
     ! largest |f_u|, |f_v| with their global (i, j), and the sum of f_u^2 + f_v^2 over the faces of the domain
     ! [m8 s-4]. Collective with imex_verbose >= 1 (MPI reductions).
@@ -3181,15 +3181,13 @@ contains
       allocate( bs(ia:ib,jb0-1:jb1) )
     end if
     if (.not. allocated(fd_fu)) then
-      allocate( fd_fu(GLOBAL_2D_ARRAY), fd_fv(GLOBAL_2D_ARRAY), fd_eta0(GLOBAL_2D_ARRAY,nz) )
+      allocate( fd_fu(GLOBAL_2D_ARRAY), fd_fv(GLOBAL_2D_ARRAY) )
       allocate( fd_su(GLOBAL_2D_ARRAY), fd_sv(GLOBAL_2D_ARRAY) )
-      fd_eta0 = 0._8
     end if
     fd_fu = 0._8 ; fd_fv = 0._8 ; fd_su = 0._8 ; fd_sv = 0._8
     ! zr of the correction's column sweep and the coefficients, as real(8), on the cells it reads
     if (sf_on) then
       sl = ps_cur(2)
-      fd_eta0 = ps_h(:,:,:,sl,2)
       if (pf_prec == 4) then
         ! the real(8) copies of the solver's real(4) coefficients only when the set has
         ! changed since they were made (its version pf_cver4; imex_pf_setup4 rewrites the set only at a new
@@ -3224,7 +3222,6 @@ contains
         enddo
       end if
     else
-      fd_eta0 = wk_dp
       do k=1,nz
         do j=jb0-1,jb1
           do i=ia,ib
