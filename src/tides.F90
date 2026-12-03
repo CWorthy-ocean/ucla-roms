@@ -25,7 +25,7 @@ module tides
   character(len=5) :: module_name = "tides"
 
   integer(kind=4) :: ntides = 0
-  logical, public :: pot_tides, bry_tides, ana_tides
+  logical, public :: pot_tides = .false., bry_tides = .false., ana_tides = .false.
   namelist /TIDAL_FRC_SETTINGS/ ntides, pot_tides, bry_tides, ana_tides
 
   real(kind=8), dimension(:)    ,allocatable :: ftide
@@ -42,6 +42,7 @@ contains
 
 !-----------------------------------------------------------------------
   subroutine read_nml_tides
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 
 !     Read the "TIDAL_FRC_SETTINGS" section of the namelist file
     integer(kind=4) ::  namelist_unit, ios
@@ -53,7 +54,7 @@ contains
 
     read (unit=namelist_unit, nml=TIDAL_FRC_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info='could not read TIDAL_FRC_SETTINGS'&

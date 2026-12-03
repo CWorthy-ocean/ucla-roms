@@ -2078,7 +2078,7 @@ contains
 !     and types are those of the group with MARBL.
   implicit none
   private
-  public :: read_nml_marbl
+  public :: read_nml_marbl, read_nml_bgc
   character(len=12) :: module_name = "marbl_driver"
 
 contains
@@ -2113,6 +2113,38 @@ contains
     &info='MARBL_BIOGEOCHEMISTRY_SETTINGS use_marbl = .true. needs a MARBL build:'&
     &//' rebuild with make MARBL=yes, or set use_marbl = .false.')
   end subroutine read_nml_marbl
+
+  subroutine read_nml_bgc
+    ! A build without MARBL reads BGC_SETTINGS only so that a misspelled key stops
+    ! here as it does in a MARBL build; the values are not used. A missing group is fine.
+    use error_handling_mod, only: error_log
+    use namelist_open_mod, only: open_namelist_file, gated_nml_found
+    logical :: wrt_bgc_his, wrt_bgc_avg, wrt_bgc_dia_his, wrt_bgc_dia_avg, interp_bgc_frc
+    real(kind=8) :: output_period_bgc_his, output_period_bgc_avg, output_period_bgc_his_dia
+    real(kind=8) :: output_period_bgc_avg_dia, xco2air_default
+    integer(kind=4) :: nrpf_bgc_his, nrpf_bgc_avg, nrpf_bgc_his_dia, nrpf_bgc_avg_dia
+    logical :: use_xco2air_forcing, use_nox_forcing, use_nhy_forcing
+    namelist /BGC_SETTINGS/&
+    &wrt_bgc_his, wrt_bgc_avg, wrt_bgc_dia_his, wrt_bgc_dia_avg,&
+    &interp_bgc_frc,&
+    &output_period_bgc_his, nrpf_bgc_his,&
+    &output_period_bgc_avg, nrpf_bgc_avg,&
+    &output_period_bgc_his_dia, nrpf_bgc_his_dia,&
+    &output_period_bgc_avg_dia, nrpf_bgc_avg_dia,&
+    &use_xco2air_forcing, use_nox_forcing, use_nhy_forcing,&
+    &xco2air_default
+    integer(kind=4) :: namelist_unit, ios
+    character(len=12) :: sr_name = "read_nml_bgc"
+    character(len=512) :: msg
+    logical :: found
+
+    msg = ''
+    call open_namelist_file(namelist_unit)
+    rewind(namelist_unit)
+    read (unit=namelist_unit, nml=BGC_SETTINGS, iostat=ios, iomsg=msg)
+    close(namelist_unit)
+    found = gated_nml_found(ios, msg, 'BGC_SETTINGS', module_name//'/'//sr_name)
+  end subroutine read_nml_bgc
 #endif /* MARBL */
 end module marbl_driver
 

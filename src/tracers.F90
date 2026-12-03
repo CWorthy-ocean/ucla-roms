@@ -90,7 +90,7 @@ module tracers
   integer(kind=4),dimension(:),public, allocatable :: NT_2_t_avg                     ! convert index from t(itrc) to
   integer(kind=4),public        :: n_t_avg                               ! number of tracer averages to output <= NT
 
-  logical, public :: wrt_temp, wrt_salt, wrt_temp_dia, wrt_salt_dia
+  logical, public :: wrt_temp = .false., wrt_salt = .false., wrt_temp_dia = .false., wrt_salt_dia = .false.
   logical, public :: wrt_avg_temp = .false., wrt_avg_salt = .false.  ! .false. if absent from namelist
   logical, public :: wrt_passive = .true.  ! passive and CDR_LITE tracers in history files
   namelist /TS_OUTPUT_SETTINGS/ wrt_temp, wrt_salt, wrt_avg_temp, wrt_avg_salt,&
@@ -111,6 +111,7 @@ contains
 
 !     ----------------------------------------------------------------------
   subroutine read_nml_tracers
+    use, intrinsic :: iso_fortran_env, only: iostat_end
     use error_handling_mod, only: error_log
     use namelist_open_mod, only: open_namelist_file
 !     Read the "TS_OUTPUT_SETTINGS" section of the namelist file
@@ -123,7 +124,7 @@ contains
 
     read (unit=namelist_unit, nml=TS_OUTPUT_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info='could not read TS_OUTPUT_SETTINGS'&

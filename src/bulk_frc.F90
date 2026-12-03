@@ -48,7 +48,7 @@ module bulk_frc
 
 
   real(kind=8),public,allocatable,dimension(:,:) :: wspd_used  ! wind speed at rho point (also used in BGC routines)
-  logical, public :: interp_bulk_frc, check_bulk_frc_units
+  logical, public :: interp_bulk_frc = .false., check_bulk_frc_units = .false.
   ! The tracers of the DIC and ALK restoring (cflx_corr), set by find_cflx_tracers
   integer(kind=4) :: itrc_dic=0, itrc_dic_alt=0, itrc_alk=0, itrc_alk_alt=0
   namelist /SURF_FRC_SETTINGS/ surf_frc_type, interp_bulk_frc, check_bulk_frc_units, interp_flux_frc,&
@@ -63,6 +63,7 @@ contains
   subroutine read_nml_surf_frc
     use error_handling_mod, only: error_log
     use namelist_open_mod, only: open_namelist_file
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 !     Read the "SURF_FRC_SETTINGS" section of the namelist file
     integer(kind=4) ::  namelist_unit, ios
     character(len=20) :: sr_name = "read_nml_surf_frc"
@@ -72,7 +73,11 @@ contains
     call open_namelist_file(namelist_unit)
     read (unit=namelist_unit, nml=SURF_FRC_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
+    if (ios == iostat_end) then
+      ! Optional group: without it there is no surface forcing (surf_frc_type's default
+      ! 'bulk' applies to a group that is present but leaves the key out).
+      surf_frc_type = 'none'
+    else if (ios /= 0) then
       call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info='could not read SURF_FRC_SETTINGS'&
@@ -81,7 +86,7 @@ contains
       &)
     end if
     close(namelist_unit)
-    if (ios /= 0) return
+    if (ios /= 0 .and. ios /= iostat_end) return
 
     bulk_frc_on = surf_frc_type == 'bulk'
     flux_frc_on = surf_frc_type == 'flux'

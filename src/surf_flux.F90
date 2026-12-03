@@ -150,6 +150,7 @@ contains
 
 !     ----------------------------------------------------------------------
   subroutine read_nml_surf_flx
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 
 !     Read the "SURF_FLX_OUTPUT_SETTINGS" section of the namelist file
     integer(kind=4) ::  namelist_unit, ios
@@ -161,7 +162,7 @@ contains
 
     read (unit=namelist_unit, nml=SURF_FLX_OUTPUT_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info='could not read SURF_FLX_OUTPUT_SETTINGS'&
@@ -180,48 +181,22 @@ contains
       &)
     end if
 
-    ! The coefficient group of a restoring term is required, and read, only when the term is on
-    if (sflx_corr) then
-      rewind(namelist_unit)
-      read (unit=namelist_unit, nml=SSS_CORRECTION, iostat=ios, iomsg=msg)
-      if (ios /= 0) then
-        call error_log%raise_global(&
-        &context = module_name//'/'//sr_name,&
-        &info='could not read SSS_CORRECTION'&
-        &//' section of namelist file (needed by sflx_corr = .true.): '&
-        &//trim(msg)&
-        &)
-      end if
-      dSSSdt = dSSSdt / (100.*86400.)
-    end if
+    ! The coefficient group of a restoring term is read whenever present (a misspelled key
+    ! is caught with the term off); it is required, and converted, only when the term is on
+    rewind(namelist_unit)
+    read (unit=namelist_unit, nml=SSS_CORRECTION, iostat=ios, iomsg=msg)
+    call check_correction_read(ios, msg, 'SSS_CORRECTION', 'sflx_corr', sflx_corr)
+    if (sflx_corr) dSSSdt = dSSSdt / (100.*86400.)
 
-    if (qcorrection) then
-      rewind(namelist_unit)
-      read (unit=namelist_unit, nml=SST_CORRECTION, iostat=ios, iomsg=msg)
-      if (ios /= 0) then
-        call error_log%raise_global(&
-        &context = module_name//'/'//sr_name,&
-        &info='could not read SST_CORRECTION'&
-        &//' section of namelist file (needed by qcorrection = .true.): '&
-        &//trim(msg)&
-        &)
-      end if
-      dSSTdt = dSSTdt / (100.*86400.)
-    end if
+    rewind(namelist_unit)
+    read (unit=namelist_unit, nml=SST_CORRECTION, iostat=ios, iomsg=msg)
+    call check_correction_read(ios, msg, 'SST_CORRECTION', 'qcorrection', qcorrection)
+    if (qcorrection) dSSTdt = dSSTdt / (100.*86400.)
 
-    if (cflx_corr) then
-      rewind(namelist_unit)
-      read (unit=namelist_unit, nml=DIC_ALK_CORRECTION, iostat=ios, iomsg=msg)
-      if (ios /= 0) then
-        call error_log%raise_global(&
-        &context = module_name//'/'//sr_name,&
-        &info='could not read DIC_ALK_CORRECTION'&
-        &//' section of namelist file (needed by cflx_corr = .true.): '&
-        &//trim(msg)&
-        &)
-      end if
-      dCdt = dCdt / (100.*86400.)
-    end if
+    rewind(namelist_unit)
+    read (unit=namelist_unit, nml=DIC_ALK_CORRECTION, iostat=ios, iomsg=msg)
+    call check_correction_read(ios, msg, 'DIC_ALK_CORRECTION', 'cflx_corr', cflx_corr)
+    if (cflx_corr) dCdt = dCdt / (100.*86400.)
 
     ! Optional group: if it is absent (ios < 0, end of file) keep the default.
     rewind(namelist_unit)
@@ -240,6 +215,27 @@ contains
   close(namelist_unit)
   record = nrpf_sflx
 end subroutine read_nml_surf_flx
+
+subroutine check_correction_read(ios, msg, group, switch, on)  ![
+  ! Stop on a read error of a restoring-coefficient group; a missing group
+  ! (end of file) is an error only when its switch is on.
+  use, intrinsic :: iso_fortran_env, only: iostat_end
+  implicit none
+  integer(kind=4), intent(in) :: ios
+  character(len=*), intent(in) :: msg, group, switch
+  logical, intent(in) :: on
+  character(len=*), parameter :: sr_name = "read_nml_surf_flx"
+
+  if (ios == 0 .or. (ios == iostat_end .and. .not. on)) return
+  if (ios == iostat_end) then
+    call error_log%raise_global(context=module_name//'/'//sr_name,&
+    &info=group//' section of the namelist file is required when '//switch//&
+    &' = .true. (SURF_FRC_SETTINGS)')
+  else
+    call error_log%raise_global(context=module_name//'/'//sr_name,&
+    &info='could not read '//group//' section of namelist file: '//trim(msg))
+  end if
+end subroutine check_correction_read  !]
 
 subroutine check_restoring_switches ![
   ! Stop on a restoring switch this build would ignore: only bulk_frc computes

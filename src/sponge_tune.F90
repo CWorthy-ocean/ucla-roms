@@ -110,7 +110,7 @@ contains
       call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info='could not read SPONGE_TUNE_SETTINGS'&
-      &//' section of namelist file (its key ub_tune is now named apply_sponge_tune): '&
+      &//' section of namelist file: '&
       &//trim(msg)&
       &)
     end if

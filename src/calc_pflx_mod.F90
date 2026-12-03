@@ -41,7 +41,7 @@ module calc_pflx_mod
 
   real(kind=8) :: alpha, beta       ! filtering constants (needed for child bry)
 
-  logical, public :: calc_pflx
+  logical, public :: calc_pflx = .false.
   real(kind=8) :: pflx_timescale     = 0._8 ! pflx_timescale for filtering pressure fluxes (in seconds)
   namelist /CALC_PFLX_SETTINGS/ pflx_timescale, calc_pflx
 
@@ -54,6 +54,7 @@ module calc_pflx_mod
 contains
 !     ----------------------------------------------------------------------
   subroutine read_nml_pflx
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 !     Read the "CALC_PFLX_SETTINGS" section of the namelist file
 
     integer(kind=4) ::  namelist_unit, ios
@@ -63,7 +64,7 @@ contains
     call open_namelist_file(namelist_unit)
     rewind(namelist_unit)
     read (unit=namelist_unit, nml=CALC_PFLX_SETTINGS, iostat=ios, iomsg=msg)
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context=module_name//'/'//sr_name, info=&
       &'could not read CALC_PFLX_SETTINGS section of namelist file: '//trim(msg)&

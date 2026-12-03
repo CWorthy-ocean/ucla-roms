@@ -22,6 +22,7 @@ module namelist_open_mod
   public :: open_namelist_file
   public :: check_nml_string
   public :: gated_nml_found
+  public :: check_required_nml
   public :: check_nml_needs_marbl
 
 contains
@@ -146,6 +147,31 @@ contains
            info="could not read "//group//" section of namelist file: "//trim(msg))
     end if
   end function gated_nml_found
+
+  subroutine check_required_nml(ios, msg, group, context)
+    !-----------------------------------------------------------------------
+    !     SUBROUTINE: check_required_nml
+    !     DESCRIPTION:
+    !     After the read of a required group: raise an error when it is
+    !     missing (end of file) or could not be read. Every other group is
+    !     optional (see gated_nml_found and the readers' iostat_end test).
+    !-----------------------------------------------------------------------
+    use, intrinsic :: iso_fortran_env, only: iostat_end
+    implicit none
+    integer, intent(in) :: ios
+    character(len=*), intent(in) :: msg      ! iomsg of the read
+    character(len=*), intent(in) :: group    ! e.g. "S_COORD"
+    character(len=*), intent(in) :: context
+
+    if (ios == 0) return
+    if (ios == iostat_end) then
+      call error_log%raise_global(context=context,&
+           info="the "//group//" section is required in the namelist file, but it is missing")
+    else
+      call error_log%raise_global(context=context,&
+           info="could not read "//group//" section of namelist file: "//trim(msg))
+    end if
+  end subroutine check_required_nml
 
   subroutine check_nml_needs_marbl(group, key, value, marbl_on, context)
     !-----------------------------------------------------------------------

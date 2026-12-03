@@ -7,7 +7,7 @@ module bgc_shared_vars
 #ifdef MARBL
   use namelist_open_mod, only: open_namelist_file
   use error_handling_mod, only: error_log
-  use param, only: mynode, nt_passive, nt_bgc, lm, mm, nz, nt_cdr_oae, nt_cdr_dor
+  use param, only: mynode, nt_passive, nt_bgc, lm, mm, nz, nt_cdr_oae, nt_cdr_dor, use_marbl
   use roms_read_write, only: ncforce
   ! declared in bgc_forces; read here via BGC_SETTINGS
   use bgc_forces, only: xco2air_default, use_xco2air_forcing, use_nox_forcing, use_nhy_forcing
@@ -187,6 +187,7 @@ contains
   end subroutine find_write_bgc_diag  !]
 
   subroutine read_nml_bgc
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 
 !     Read the "BGC_SETTINGS" section of the namelist file
     integer(kind=4) ::  namelist_unit, ios
@@ -198,7 +199,7 @@ contains
 
     read (unit=namelist_unit, nml=BGC_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info='could not read BGC_SETTINGS section of namelist file: '&
@@ -206,6 +207,13 @@ contains
       &)
     end if
     close(namelist_unit)
+
+    ! Without use_marbl the group is read only to catch a misspelled key: its outputs stay off
+    if (.not. use_marbl) then
+      wrt_bgc_his = .false.; wrt_bgc_avg = .false.
+      wrt_bgc_dia_his = .false.; wrt_bgc_dia_avg = .false.
+      interp_bgc_frc = .false.
+    end if
 
   end subroutine read_nml_bgc
 

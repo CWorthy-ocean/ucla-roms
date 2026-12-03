@@ -42,12 +42,12 @@ module zslice_output
 
   real(kind=8), public    :: output_period_zslice = 1200 ! in seconds
   integer(kind=4), public :: nrpf_zslice   = 72          ! number of frames per file
-  integer(kind=4)        :: ndep   =  6          ! number of depth slice
+  integer(kind=4)        :: ndep   =  0          ! number of depth slice (1..max_ndep with do_zslice)
   real(kind=8), dimension(max_ndep) :: vecdep = (/0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0/) ! depths slice
-  integer(kind=4)        :: nt_zslice   =  2        ! number of tracers to slice
+  integer(kind=4)        :: nt_zslice   =  0        ! number of tracers to slice (1..max_nt_z with wrt_T_zslice)
   integer(kind=4), dimension(max_nt_z) :: trc2zsc = (/0,0,0,0,0,0,0,0,0,0/) ! index of the tracer to slice
-  logical, public :: do_zslice,&
-  &zslice_avg, wrt_T_zslice, wrt_U_zslice, wrt_V_zslice
+  logical, public :: do_zslice = .false.,&
+  &zslice_avg = .false., wrt_T_zslice = .false., wrt_U_zslice = .false., wrt_V_zslice = .false.
 
   namelist /ZSLICE_SETTINGS/ output_period_zslice, nrpf_zslice, ndep,&
   &vecdep, nt_zslice, trc2zsc,&
@@ -75,6 +75,7 @@ contains
 
 !----------------------------------------------------------------------
   subroutine read_nml_zslice
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 
 !     Read the "ZSLICE_SETTINGS" section of the namelist file
     integer(kind=4) ::  namelist_unit, ios
@@ -86,7 +87,7 @@ contains
 
     read (unit=namelist_unit, nml=ZSLICE_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info='could not read ZSLICE_SETTINGS'&

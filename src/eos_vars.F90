@@ -39,12 +39,14 @@ module eos_vars
 contains
 
 !----------------------------------------------------------------------
-  subroutine read_nml_lin_rho_eos
-    ! Read the LIN_RHO_EOS_SETTINGS section of the namelist file; called only with
-    ! eos = 'linear' (NUMERICS_SETTINGS), which needs it.
+  subroutine read_nml_lin_rho_eos(needed)
+    ! Read the LIN_RHO_EOS_SETTINGS section of the namelist file. It is read whenever present,
+    ! so a misspelled key is caught with eos = 'nonlinear'; it is required only with
+    ! eos = 'linear' (NUMERICS_SETTINGS), `needed`.
     use, intrinsic :: iso_fortran_env, only: iostat_end
     use error_handling_mod, only: error_log
     use namelist_open_mod, only: open_namelist_file
+    logical, intent(in) :: needed
     integer(kind=4) ::  namelist_unit, ios
     character(len=21) :: sr_name = "read_nml_lin_rho_eos"
     character(len=512) :: msg = ""
@@ -55,7 +57,7 @@ contains
     read (unit=namelist_unit, nml=LIN_RHO_EOS_SETTINGS, iostat=ios, iomsg=msg)
 
     if (ios == iostat_end) then
-      call error_log%raise_global(&
+      if (needed) call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info="eos = 'linear' (NUMERICS_SETTINGS) needs the LIN_RHO_EOS_SETTINGS"&
       &//" section of the namelist file, which is missing"&

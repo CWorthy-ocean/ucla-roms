@@ -98,8 +98,8 @@ contains
     call check_output_divides_rst(do_upscale,&
     &output_period_uscl, nrpf_uscl, 'upscale')
 #ifdef MARBL
-    ! MARBL's outputs (BGC_SETTINGS is read only with use_marbl; the CDR
-    ! outputs are off without it)
+    ! MARBL's outputs (BGC_SETTINGS is read in every build, but its outputs are
+    ! off without use_marbl, like the CDR outputs)
     if (use_marbl) then
       call check_output_divides_rst(wrt_bgc_his,&
       &output_period_bgc_his, nrpf_bgc_his, 'bgc_his')

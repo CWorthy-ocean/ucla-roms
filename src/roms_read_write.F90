@@ -329,7 +329,7 @@ contains
     use insert_node_mod, only: insert_node
     use param, only: mynode, nsize
     use error_handling_mod, only: error_log
-    use namelist_open_mod, only: open_namelist_file, check_nml_string
+    use namelist_open_mod, only: open_namelist_file, check_nml_string, check_required_nml
     use utils_mod, only: lenstr
     integer(kind=4) ::  namelist_unit, ios, lstr, testunit, nlisted
     logical :: fits
@@ -343,14 +343,7 @@ contains
 !     Read the "SIMULATION_NAME_SETTINGS", "INITIAL_CONDITIONS" section of the namelist file
     read (unit=namelist_unit, nml=SIMULATION_NAME_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
-      call error_log%raise_global(&
-      &context = module_name//'/'//sr_name,&
-      &info='could not read SIMULATION_NAME_SETTINGS'&
-      &//' section of namelist file: '&
-      &//trim(msg)&
-      &)
-    end if
+    call check_required_nml(ios, msg, 'SIMULATION_NAME_SETTINGS', module_name//'/'//sr_name)
 !     Every output file name is output_root_name plus up to max_fname_tail
 !     characters, and has to fit in max_name_size
     if (len_trim(output_root_name) > max_name_size - max_fname_tail) then
@@ -386,14 +379,7 @@ contains
     ! a file named here is read over the analytical state (main.F90), e.g. to
     ! restart an analytical case.
 
-    if (ios /= 0) then
-      call error_log%raise_global(&
-      &context = module_name//'/'//sr_name,&
-      &info='could not read INITIAL_CONDITIONS'&
-      &//' section of namelist file: '&
-      &//trim(msg)&
-      &)
-    end if
+    call check_required_nml(ios, msg, 'INITIAL_CONDITIONS', module_name//'/'//sr_name)
     call check_nml_string(inifile, 'INITIAL_CONDITIONS inifile',&
     &module_name//'/'//sr_name, fits)
     if (.not. fits) return
@@ -440,7 +426,8 @@ contains
     rewind(namelist_unit)
     read (unit=namelist_unit, nml=FORCING_FILES, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
+    ! Optional group: without it there are no forcing files
+    if (ios /= 0 .and. .not. is_iostat_end(ios)) then
       write(error_info,'(A,I0,2A)') 'could not read FORCING_FILES section '//&
       &'of namelist file (frcfiles holds at most ', max_frc_files,&
       &' files): ', trim(msg)

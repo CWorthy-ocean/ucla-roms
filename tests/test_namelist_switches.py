@@ -10,15 +10,18 @@ non-zero and the message goes to stderr, so it never reaches "Git hash:",
 which main.F90 prints once every group has been read. A no-stop case runs two
 steps and must exit 0, printing that line and the final "MPI_run_time =".
 
-BGC_SETTINGS is read only with use_marbl = .true., so a leftover nbgc_flx
-key is not checked here: this build never reads the group. These runs write
-no hashed output and need no reference results.
+Every group that is present is read, so a misspelled key stops the run even
+in a group whose feature is off (BGC_SETTINGS without MARBL, GAMMA2_SETTINGS
+...). A scan of the namelist file (namelist_scan_mod) stops on an unknown group
+name and on a retired group or key. These runs write no hashed output and need
+no reference results.
 """
 from pathlib import Path
 
 import pytest
 
 from ._helpers import (
+    CLOSED_BOX,
     ROMSConfiguration,
     assert_run_rejected,
     create_test_namelist_dict,
@@ -66,8 +69,30 @@ STOPS = {
     "apply_sponge_tune_without_pflx": ("SPONGE_TUNE_SETTINGS", {"apply_sponge_tune": True},
                                        ["apply_sponge_tune = .true. needs calc_pflx = .true."]),
     "ub_tune_old_name": ("SPONGE_TUNE_SETTINGS", {"ub_tune": True},
-                         ["could not read SPONGE_TUNE_SETTINGS",
-                          "ub_tune is now named apply_sponge_tune"]),
+                         ["ub_tune is now named apply_sponge_tune",
+                          "Tools-Roms/convert_cppdefs.py converts old namelists"]),
+    # the scan of the namelist file, before any group is read
+    "unknown_group": ("ZSLCE_SETTINGS", {"do_zslice": True},
+                      ["unknown namelist section &", "(misspelled?)"]),
+    "retired_tides_group": ("TIDES_SETTINGS", {"ntides": 1},
+                            ["is now named TIDAL_FRC_SETTINGS",
+                             "Tools-Roms/convert_cppdefs.py converts old namelists"]),
+    # groups whose feature is off in this run are read all the same
+    "bgc_misspelled_without_marbl": ("BGC_SETTINGS", {"wrt_bgc_hiss": True},
+                                     ["could not read BGC_SETTINGS"]),
+    "gamma2_misspelled": ("GAMMA2_SETTINGS", {"gama2": -1.0},
+                          ["could not read GAMMA2_SETTINGS"]),
+    "ubind_misspelled_without_open_boundary": ("UBIND_SETTINGS", {"ubnd": 1.0},
+                                               ["could not read UBIND_SETTINGS"]),
+    "restoring_group_misspelled_switch_off": ("SSS_CORRECTION", {"dSSSdtt": 1.0},
+                                              ["could not read SSS_CORRECTION"]),
+    "zslice_misspelled_switch_off": ("ZSLICE_SETTINGS", {"do_zslic": True},
+                                     ["could not read ZSLICE_SETTINGS"]),
+    "restoring_group_missing_with_switch_on": ("SURF_FRC_SETTINGS", {"qcorrection": True},
+                                               ["SST_CORRECTION section of the namelist file is required"
+                                                " when qcorrection = .true."]),
+    "required_group_missing": ("BOTTOM_DRAG_SETTINGS", None,
+                               ["the BOTTOM_DRAG_SETTINGS section is required in the namelist file"]),
     "sflx_corr": ("SURF_FRC_SETTINGS", {"sflx_corr": True},
                   ["SURF_FRC_SETTINGS sflx_corr = .true. needs surf_frc_type = 'bulk'"]),
     "qcorrection": ("SURF_FRC_SETTINGS", {"qcorrection": True},
@@ -115,7 +140,7 @@ STOPS = {
     "reference_date_misspelled": ("REFERENCE_DATE_SETTINGS", {"referenc_date": [2000, 1, 1]},
                                   ["could not read REFERENCE_DATE_SETTINGS"]),
 }
-REPLACED_GROUPS = {"reference_date_misspelled"}
+REPLACED_GROUPS = {"reference_date_misspelled", "unknown_group", "retired_tides_group"}
 
 
 @pytest.mark.parametrize("case", STOPS)
@@ -123,7 +148,12 @@ def test_switch_stops(physics_conf, input_dir, tmp_path, case):
     """A switch this build cannot honour stops ROMS during the namelist read, naming it."""
     group, keys, messages = STOPS[case]
     nml = _namelist(input_dir)
-    if case in REPLACED_GROUPS:
+    if case == "restoring_group_missing_with_switch_on":
+        del nml["SST_CORRECTION"]
+        nml[group].update(keys)
+    elif case == "required_group_missing":
+        del nml[group]
+    elif case in REPLACED_GROUPS:
         nml[group] = keys
     else:
         nml[group].update(keys)
@@ -274,7 +304,19 @@ def _parallel_io_left_out(nml):
     nml["PIO_SETTINGS"] = {"pio_stride": 1}
 
 
+def _required_groups_only(nml):
+    # every group but the required ones is absent: no output, no forcing, no surface fluxes
+    keep = ("PARAM_SETTINGS", "GRID_SETTINGS", "S_COORD", "TIME_STEPPING", "INITIAL_CONDITIONS",
+            "SIMULATION_NAME_SETTINGS", "RHO0_SETTINGS", "BOTTOM_DRAG_SETTINGS")
+    for group in list(nml):
+        if group.upper() not in keep:
+            del nml[group]
+    # with no forcing files there is no boundary data to read, so the box is closed
+    nml["OPEN_BOUNDARY_SETTINGS"] = dict(CLOSED_BOX)
+
+
 NO_STOPS = {
+    "required_groups_only": _required_groups_only,
     "parallel_io_left_out": _parallel_io_left_out,
     "mixing_groups_missing": _drop_mixing_groups,
     "extra_tracer_values": _extra_tracer_values,

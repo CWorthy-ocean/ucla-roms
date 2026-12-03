@@ -216,9 +216,13 @@ def test_implicit_fs_needs_m2_scheme(obc_conf, input_dir, tmp_path):
                         ["needs obc_m2 = 'flather' or 'specified'"], absent=["Git hash:"])
 
 
-def test_ubind_needed(obc_conf, input_dir, tmp_path):
-    """UBIND_SETTINGS is needed when u and v are relaxed toward boundary data."""
+def test_ubind_optional(obc_conf, input_dir, tmp_path):
+    """UBIND_SETTINGS is optional (ubind = 0 without it), but a misspelled key in it stops the run."""
     nml = _namelist(input_dir)
     del nml["UBIND_SETTINGS"]
+    log = obc_conf.run(nml, cwd=tmp_path, capture_output=True)  # raises on a non-zero exit
+    assert "ubind =" in log and "Git hash:" in log
+    nml = _namelist(input_dir)
+    nml["UBIND_SETTINGS"] = {"ubnd": 1.0}
     assert_run_rejected(obc_conf, nml, tmp_path, ["could not read UBIND_SETTINGS"],
                         absent=["Git hash:"])

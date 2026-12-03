@@ -23,9 +23,12 @@ contains
 
     use error_handling_mod, only: error_log
     use param, only: read_nml_param, use_marbl
+    use namelist_scan_mod, only: scan_namelist
     use dimensions, only: read_nml_grid           !GRID_SETTINGS
 #ifdef MARBL
     use bgc_shared_vars, only: read_nml_bgc       !BGC_SETTINGS
+#else
+    use marbl_driver, only: read_nml_bgc          !BGC_SETTINGS (only to catch a misspelled key)
 #endif
     ! CDR_OUTPUT and CDR_GAS_EXCH_OUTPUT settings are read whatever their cpp
     ! keys: with a key off, the reader only stops if the group switches the
@@ -73,15 +76,14 @@ contains
 #endif
     implicit none
     call read_nml_param
+    call scan_namelist       ! retired and unknown groups, before any group is read
     call read_nml_pio        ! parallel_io, checked against the build before any file is looked for
     call read_nml_marbl      ! use_marbl, which the readers and checks below use
     call read_nml_periodic
     call read_nml_open_boundary
     call read_nml_numerics
     call read_nml_grid
-#ifdef MARBL
-    if (use_marbl) call read_nml_bgc
-#endif
+    call read_nml_bgc        ! read whenever present; used with use_marbl
     call read_nml_cdr_frc
     call read_nml_diagnostics
     call read_nml_basic_output
@@ -101,7 +103,7 @@ contains
     call read_nml_tides
     call read_nml_upscale
     call read_nml_zslice
-    if (.not. nonlin_eos) call read_nml_lin_rho_eos
+    call read_nml_lin_rho_eos(.not. nonlin_eos)   ! required with eos = 'linear'
     call read_nml_roms_read_write
     call read_nml_scalars
    call read_nml_scoord

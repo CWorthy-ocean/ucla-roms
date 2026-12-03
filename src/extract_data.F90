@@ -117,7 +117,7 @@ module extract_data
   real(kind=8)     :: theta_s_chd(max_extract_chd) = unset_chd
   real(kind=8)     :: theta_b_chd(max_extract_chd) = unset_chd
   real(kind=8)     :: hc_chd(max_extract_chd)      = unset_chd
-  logical, public  :: do_extract
+  logical, public  :: do_extract = .false.
   integer(kind=4)  :: nchd = 0   ! number of child domains (leading non-blank extract_file entries)
 
   namelist /EXTRACT_DATA_SETTINGS/ output_period_extract, extract_file,&
@@ -235,6 +235,7 @@ module extract_data
 contains
 !     ----------------------------------------------------------------------
   subroutine read_nml_extract
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 !     Read the "EXTRACT_DATA_SETTINGS" section of the namelist file
 
     integer(kind=4) ::  namelist_unit, ios, ic, jc
@@ -246,7 +247,7 @@ contains
     call open_namelist_file(namelist_unit)
     rewind(namelist_unit)
     read (unit=namelist_unit, nml=EXTRACT_DATA_SETTINGS, iostat=ios, iomsg=msg)
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context=module_name//'/'//sr_name, info=&
       &'could not read EXTRACT_DATA_SETTINGS section of namelist file: '//trim(msg)&

@@ -71,8 +71,8 @@ module scalars
 
   real(kind=8) start_time, dt, dtfast, time_avg
   real(kind=8) rdrg,rdrg2,Zob
-  ! Wall slipperiness (GAMMA2_SETTINGS): +1 free slip, -1 no slip. Not read
-  ! when both directions are periodic, so the default must be set here.
+  ! Wall slipperiness (GAMMA2_SETTINGS): +1 free slip, -1 no slip. Used
+  ! unless both directions are periodic; the default applies without the group.
   real(kind=8) :: gamma2 = 1._8
   real(kind=8) :: visc2 = 0._8
 !     real :: xl,el
@@ -160,7 +160,7 @@ contains
   subroutine read_nml_scalars
     use param, only: itemp, salinity, use_marbl
     use error_handling_mod, only: error_log
-    use namelist_open_mod, only: open_namelist_file
+    use namelist_open_mod, only: open_namelist_file, check_required_nml
     use, intrinsic :: iso_fortran_env, only: iostat_end
     implicit none
 !     Read the "FRC_OUTPUT_SETTINGS" section of the namelist file
@@ -172,18 +172,18 @@ contains
     call open_namelist_file(namelist_unit)
 
 !================================================================================
-! set `gamma2`
+! set `gamma2` (optional group; read whenever present, used unless the grid is doubly periodic)
+    rewind(namelist_unit)
+    read (unit=namelist_unit, nml=GAMMA2_SETTINGS, iostat=ios, iomsg=msg)
+    if (ios /= 0 .and. ios /= iostat_end) then
+      call error_log%raise_global( &
+      &   context = module_name//'/'//sr_name, &
+      &   info='could not read GAMMA2_SETTINGS' &
+      &        //' section of namelist file: ' &
+      &        //trim(msg) &
+      &      )
+    end if
     if (.not. (ew_periodic .and. ns_periodic)) then
-      rewind(namelist_unit)
-      read (unit=namelist_unit, nml=GAMMA2_SETTINGS, iostat=ios, iomsg=msg)
-      if (ios /= 0) then
-        call error_log%raise_global( &
-        &   context = module_name//'/'//sr_name, &
-        &   info='could not read GAMMA2_SETTINGS' &
-        &        //' section of namelist file: ' &
-        &        //trim(msg) &
-        &      )
-      end if
       mpi_master_only write(*,'(5x,A,ES10.3,2x,2A)') &
       &    'gamma2 =', gamma2, &
       &    'slipperiness parameter: ',&
@@ -221,14 +221,7 @@ contains
 ! set rdrg, rdrg2
     rewind(namelist_unit)
     read (unit=namelist_unit, nml=BOTTOM_DRAG_SETTINGS, iostat=ios, iomsg=msg)
-    if (ios /= 0) then
-      call error_log%raise_global( &
-      &   context = module_name//'/'//sr_name, &
-      &   info='could not read BOTTOM_DRAG_SETTINGS' &
-      &        //' section of namelist file: ' &
-      &        //trim(msg) &
-      &      )
-    end if
+    call check_required_nml(ios, msg, 'BOTTOM_DRAG_SETTINGS', module_name//'/'//sr_name)
 
     mpi_master_only write(*,'(7x,A,ES10.3,2x,A)') &
     &    'rdrg =', rdrg, &
@@ -250,7 +243,7 @@ contains
     allocate(Akt_bak(NT))
     call read_vertical_mixing(namelist_unit, Akv_bak, Akt_bak, ana_vmix_on, ios, msg)
 
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global( &
       &   context = module_name//'/'//sr_name, &
       &   info='could not read VERTICAL_MIXING_SETTINGS' &
@@ -329,14 +322,7 @@ contains
     rewind(namelist_unit)
     read (unit=namelist_unit, nml=TIME_STEPPING, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
-      call error_log%raise_global( &
-      &   context = module_name//'/'//sr_name, &
-      &   info='could not read TIME_STEPPING' &
-      &        //' section of namelist file: ' &
-      &        //trim(msg) &
-      &        )
-    end if
+    call check_required_nml(ios, msg, 'TIME_STEPPING', module_name//'/'//sr_name)
     mpi_master_only write(*, &
     &  '(5x,A,I10,3x,A/9x,A,F11.4,2x,A/4x,A,I10,3x,A/6x,A,I10,3x,2A)' &
     &    ) 'ntimes =',  ntimes, 'total number of 3D timesteps', &
@@ -348,18 +334,17 @@ contains
     dtfast = dt/dble(ndtfast)
 !===============================================================================
 ! ubind
-    if (ubind_used) then
-      rewind(namelist_unit)
-      read (unit=namelist_unit, nml=UBIND_SETTINGS, iostat=ios, iomsg=msg)
-
-      if (ios /= 0) then
-        call error_log%raise_global( &
-        &   context = module_name//'/'//sr_name,&
-        &   info='could not read UBIND_SETTINGS'&
-        &        //' section of namelist file: '&
-        &        //trim(msg)&
-        &      )
-      end if
+    rewind(namelist_unit)
+    read (unit=namelist_unit, nml=UBIND_SETTINGS, iostat=ios, iomsg=msg)
+    if (ios /= 0 .and. ios /= iostat_end) then
+      call error_log%raise_global( &
+      &   context = module_name//'/'//sr_name,&
+      &   info='could not read UBIND_SETTINGS'&
+      &        //' section of namelist file: '&
+      &        //trim(msg)&
+      &      )
+    end if
+    if (ubind_used) then   ! read whenever present, used with an open Orlanski side
       mpi_master_only write(*,'(6x,A,ES10.3,2x,A)')&
       &    'ubind =', ubind,&
       &    'open boundary binding velcity [m/s]'
@@ -410,14 +395,7 @@ contains
     rewind(namelist_unit)
     read (unit=namelist_unit, nml=RHO0_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
-      call error_log%raise_global(&
-      &   context = module_name//'/'//sr_name,&
-      &   info='could not read RHO0_SETTINGS'&
-      &        //' section of namelist file: '&
-      &        //trim(msg)&
-      &        )
-    end if
+    call check_required_nml(ios, msg, 'RHO0_SETTINGS', module_name//'/'//sr_name)
     mpi_master_only write(*,'(7x,A,F10.4,2x,A)')  'rho0 =',&
     &     rho0, 'Boussinesq reference density [kg/m^3].'
 

@@ -45,7 +45,7 @@ contains
 !     ----------------------------------------------------------------------
   subroutine read_nml_scoord
     use error_handling_mod, only: error_log
-    use namelist_open_mod, only: open_namelist_file
+    use namelist_open_mod, only: open_namelist_file, check_required_nml
     implicit none
 !     Read the "SCOORD_SETTINGS" section of the namelist file
     integer(kind=4) ::  namelist_unit, ios
@@ -57,14 +57,7 @@ contains
 
     read (unit=namelist_unit, nml=S_COORD, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
-      call error_log%raise_global(&
-      &context = module_name//'/'//sr_name,&
-      &info='could not read S_COORD'&
-      &//' section of namelist file: '&
-      &//trim(msg)&
-      &)
-    end if
+    call check_required_nml(ios, msg, 'S_COORD', module_name//'/'//sr_name)
     close(namelist_unit)
 
     mpi_master_only write(*,'(2(/4x,A,F10.7,2x,A))')&

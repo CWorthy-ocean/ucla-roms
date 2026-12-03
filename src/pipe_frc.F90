@@ -31,7 +31,7 @@ module pipe_frc
   private
 
   integer(kind=4), public :: npip = 0
-  logical, public :: pipe_source, p_analytical
+  logical, public :: pipe_source = .false., p_analytical = .false.
   namelist /PIPE_FRC_SETTINGS/ pipe_source, p_analytical, npip
   type (ncforce) :: nc_pvol = ncforce(&
   &vname='pipe_volume', tname='pipe_time')
@@ -66,6 +66,7 @@ module pipe_frc
 contains
 
   subroutine read_nml_pipe
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 !     Read the "PIPE_FRC_SETTINGS" section of the namelist file
 
     integer(kind=4) ::  namelist_unit, ios
@@ -75,7 +76,7 @@ contains
     call open_namelist_file(namelist_unit)
     rewind(namelist_unit)
     read (unit=namelist_unit, nml=PIPE_FRC_SETTINGS, iostat=ios, iomsg=msg)
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context=module_name//'/'//sr_name, info=&
       &'could not read PIPE_FRC_SETTINGS section of namelist file: '//trim(msg)&

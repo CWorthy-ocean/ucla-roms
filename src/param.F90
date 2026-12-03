@@ -82,6 +82,7 @@ contains
 !-----------------------------------------------------------------------
 
     use mpi_f08, only: MPI_BYTE, MPI_Bcast
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 !     Read the "FRC_OUTPUT_SETTINGS" section of the namelist file
     integer(kind=4) ::  namelist_unit, ios, is, ierr
     character(len=20) :: sr_name = "read_nml_frc_output"
@@ -115,8 +116,13 @@ contains
 
 ! Abort if not found
     if (ios /= 0) then
-      write(*,*) "ERROR [param.F]: could not read section ",&
-      &"PARAM_SETTINGS of namelist file: ", trim(msg)
+      if (ios == iostat_end) then
+        write(*,*) "ERROR [param.F]: the PARAM_SETTINGS section is required in the namelist file, ",&
+        &"but it is missing"
+      else
+        write(*,*) "ERROR [param.F]: could not read section ",&
+        &"PARAM_SETTINGS of namelist file: ", trim(msg)
+      end if
 #ifdef MPI
       call MPI_Abort()
 #else
