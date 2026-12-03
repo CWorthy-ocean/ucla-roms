@@ -60,6 +60,21 @@ def _assert_consistent(result, nml):
                 assert nml[group][name] == value, (group, name, nml[group][name], value)
 
 
+# The groups and keys that release 0.17 moved (a 0.16.0 conversion has none of them)
+RETIRED_GROUPS = {"periodic_settings", "open_boundary_settings", "ubind_settings", "sss_correction",
+                  "sst_correction", "dic_alk_correction", "rho0_settings", "lin_rho_eos_settings",
+                  "tides_settings"}
+
+
+def _convert_file(tmp_path, cpp_name, nml_name):
+    """The 0.16.0 case files converted by the command line: the new namelist."""
+    src = tmp_path / "namelist.nml"
+    src.write_text((OLD_CPPDEFS / nml_name).read_text())
+    p = _cli(OLD_CPPDEFS / cpp_name, src, cwd=tmp_path)
+    assert p.returncode == 0, p.stdout + p.stderr
+    return f90nml.read(tmp_path / "namelist_converted.nml"), p
+
+
 # --- reading cppdefs.opt --------------------------------------------------------------
 
 
@@ -109,16 +124,45 @@ def test_template_0_16_0():
     s = r.settings
     assert s["numerics_settings"] == {
         "adv_isoneutral": False, "upstream_ts_land_curv": False, "parabolic_splines": False,
-        "uv_adv": True, "uv_cor": True, "eos": "nonlinear"}
+        "uv_adv": True, "uv_cor": True}
+    assert s["eos_settings"] == {"eos": "nonlinear"}
     assert s["grid_settings"] == {"ana_grid": False, "curvgrid": True, "spherical": True}
-    assert all(s["vertical_mixing_settings"][k] for k in
-               ("lmd_mixing", "lmd_kpp", "lmd_bkpp", "lmd_nonlocal", "lmd_rimix"))
-    assert s["vertical_mixing_settings"]["lmd_convec"] is False
+    vm = s["vertical_mixing_settings"]
+    assert vm["vmix_scheme"] == "lmd" and "lmd_mixing" not in vm and "ana_vmix" not in vm
+    assert all(vm[k] for k in ("lmd_kpp", "lmd_bkpp", "lmd_nonlocal", "lmd_rimix"))
+    assert vm["lmd_convec"] is False
     assert s["surf_frc_settings"]["surf_frc_type"] == "bulk"
-    assert s["open_boundary_settings"]["obc_m2"] == "flather"
+    assert s["boundary_settings"]["obc_m2"] == "flather"
+    assert not (RETIRED_GROUPS & set(s))
     assert s["marbl_biogeochemistry_settings"]["use_marbl"] is True
-    assert s["bgc_settings"]["use_xco2air_forcing"] is True
-    _assert_consistent(r, nml)
+    assert s["marbl_biogeochemistry_settings"]["use_xco2air_forcing"] is True
+    assert "use_xco2air_forcing" not in s.get("bgc_settings", {})
+    # SPONGE is defined by the template: the sponge settings are the namelist's own
+    assert "v_sponge" not in s.get("v_sponge_settings", {})
+
+
+def test_template_0_16_0_namelist(tmp_path):
+    """The command line on the 0.16.0 template: the new namelist has the 0.17 groups and none
+    of the retired ones, and the values that the keys decided."""
+    new, p = _convert_file(tmp_path, "template_0.16.0.opt", "namelist_0.16.0.nml")
+    assert not (RETIRED_GROUPS & set(new))
+    assert new["eos_settings"]["eos"] == "nonlinear"
+    assert new["vertical_mixing_settings"]["vmix_scheme"] == "lmd"
+    assert "lmd_mixing" not in new["vertical_mixing_settings"]
+    b = new["boundary_settings"]
+    assert b["obc_m2"] == "flather" and "ew_periodic" in b and "obc_west" in b
+    assert "numerics_settings" in new and "eos" not in new["numerics_settings"]
+    assert new["marbl_biogeochemistry_settings"]["use_xco2air_forcing"] is True
+    assert "use_xco2air_forcing" not in new["bgc_settings"]
+    assert not any(k.startswith("ERROR") for k in p.stderr.splitlines())
+
+
+def test_template_consistent_with_template_namelist():
+    """The converted settings of the 0.16.0 template are those of src/namelist.nml (only
+    passes once the template has the 0.17 layout)."""
+    defined = cc.read_cppdefs(OLD_CPPDEFS / "template_0.16.0.opt", print)
+    r = cc.convert(defined, f90nml.read(OLD_CPPDEFS / "namelist_0.16.0.nml"))
+    _assert_consistent(r, f90nml.read(ROMS_ROOT / "src/namelist.nml"))
 
 
 def test_iceland_0_16_0():
@@ -127,12 +171,22 @@ def test_iceland_0_16_0():
     warnings = []
     defined = cc.read_cppdefs(OLD_CPPDEFS / "Iceland_parent_with_upscaling_0.16.0.opt", warnings.append)
     r = cc.convert(defined, f90nml.read(OLD_CPPDEFS / "Iceland_parent_with_upscaling_namelist_0.16.0.nml"))
-    nml = f90nml.read(ROMS_ROOT / "Examples/Iceland/Iceland_parent_with_upscaling/namelist.nml")
     assert not r.errors and not warnings
     assert r.settings["cdr_frc_settings"]["cdr_source"] is True
     assert r.settings["upscale_settings"]["do_upscale"] is False
     assert r.settings["sponge_tune_settings"]["apply_sponge_tune"] is False
-    _assert_consistent(r, nml)
+    assert not (RETIRED_GROUPS & set(r.settings))
+    if "v_sponge_settings" in r.settings:
+        assert "use_boundary_sponge" not in r.settings["v_sponge_settings"]
+    # (the Example's namelist is checked in test_iceland_consistent_with_example)
+
+
+def test_iceland_consistent_with_example():
+    """The converted settings are those of the Iceland example's namelist (only passes once
+    the Examples have the 0.17 layout)."""
+    defined = cc.read_cppdefs(OLD_CPPDEFS / "Iceland_parent_with_upscaling_0.16.0.opt", print)
+    r = cc.convert(defined, f90nml.read(OLD_CPPDEFS / "Iceland_parent_with_upscaling_namelist_0.16.0.nml"))
+    _assert_consistent(r, f90nml.read(ROMS_ROOT / "Examples/Iceland/Iceland_parent_with_upscaling/namelist.nml"))
 
 
 def test_newer_case_stops():
@@ -142,6 +196,11 @@ def test_newer_case_stops():
     defined = cc.read_cppdefs(OLD_CPPDEFS / "template_0.16.0.opt", print)
     r = cc.convert(defined, f90nml.read(ROMS_ROOT / "src/namelist.nml"))
     assert any(e.startswith("the namelist already has settings that replaced cpp keys") for e in r.errors)
+    # the same with an intermediate namelist: eos, which moved after #513, counts as well
+    nml = f90nml.read(OLD_CPPDEFS / "namelist_0.16.0.nml")
+    nml["numerics_settings"] = {"eos": "linear"}
+    r = cc.convert(defined, nml)
+    assert any("eos" in e for e in r.errors)
     r = cc.convert({"SOLVE3D": "", "TIDES": ""}, f90nml.read(OLD_CPPDEFS / "namelist_0.16.0.nml"))
     assert any(e.startswith("the cppdefs.opt defines none of") for e in r.errors)
 
@@ -152,17 +211,18 @@ def test_analytical_filament():
     nml = f90nml.read(OLD_CPPDEFS / "namelist_0.16.0.nml")
     r = cc.convert({k: "" for k in FILAMENT_KEYS}, nml)
     s = r.settings
-    assert s["numerics_settings"]["eos"] == "linear"
-    assert s["vertical_mixing_settings"]["lmd_mixing"] is False
-    assert s["vertical_mixing_settings"]["ana_vmix"] is True
+    assert s["eos_settings"]["eos"] == "linear"
+    assert s["vertical_mixing_settings"]["vmix_scheme"] == "analytical"
     assert s["grid_settings"] == {"ana_grid": True, "curvgrid": False, "spherical": False}
     assert s["initial_conditions"]["ana_initial"] is True
-    assert s["periodic_settings"] == {"ew_periodic": True, "ns_periodic": True}
-    assert not any(s["open_boundary_settings"][k] for k in ("obc_west", "obc_east", "obc_south", "obc_north"))
+    b = s["boundary_settings"]
+    assert b["ew_periodic"] is True and b["ns_periodic"] is True
+    assert not any(b[k] for k in ("obc_west", "obc_east", "obc_south", "obc_north"))
     assert s["surf_frc_settings"]["surf_frc_type"] == "none"
     assert s["param_settings"]["salinity"] is False
     assert s["marbl_biogeochemistry_settings"]["use_marbl"] is False
-    assert "bgc_settings" not in s   # read only with MARBL
+    assert "use_xco2air_forcing" not in s["marbl_biogeochemistry_settings"]   # MARBL cases only
+    assert not (RETIRED_GROUPS & set(s))
     assert [e for e in r.errors if e.startswith("FILAMENT_IDEAL")]
 
 
@@ -174,7 +234,8 @@ def test_marbl_without_diagnostics_and_forcing():
     assert not r.errors
     b = r.settings["bgc_settings"]
     assert b["wrt_bgc_dia_his"] is False and b["wrt_bgc_dia_avg"] is False
-    assert not (b["use_xco2air_forcing"] or b["use_nox_forcing"] or b["use_nhy_forcing"])
+    m = r.settings["marbl_biogeochemistry_settings"]
+    assert not (m["use_xco2air_forcing"] or m["use_nox_forcing"] or m["use_nhy_forcing"])
 
 
 def test_gated_switches():
@@ -226,7 +287,7 @@ def test_surface_forcing(keys, frc):
     (["UV_VIS2", "TS_DIF2"], {}),
     (["UV_VIS2"], {"v_sponge_trc": 0.0}),
     (["TS_DIF2"], {"v_sponge": 0.0, "v_sponge_trc": 2.0}),
-    ([], {"use_boundary_sponge": False}),
+    ([], {"v_sponge": 0.0, "v_sponge_trc": 0.0}),
 ])
 def test_sponge_without_viscosity_or_diffusion(keys, expected):
     """0.16.0 added the sponge to the viscosity only with UV_VIS2 and to the diffusivity
@@ -235,9 +296,9 @@ def test_sponge_without_viscosity_or_diffusion(keys, expected):
     r = cc.convert({k: "" for k in ["MASKING", "SPONGE"] + keys}, nml)
     assert not r.errors
     got = dict(r.settings["v_sponge_settings"])
-    assert got.pop("use_boundary_sponge") is expected.get("use_boundary_sponge", True)
     assert got.pop("sponge_profile") == "linear"
-    assert got == {k: v for k, v in expected.items() if k != "use_boundary_sponge"}
+    assert "use_boundary_sponge" not in got
+    assert got == expected
     # an explicit tracer sponge is kept as it was
     nml["v_sponge_settings"]["v_sponge_trc"] = 0.5
     r = cc.convert({k: "" for k in ["MASKING", "SPONGE", "TS_DIF2"]}, nml)
@@ -260,7 +321,34 @@ def test_obc_rad_normal_and_npo():
     """OBC_RAD_NORMAL decided over OBC_RAD_NPO in the old code."""
     r = cc.convert({k: "" for k in ["MASKING", "OBC_WEST", "OBC_RAD_NORMAL", "OBC_RAD_NPO"]}, {})
     assert not r.errors
-    assert r.settings["open_boundary_settings"]["obc_rad"] == "normal"
+    assert r.settings["boundary_settings"]["obc_rad"] == "normal"
+
+
+def test_sponge_off_and_cpp_names():
+    """SPONGE undefined switches the sponge off with v_sponge = v_sponge_trc = 0; the surface
+    restoring and boundary keys are written under their 0.17 names; NONLIN_EOS undefined is
+    eos = 'linear' in EOS_SETTINGS, read from its old group when the namelist has Tcoef."""
+    r = cc.convert({k: "" for k in ["MASKING", "SFLX_CORR", "CFLX_CORR", "EW_PERIODIC", "OBC_WEST"]}, {})
+    assert r.settings["v_sponge_settings"] == {"v_sponge": 0.0, "v_sponge_trc": 0.0, "sponge_profile": "linear"}
+    assert r.settings["surface_restoring_settings"] == {
+        "restore_sss": True, "restore_sst": False, "restore_dic_alk": True}
+    assert r.settings["boundary_settings"]["ew_periodic"] is True
+    assert r.settings["boundary_settings"]["obc_west"] is True
+    assert r.settings["eos_settings"] == {"eos": "linear"}
+    assert any("Tcoef" in w for w in r.warnings)
+    old = {"lin_rho_eos_settings": {"tcoef": 0.2}}
+    assert not cc.convert({"MASKING": ""}, old).warnings
+    assert not cc.convert({"MASKING": ""}, {"eos_settings": {"tcoef": 0.2}}).warnings
+
+
+def test_vmix_scheme_from_keys():
+    """LMD_MIXING and ANA_VMIX give vmix_scheme as the value map says."""
+    def scheme(*keys):
+        r = cc.convert({k: "" for k in ["MASKING", "NONLIN_EOS", *keys]}, {})
+        return r.settings["vertical_mixing_settings"]["vmix_scheme"], r.errors
+    assert scheme("LMD_MIXING") == ("lmd", [])
+    assert scheme("ANA_VMIX") == ("analytical", [])
+    assert scheme() == ("background", [])
 
 
 def test_conflicts_and_unknown_keys():
@@ -268,6 +356,7 @@ def test_conflicts_and_unknown_keys():
                                     "TS_DIF4", "NEUMANN_UV", "MY_OWN_SWITCH"]}, {})
     assert any("OBC_M2FLATHER and OBC_M2SPECIFIED" in e for e in r.errors)
     assert any("ANA_VMIX and LMD_MIXING" in e for e in r.errors)
+    assert "vmix_scheme" not in r.settings.get("vertical_mixing_settings", {})
     assert any(e.startswith("TS_DIF4 was retired") for e in r.errors)
     assert any(e.startswith("NEUMANN_UV was retired") for e in r.errors)
     assert any("MY_OWN_SWITCH is not a ROMS key" in w for w in r.warnings)
@@ -356,13 +445,13 @@ def test_since_mid_step_10():
     keys = ["UV_ADV", "UV_COR", "CURVGRID", "SPHERICAL", "MASKING", "LMD_MIXING", "LMD_BKPP",
             "LMD_NONLOCAL", "LMD_RIMIX"]
     nml = f90nml.read(OLD_CPPDEFS / "namelist_0.16.0.nml")
-    nml["numerics_settings"] = {"eos": "nonlinear"}
+    nml["numerics_settings"] = {"eos": "nonlinear"}   # an intermediate namelist: eos not yet moved
     nml["surf_frc_settings"]["surf_frc_type"] = "bulk"
     since, _ = cc.resolve_since("513")
     r = cc.convert({k: "" for k in keys}, nml, since)
     assert not r.errors
     vm = r.settings["vertical_mixing_settings"]
-    assert vm["lmd_kpp"] is False and vm["lmd_mixing"] is True and vm["lmd_bkpp"] is True
+    assert vm["lmd_kpp"] is False and vm["vmix_scheme"] == "lmd" and vm["lmd_bkpp"] is True
     assert vm["lmd_convec"] is False
     assert r.settings["grid_settings"] == {"curvgrid": True, "spherical": True}
     assert r.settings["numerics_settings"] == {"uv_adv": True, "uv_cor": True}   # no eos
@@ -392,22 +481,23 @@ def test_cli_since_after_519(tmp_path):
     assert p.returncode == 0 and "Nothing to convert" in p.stdout and "Delete cppdefs.opt" in p.stdout
     assert not (tmp_path / "namelist_converted.nml").exists()
     p = _cli(cpp, src, "--since", "521", cwd=tmp_path)
-    assert p.returncode == 1 and "has no cppdefs.opt" in p.stderr
+    assert p.returncode == 1 and "has no cppdefs.opt" in p.stderr and "--namelist-only" in p.stderr
     p = _cli(cpp, src, "--since", "not-a-ref", cwd=tmp_path)
     assert p.returncode == 1 and "--since not-a-ref" in p.stderr
 
 
 def test_cli_since_mid_step_10(tmp_path):
-    """The command line with --since 513 writes lmd_kpp = .false. and keeps the namelist's eos."""
+    """The command line with --since 513 writes lmd_kpp = .false. and keeps the namelist's eos
+    (the migration stage then moves it into EOS_SETTINGS)."""
     src = tmp_path / "namelist.nml"
     src.write_text("&GRID_SETTINGS\n  grdname = 'g.nc'\n/\n&NUMERICS_SETTINGS\n  eos = 'linear'\n/\n")
     cpp = _write_cppdefs(tmp_path / "cppdefs.opt", ["UV_ADV", "UV_COR", "MASKING", "LMD_MIXING"])
     p = _cli(cpp, src, "--since", "#513", cwd=tmp_path)
     assert p.returncode == 0, p.stdout + p.stderr
     new = f90nml.read(tmp_path / "namelist_converted.nml")
-    assert new["numerics_settings"]["eos"] == "linear"
+    assert new["eos_settings"]["eos"] == "linear" and "eos" not in new["numerics_settings"]
     assert new["vertical_mixing_settings"]["lmd_kpp"] is False
-    assert new["vertical_mixing_settings"]["lmd_mixing"] is True
+    assert new["vertical_mixing_settings"]["vmix_scheme"] == "lmd"
     assert new["grid_settings"]["spherical"] is False
 
 
@@ -436,7 +526,7 @@ def test_cli_writes_a_new_file(tmp_path):
     assert "! my case" in text and "! the grid" in text
     new = f90nml.read(out)
     assert new["grid_settings"]["spherical"] is False and new["grid_settings"]["grdname"] == "g.nc"
-    assert new["numerics_settings"]["eos"] == "linear" and new["numerics_settings"]["uv_adv"] is True
+    assert new["eos_settings"]["eos"] == "linear" and new["numerics_settings"]["uv_adv"] is True
     assert new["sponge_tune_settings"]["apply_sponge_tune"] is True
     assert "ub_tune" not in new["sponge_tune_settings"]
     assert _cli(cpp, src, cwd=tmp_path).returncode != 0                   # output exists
@@ -626,3 +716,189 @@ def test_converted_filament(tmp_path, input_dir, reference_results):
     conf.run(_for_run(converted))
     pv = get_summary_value(conf.location, prefix="roms_his.20000101000000")
     assert_output_matches_reference(reference_results, "filament", {"physics": pv})
+
+
+# --- the migration stage: keys that moved in 0.17, with no cppdefs.opt -----------------
+
+INTERMEDIATE = """\
+! a case from a main between 0.16.0 and 0.17
+&SURF_FRC_SETTINGS
+  surf_frc_type = 'flux'    ! how the fluxes come
+  sflx_corr = .true.        ! restore the salinity
+  qcorrection = .false.
+/
+
+&SSS_CORRECTION
+  dSSSdt = 5.   ! restoring rate (m/day)
+/
+
+&NUMERICS_SETTINGS
+  uv_adv = .true.
+  eos = 'linear'   ! equation of state
+/
+
+&VERTICAL_MIXING_SETTINGS
+  lmd_mixing = .false.
+  ana_vmix = .true.   ! analytical mixing
+  lmd_kpp = .false.
+/
+
+&V_SPONGE_SETTINGS
+  use_boundary_sponge = .false.
+  v_sponge = 100.
+/
+"""
+
+
+def _namelist_only(tmp_path, text, *args, name="in.nml"):
+    src = tmp_path / name
+    src.write_text(text)
+    return src, _cli("--namelist-only", src, *args, cwd=tmp_path)
+
+
+def test_namelist_only_intermediate(tmp_path):
+    """An intermediate namelist is migrated: keys keep their values and comments, groups the
+    keys moved to are created where the old group was, an old group left empty is deleted,
+    and the value maps give vmix_scheme and zero sponge."""
+    src, p = _namelist_only(tmp_path, INTERMEDIATE)
+    assert p.returncode == 0, p.stdout + p.stderr
+    out = tmp_path / "in_converted.nml"
+    assert src.read_text() == INTERMEDIATE and out.exists()
+    text = out.read_text()
+    for comment in ("! a case from a main", "! how the fluxes come", "! restore the salinity",
+                    "! restoring rate (m/day)", "! equation of state"):
+        assert comment in text
+    assert "restore_sss = .true.        ! restore the salinity" in text
+    new = f90nml.read(out)
+    assert new["surface_restoring_settings"] == {"restore_sss": True, "restore_sst": False, "dsssdt": 5.0}
+    assert "sflx_corr" not in new["surf_frc_settings"] and new["surf_frc_settings"]["surf_frc_type"] == "flux"
+    assert new["eos_settings"] == {"eos": "linear"} and "eos" not in new["numerics_settings"]
+    assert new["vertical_mixing_settings"] == {"lmd_kpp": False, "vmix_scheme": "analytical"}
+    assert new["v_sponge_settings"] == {"v_sponge": 0.0, "v_sponge_trc": 0.0}
+    assert "sss_correction" not in new   # left empty: deleted
+    assert "&SSS_CORRECTION" not in text.upper()
+    # a created group is where the group it replaces was: SURFACE_RESTORING_SETTINGS right after
+    # SURF_FRC_SETTINGS, EOS_SETTINGS right after NUMERICS_SETTINGS
+    order = [g for g in new]
+    assert order.index("surface_restoring_settings") == order.index("surf_frc_settings") + 1
+    assert order.index("eos_settings") == order.index("numerics_settings") + 1
+    assert "restore_sss" in p.stdout and "SURFACE_RESTORING_SETTINGS" in p.stdout
+
+
+def test_namelist_only_idempotent(tmp_path):
+    """The output of a migration has nothing left to migrate: no message of moves, no file."""
+    _, p = _namelist_only(tmp_path, INTERMEDIATE)
+    assert p.returncode == 0
+    out = tmp_path / "in_converted.nml"
+    again = _cli("--namelist-only", out, cwd=tmp_path)
+    assert again.returncode == 0 and "Nothing to convert" in again.stdout
+    assert not (tmp_path / "in_converted_converted.nml").exists()
+
+
+def test_namelist_only_nothing_to_convert(tmp_path):
+    """A namelist with no old key: exit 0, no file; the input is never the output; an
+    existing output is refused."""
+    src, p = _namelist_only(tmp_path, "&GRID_SETTINGS\n  grdname = 'g.nc'\n/\n")
+    assert p.returncode == 0 and "Nothing to convert" in p.stdout
+    assert not (tmp_path / "in_converted.nml").exists()
+    src2, p = _namelist_only(tmp_path, INTERMEDIATE, "-o", "old.nml", "--overwrite", name="old.nml")
+    assert p.returncode != 0 and src2.read_text() == INTERMEDIATE   # never over the input
+    (tmp_path / "old_converted.nml").write_text("x")
+    assert _cli("--namelist-only", src2, cwd=tmp_path).returncode != 0   # the output exists
+    assert _cli("--namelist-only", src2, "--overwrite", cwd=tmp_path).returncode == 0
+    p = _cli("--namelist-only", src2, "other.nml", cwd=tmp_path)
+    assert p.returncode != 0   # a namelist alone: no cppdefs.opt, no second file
+
+
+@pytest.mark.parametrize("body, expected", [
+    ("cdr_forcing_parameterized = .true.\n  cdr_forcing_3d = .false.", "parameterized"),
+    ("cdr_forcing_depth_profiles = .true.", "depth_profiles"),
+    ("cdr_forcing_3d = .true.", "3d"),
+    ("cdr_forcing_3d = .false.", None),
+    ("cdr_forcing_3d = .true.\n  cdr_forcing_parameterized = .true.", "error"),
+])
+def test_namelist_only_cdr_forcing_type(tmp_path, body, expected):
+    """The cdr_forcing flags become cdr_forcing_type; none on leaves the key out; two on is
+    an error."""
+    _, p = _namelist_only(tmp_path, f"&CDR_FRC_SETTINGS\n  cdr_source = .true.\n  {body}\n/\n")
+    if expected == "error":
+        assert p.returncode == 1 and "more than one" in p.stderr
+        assert not (tmp_path / "in_converted.nml").exists()
+        return
+    assert p.returncode == 0, p.stdout + p.stderr
+    new = f90nml.read(tmp_path / "in_converted.nml")["cdr_frc_settings"]
+    assert new.get("cdr_forcing_type") == expected
+    assert not [k for k in new if k.startswith("cdr_forcing_") and k != "cdr_forcing_type"]
+
+
+@pytest.mark.parametrize("body, expected", [
+    ("lmd_mixing = .true.", "lmd"),
+    ("ana_vmix = .false.", "lmd"),
+    ("lmd_mixing = .false.", "background"),
+    ("lmd_mixing = .false.\n  ana_vmix = .true.", "analytical"),
+    ("lmd_mixing = .false.\n  ana_vmix = .false.", "background"),
+    ("ana_vmix = .true.", "error"),   # lmd_mixing defaults .true.: ROMS refused the pair
+    ("lmd_mixing = .true.\n  ana_vmix = .true.", "error"),
+])
+def test_namelist_only_vmix_scheme(tmp_path, body, expected):
+    """lmd_mixing and ana_vmix (with their defaults .true. and .false.) become vmix_scheme;
+    the two on together is an error."""
+    _, p = _namelist_only(tmp_path, f"&VERTICAL_MIXING_SETTINGS\n  {body}\n  lmd_kpp = .true.\n/\n")
+    if expected == "error":
+        assert p.returncode == 1 and "both .true." in p.stderr
+        return
+    assert p.returncode == 0, p.stdout + p.stderr
+    new = f90nml.read(tmp_path / "in_converted.nml")["vertical_mixing_settings"]
+    assert new == {"lmd_kpp": True, "vmix_scheme": expected}
+
+
+@pytest.mark.parametrize("body, expected", [
+    ("use_boundary_sponge = .true.\n  v_sponge = 50.", {"v_sponge": 50.0}),
+    ("v_sponge = 50.", None),    # key absent: nothing to do
+    ("use_boundary_sponge = .false.\n  v_sponge = 50.\n  v_sponge_trc = 20.", {"v_sponge": 0.0, "v_sponge_trc": 0.0}),
+])
+def test_namelist_only_boundary_sponge(tmp_path, body, expected):
+    """use_boundary_sponge is removed: .false. sets v_sponge and v_sponge_trc to 0, .true. keeps
+    the values."""
+    _, p = _namelist_only(tmp_path, f"&V_SPONGE_SETTINGS\n  {body}\n/\n")
+    assert p.returncode == 0, p.stdout + p.stderr
+    if expected is None:
+        assert "Nothing to convert" in p.stdout
+        return
+    assert f90nml.read(tmp_path / "in_converted.nml")["v_sponge_settings"] == expected
+
+
+def test_migrate_drops_old_key_the_cpp_conversion_decided():
+    """A (group, key) that the cpp-key conversion sets is not migrated: the old key is
+    dropped (cppdefs.opt decided), and the settings of the other keys move as usual."""
+    text = ("&SURF_FRC_SETTINGS\n  sflx_corr = .false.\n  qcorrection = .true.\n/\n")
+    m = cc.migrate(text, decided={("surface_restoring_settings", "restore_sss")})
+    assert not m.errors
+    new = f90nml.Parser().reads(m.text)
+    assert new["surface_restoring_settings"] == {"restore_sst": True}
+    assert "sflx_corr" not in new["surf_frc_settings"]
+    assert any("cppdefs.opt decided" in line for line in m.report)
+
+
+def test_table_matches_roms_scan():
+    """The migration table and the start-up scan of ROMS (the `retired` table in
+    src/namelist_scan_mod.F90) list the same old keys and groups, so that ROMS stops on
+    exactly what the converter moves."""
+    import re
+    text = (ROMS_ROOT / "src" / "namelist_scan_mod.F90").read_text()
+    entries = {(g.upper(), k.upper()) for g, k in
+               re.findall(r"retired_t\(\s*'([^']*)'\s*,\s*'([^']*)'", text)}
+    whole = {g for g, k in entries if k == ""}
+    keys = {(g, k) for g, k in entries if k}
+    pairs, groups = cc.old_pairs()
+    # every old key of the table is in ROMS, as itself or through its whole group
+    missing = {(g, k) for g, k in pairs if (g, k) not in keys and g not in whole}
+    assert not missing, f"in the converter, not in ROMS: {sorted(missing)}"
+    # every retired group of the table is in ROMS, whole or with all of its keys
+    for g in groups:
+        mine = {k for gg, k in pairs if gg == g}
+        assert g in whole or (mine and mine <= {k for gg, k in keys if gg == g}), g
+    # and ROMS has nothing the converter does not move
+    extra = {(g, k) for g, k in keys if (g, k) not in pairs and g not in groups}
+    assert not extra, f"in ROMS, not in the converter: {sorted(extra)}"
+    assert whole <= groups, f"whole groups in ROMS, not in the converter: {sorted(whole - groups)}"
