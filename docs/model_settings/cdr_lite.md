@@ -1,6 +1,6 @@
 # CDR-LiTE
 
-CDR-LiTE (CDR Linearized Tracer Estimation) follows a carbon dioxide removal (CDR) intervention with a few passive tracers instead of a full biogeochemical model. It is this model's implementation of the CDR tracer method of {cite:t}`loose2026`, who describe the method and test it against explicit calculations. The namelist and the output files spell it `CDR_LITE`.
+CDR-LiTE (CDR Linear Tracer Estimation) follows a carbon dioxide removal (CDR) intervention with a few passive tracers instead of a full biogeochemical model. It is this model's implementation of the CDR tracer method of {cite:t}`loose2026`, who describe the method and test it against explicit calculations. The namelist and the output files spell it `CDR_LITE`.
 
 Use it when you want the CO2 uptake an intervention causes and do not need its effect on the rest of the biogeochemistry. One run can carry many interventions, each with its own tracers. MARBL is needed only once, in a control run that supplies the carbonate sensitivities.
 
