@@ -52,10 +52,13 @@ def _defined(text, tmp_path):
     return cc.read_cppdefs(p, warnings.append), warnings
 
 
-def _assert_consistent(result, nml):
-    """Every converted setting that the namelist already has, it has with that value."""
+def _assert_consistent(result, nml, skip=()):
+    """Every converted setting that the namelist already has, it has with that value
+    (except the (group, name) pairs in ``skip``)."""
     for group, values in result.settings.items():
         for name, value in values.items():
+            if (group, name) in skip:
+                continue
             if group in nml and name in nml[group]:
                 assert nml[group][name] == value, (group, name, nml[group][name], value)
 
@@ -162,7 +165,12 @@ def test_template_consistent_with_template_namelist():
     passes once the template has the 0.17 layout)."""
     defined = cc.read_cppdefs(OLD_CPPDEFS / "template_0.16.0.opt", print)
     r = cc.convert(defined, f90nml.read(OLD_CPPDEFS / "namelist_0.16.0.nml"))
-    _assert_consistent(r, f90nml.read(ROMS_ROOT / "src/namelist.nml"))
+    # The template shows the code defaults, so use_marbl is .false. there; the 0.16.0 template
+    # (MARBL defined) converts to .true.
+    _assert_consistent(
+        r, f90nml.read(ROMS_ROOT / "src/namelist.nml"),
+        skip={("marbl_biogeochemistry_settings", "use_marbl")},
+    )
 
 
 def test_iceland_0_16_0():

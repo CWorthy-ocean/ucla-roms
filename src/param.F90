@@ -16,8 +16,13 @@ module param
   integer(kind=4), public :: NP_XI = 1
   integer(kind=4), public :: NP_ETA = 1
   integer(kind=4), public :: Lm, Mm
-  integer(kind=4), public :: LLm, MMm
-  integer(kind=4), public :: nz
+  ! "not set" markers of namelist keys that have no default (required keys): each reader
+  ! checks its keys against them after the read. Not 0, which is a valid value of most.
+  real(kind=8), parameter, public :: nml_unset = -9.99e33_8
+  integer(kind=4), parameter, public :: nml_unset_int = -huge(1_4)
+  ! LLm, MMm and nz have no default: read_nml_param stops without them
+  integer(kind=4), public :: LLm = nml_unset_int, MMm = nml_unset_int
+  integer(kind=4), public :: nz = nml_unset_int
   integer(kind=4), parameter, public :: NSUB_X = 1, NSUB_E = 1  ! shared-memory tiling: hardcoded, no longer namelist-configurable
   integer(kind=4), public :: nt = 1
   integer(kind=4), public :: nt_cdr_oae = 0, nt_cdr_dor = 0
@@ -132,6 +137,18 @@ contains
 
 ! Close the namelist file
     close(namelist_unit)
+
+! Keys without a default
+    if (LLm == nml_unset_int .or. MMm == nml_unset_int .or. nz == nml_unset_int) then
+      if (LLm == nml_unset_int) write(*,*) "ERROR [param.F]: PARAM_SETTINGS LLm is required (no default)"
+      if (MMm == nml_unset_int) write(*,*) "ERROR [param.F]: PARAM_SETTINGS MMm is required (no default)"
+      if (nz == nml_unset_int) write(*,*) "ERROR [param.F]: PARAM_SETTINGS nz is required (no default)"
+#ifdef MPI
+      call MPI_Abort()
+#else
+      error stop
+#endif
+    end if
 
 ! Set relevant variables based on namelist values
 #ifdef MPI

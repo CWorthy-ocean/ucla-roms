@@ -105,7 +105,7 @@ module roms_read_write
   end type ncforce3d
 
   integer(kind=4), target :: test_var
-  character(len=max_name_size), public  :: output_root_name
+  character(len=max_name_size), public  :: output_root_name = "roms"
   ! Most characters an output file name adds to its root name: the longest
   ! suffix ('_bgc_dia_avg', 12), the date (15), the rank (6) and '.nc' (3).
   ! Raise it if a longer suffix is added.

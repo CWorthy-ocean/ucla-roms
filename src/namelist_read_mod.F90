@@ -57,6 +57,8 @@ contains
     use roms_read_write, only: read_nml_roms_read_write  ! SIMULATION_NAME_SETTINGS,
                                                          ! INITIAL_CONDITIONS
     use marbl_driver, only: read_nml_marbl         !MARBL_BIOGEOCHEMISTRY_SETTINGS (use_marbl)
+    use scalars, only: ndtfast, dtfast, dt
+    use param, only: nml_unset, nml_unset_int
     use scalars, only: read_nml_scalars !GAMMA2_SETTINGS, TRACER_DIFF2, BOTTOM_DRAG_SETTINGS,
     !                                    VERTICAL_MIXING_SETTINGS, LATERAL_VISC_SETTINGS,
     !                                    TIME_STEPPING, V_SPONGE_SETTINGS
@@ -107,6 +109,18 @@ contains
    call read_nml_tracers
    call read_nml_stdout_diag
    call read_nml_implicit_fs
+   ! ndtfast has no default and is needed by the split free surface; the implicit one does
+   ! not use it (only set_weights and the output attributes read it), so there it falls back
+   ! to a harmless 30
+   if (ndtfast == nml_unset_int) then
+     if (fs_on) then
+       ndtfast = 30
+     else
+       call error_log%raise_global(context=trim(module_name)//"/read_namelists",&
+       &info="TIME_STEPPING ndtfast is required (no default) unless fs_mode = 'implicit' (IMPLICIT_FS)")
+     end if
+   end if
+   if (ndtfast /= nml_unset_int .and. dt /= nml_unset) dtfast = dt/dble(ndtfast)
    call read_nml_nhmg
    if (nhmg_on .and. fs_on) call error_log%raise_global(context=trim(module_name)//"/read_namelists",&
    &info="nhmg = .true. (NHMG_SETTINGS) does not work with fs_mode = 'implicit' (IMPLICIT_FS)")

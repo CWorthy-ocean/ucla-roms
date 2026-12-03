@@ -1,24 +1,33 @@
 !================================================================================
-!                             SIMULATION TITLE
+! ROMS namelist template
+!
+! Required groups: SIMULATION_NAME_SETTINGS, TIME_STEPPING, PARAM_SETTINGS,
+! GRID_SETTINGS, S_COORD, INITIAL_CONDITIONS, EOS_SETTINGS, BOTTOM_DRAG_SETTINGS.
+! Every other group, and every key in it, may be left out: ROMS then uses the
+! value shown here, which is the code default. The keys marked "(required)"
+! below have no default, and ROMS stops with a message naming one that is left
+! out; so do the few that are needed only when a setting they belong to is on,
+! as their comments say.
+!
+! Namelists of ROMS 0.16 and earlier (with their cppdefs.opt) convert to these
+! groups and keys with
+!     python Tools-Roms/convert_cppdefs.py --namelist-only OLD_NAMELIST -o NEW_NAMELIST
 !================================================================================
-! Previously set in `roms.in`
+
+!================================================================================
+!                                    RUN
 !================================================================================
 &SIMULATION_NAME_SETTINGS                                    !roms_read_write.F90
 !------------------------
 output_root_name = "roms" ! output file prefix (e.g. `roms_bgc.20120101120000.nc`)
-title = "roms_run"        ! title used in output metadata
+title = "my roms run"     ! title used in output metadata
 /
 
-!================================================================================
-!                               TIME STEPPING
-!================================================================================
-! Previously set in `roms.in`
-!================================================================================
 &TIME_STEPPING                                                       !scalars.F90
 !-------------
-ntimes = 20               ! Number of time steps in this run
-dt = 40                   ! Time step (seconds)
-ndtfast = 30              ! Number of fast time-steps per slow timestep
+ntimes = 20               ! (required) Number of time steps in this run
+dt = 40                   ! (required) Time step (seconds)
+ndtfast = 30              ! (required with the split free surface) Number of fast time-steps per slow timestep; not used with fs_mode = 'implicit'
 ninfo = 1                 ! Number of steps between runtime diagnostics (STDOUT)
 /
 
@@ -28,13 +37,27 @@ reference_date = 2000, 1, 1 ! Model reference date. year, month, day
 /
 
 !================================================================================
-!                              GRID AND INPUT FILES
+!                                   DOMAIN
 !================================================================================
+&PARAM_SETTINGS                                                        !param.F90
+!------------------------------
+NP_XI = 1           ! Number of processors following X
+NP_ETA = 1          ! Number of processors following Y
+LLm = 199           ! (required) Number of grid points in X
+MMm = 99            ! (required) Number of grid points in Y
+nz = 50             ! (required) Number of vertical levels
+nt_passive = 0      ! Number of passive tracers; must be named passive_tracer1, etc.
+nt_cdr_oae = 0      ! Number of OAE (ALK-mimicking) passive CDR_LITE tracers
+nt_cdr_dor = 0      ! Number of DOR (DIC-mimicking) passive CDR_LITE tracers
+nt_bgc = 0          ! Number of BGC tracers (32 with MARBL)
+salinity = .true.   ! Carry salinity; .false. for temperature-only cases
+mpi_masking = .false. ! Choose NP_XI x NP_ETA at start-up from the land mask, without all-land tiles;
+                      ! needs parallel_io = .true. and a joined grid file
+/
+
 &GRID_SETTINGS                                                    !dimensions.F90
 !---------------------------
-! Previously set in `roms.in`
-!---------------------------
-grdname = "input_data/example_input_grid.nc" ! grid filepath
+grdname = "input_data/example_input_grid.nc" ! (required unless ana_grid) grid filepath
 ana_grid = .false. ! T: the grid from the case's ana_grid.h (grdname not used)
 spherical = .true. ! T: longitudes and latitudes (lon_rho, lat_rho; f from the latitude); F: Cartesian x_rho, y_rho, f
 curvgrid = .true.  ! T: orthogonal curvilinear grid (grid angle; with uv_adv the curvilinear metric terms)
@@ -42,37 +65,61 @@ curvgrid = .true.  ! T: orthogonal curvilinear grid (grid angle; with uv_adv the
 
 &S_COORD                                                              !scoord.F90
 !---------------------------
-! Previously set in `roms.in`
-!---------------------------
-theta_s = 6.D0                  ! S-coordinate surface stretching parameter
-theta_b = 6.D0                  ! S-coordinate bottom stretching parameter
-hc = 25.0D0                     ! Critical depth (m)
+theta_s = 6.D0                  ! (required) S-coordinate surface stretching parameter
+theta_b = 6.D0                  ! (required) S-coordinate bottom stretching parameter
+hc = 25.0D0                     ! (required) Critical depth (m)
 /
 
-&PARAM_SETTINGS                                                        !param.F90
-!------------------------------
-! Previously set in `param.opt`
-!------------------------------
-NP_XI = 3           ! Number of processors following X
-NP_ETA = 2          ! Number of processors following Y
-LLm = 199           ! Number of grid points in X
-MMm = 99            ! Number of grid points in Y
-nz = 50             ! Number of vertical levels
-nt_passive = 0      ! Number of passive tracers; must be named passive_tracer1, etc.
-nt_cdr_oae = 0      ! Number of OAE (ALK-mimicking) passive CDR_LITE tracers
-nt_cdr_dor = 0      ! Number of DOR (DIC-mimicking) passive CDR_LITE tracers
-nt_bgc = 32          ! Number of BGC tracers
-salinity = .true.   ! Carry salinity; .false. for temperature-only cases (was the cpp key SALINITY)
-mpi_masking = .false. ! Choose NP_XI x NP_ETA at start-up from the land mask, without all-land tiles
-                      ! (was the cpp key MPI_MASKING); needs parallel_io = .true. and a joined grid file
+&BOUNDARY_SETTINGS                                         !open_boundary_mod.F90
+!-----------------
+! Without this group no direction is periodic and all four sides are open. A side
+! that is not open is closed (a wall). Sides in a periodic direction are never open.
+!-----------------
+ew_periodic = .false. ! The domain is periodic in the west-east direction
+ns_periodic = .false. ! The domain is periodic in the south-north direction
+obc_west  = .true. ! The sides that are open
+obc_east  = .true.
+obc_south = .true.
+obc_north = .true.
+obc_m2  = 'flather'  ! Scheme of zeta, ubar and vbar: 'flather', 'specified' or 'gradient'
+obc_m3  = 'orlanski' ! Scheme of u and v (and w): 'orlanski' or 'gradient'
+obc_t   = 'orlanski' ! Scheme of the tracers: 'orlanski' or 'gradient'
+obc_rad = 'oblique'  ! Phase speed of the orlanski scheme of u and v: 'oblique', 'normal' or 'npo'
+use_m3_boundary_data = .true. ! Relax u and v toward boundary data (with obc_m3 = 'orlanski')
+use_t_boundary_data  = .true. ! Relax the tracers toward boundary data (with obc_t = 'orlanski')
+ubind = 0.0 ! Open boundary binding velocity (m/s); used only with an open side, obc_m3 = 'orlanski'
+            ! and use_m3_boundary_data = T
+/
+
+!================================================================================
+!                                    FILES
+!================================================================================
+&INITIAL_CONDITIONS                                          !roms_read_write.F90
+!---------------------------
+! With ana_initial = .true.: empty starts from the analytical state;
+! a file (e.g. a restart file) is read over it
+!---------------------------
+inifile = "my_initial_conditions.nc" ! (required unless ana_initial) Initial conditions (IC) file path
+ana_initial = .false. ! T: start from the case's ana_init.h; a file named by inifile is read over it
+/
+
+&FORCING_FILES                                               !roms_read_write.F90
+!---------------------------
+! The forcing files, listed one after another, e.g.
+! frcfiles =
+! 'input_data/example_input_boundary_forcing.nc',
+! 'input_data/example_input_surface_flux_forcing.nc',
+! 'input_data/example_input_river_forcing.nc',
+!---------------------------
+frcfiles = ''
 /
 
 &PIO_SETTINGS                                                       !pio_roms.F90
 !---------------------------
 ! Files: .true. reads and writes joined files with the ParallelIO library and
-! needs a build made with make PIO=yes (was the cpp key PARALLEL_IO); .false.
-! uses files with one piece per rank, in a build without PIO. The default is
-! the build's; ROMS stops when a value set here does not match the build.
+! needs a build made with make PIO=yes; .false. uses files with one piece per
+! rank, in a build without PIO. The default is the build's; ROMS stops when a
+! value set here does not match the build.
 !---------------------------
 ! parallel_io = .false.
 !---------------------------
@@ -87,71 +134,287 @@ pio_stride = 1
 pio_direct_read = 'on'
 /
 
-&INITIAL_CONDITIONS                                          !roms_read_write.F90
-!---------------------------
-! Previously set in `roms.in`
-! With ana_initial = .true.: empty starts from the analytical state;
-! a file (e.g. a restart file) is read over it
-!---------------------------
-inifile = "my_initial_conditions.nc" ! Initial conditions (IC) file path
-ana_initial = .false. ! T: start from the case's ana_init.h; a file named by inifile is read over it
-/
-
-&FORCING_FILES                                               !roms_read_write.F90
-!---------------------------
-! Previously set in `roms.in`
-!---------------------------
-frcfiles =
-'input_data/example_input_boundary_forcing.nc',
-'input_data/example_input_surface_flux_forcing.nc',
-'input_data/example_input_river_forcing.nc',
-/
-
 !================================================================================
-!                             FORCING SETTINGS
+!                                   FORCING
 !================================================================================
 &SURF_FRC_SETTINGS                                                  !bulk_frc.F90
 !---------------------------------
-! Previously set in `bulk_frc.opt and flux_frc.opt`
+! Without this group there is no surface forcing (surf_frc_type = 'none');
+! with it, surf_frc_type is 'bulk' unless set
 !---------------------------------
-surf_frc_type = 'bulk'         ! Surface fluxes: 'bulk' (bulk formulae, the default), 'flux' (read
+surf_frc_type = 'bulk'         ! Surface fluxes: 'bulk' (bulk formulae), 'flux' (read
                                ! from the forcing files) or 'none' (all zero)
-interp_bulk_frc = .true.       ! Interpolate bulk forcing from coarser input grid if T
+interp_bulk_frc = .false.      ! Interpolate bulk forcing from coarser input grid if T
 check_bulk_frc_units = .false. ! Check units of input vars if T (bulk forcing)
-interp_flux_frc = .true.       ! Interpolate flux forcing from coarser input grid if T
-! Surface restoring (needs surf_frc_type = 'bulk') is set in SURFACE_RESTORING_SETTINGS below
+interp_flux_frc = .false.      ! Interpolate flux forcing from coarser input grid if T
 /
 
-!================================================================================
-!                            RIVER INPUT PARAMETERS
-!================================================================================
-! Previously set in `river_frc.opt`
-!================================================================================
+&SURFACE_RESTORING_SETTINGS                                        !surf_flux.F90
+!--------------------------
+! Optional group; without it no restoring term is on. Needs surf_frc_type = 'bulk'
+! (SURF_FRC_SETTINGS). A rate (a piston velocity) is required when its switch is T;
+! -9.99e30 means unset.
+!--------------------------
+restore_sss = .false.  ! Restore salinity toward sss if T (needs salinity = .true.)
+dSSSdt = -9.99e30      ! (required with restore_sss) SSS restoring coefficient as piston velocity (cm/day)
+restore_sst = .false.  ! Restore temperature toward sst if T
+dSSTdt = -9.99e30      ! (required with restore_sst) SST restoring coefficient as piston velocity (cm/day)
+restore_dic_alk = .false. ! Restore DIC and ALK toward sDIC and sALK if T (needs MARBL)
+dCdt = -9.99e30        ! (required with restore_dic_alk) DIC/ALK restoring coefficient as piston velocity (cm/day)
+/
+
 &RIVER_FRC_SETTINGS                                                !river_frc.F90
 river_source = .false.              ! T if river inputs used, else F
 river_analytical = .false.          ! T if river inputs specified analytically
-nriv = 1                            ! Number of rivers
+nriv = 0                            ! Number of rivers (needed with river_source)
 /
 
-!================================================================================
-!                            TIDAL FORCING PARAMETERS
-!================================================================================
-! Previously set in `tides.opt`
-! Tidal forcing is on when bry_tides or pot_tides is T (no cpp key needed)
-!================================================================================
 &TIDAL_FRC_SETTINGS                                                    !tides.F90
+! Tidal forcing is on when bry_tides or pot_tides is T
 bry_tides = .false.                ! Barotropic tides at domain boundaries
 pot_tides = .false.                ! Surface potential tides
 ana_tides = .false.                ! Tidal forcing specified analytically
-ntides = 10                        ! Number of tidal constituents
+ntides = 0                         ! Number of tidal constituents (needed with tidal forcing)
+/
+
+&PIPE_FRC_SETTINGS                                                  !pipe_frc.F90
+pipe_source = .false.     ! T if pipe inputs used, else F
+p_analytical = .false.    ! T if pipe inputs specified analytically
+npip = 0                  ! Number of pipe inputs (needed with pipe_source)
 /
 
 !================================================================================
-!                        BASIC MODEL NETCDF OUTPUT CONTROLS
+!                                   PHYSICS
+!================================================================================
+&EOS_SETTINGS                                                        !eos_vars.F90
+!------------
+! Required group. rho0 has no default; Tcoef and T0 are needed with eos = 'linear',
+! and Scoef and S0 as well with salinity = .true. (PARAM_SETTINGS). -9.99e33 means
+! unset; typical values are Tcoef 0.2, T0 1.0, Scoef 0.822, S0 1.0.
+!------------
+eos = 'nonlinear' ! equation of state: 'nonlinear' (Jackett and McDougall 1995, split form) or 'linear'
+rho0 = 1027.5     ! (required) Boussinesq reference density (kg/m3)
+Tcoef = -9.99e33  ! (required with eos = 'linear') Thermal expansion coefficient    (kg/m3/K)
+T0 = -9.99e33     ! (required with eos = 'linear') Reference temperature            (*C)
+Scoef = -9.99e33  ! (required with eos = 'linear' and salinity) Saline contraction coefficient   (kg/m3/psu)
+S0 = -9.99e33     ! (required with eos = 'linear' and salinity) Reference salinity               (psu)
+/
+
+&NUMERICS_SETTINGS                                     !numerics_settings_mod.F90
+!-----------------
+adv_isoneutral = .false.        ! T: isoneutral biharmonic tracer hyperdiffusion, with 4th-order centred
+                                ! (not upstream) horizontal tracer advection in the corrector step
+upstream_ts_land_curv = .false. ! T: drop the curvature term of upstream tracer advection at faces whose
+                                ! stencil touches land (2nd-order centred there; ignored with adv_isoneutral)
+parabolic_splines = .false.     ! T: vertical tracer advection with parabolic splines instead of
+                                ! thickness-aware C4 (predictor) and U3 (corrector)
+uv_adv = .true.                 ! T: advection of momentum (with curvgrid in GRID_SETTINGS, also the
+                                ! curvilinear metric terms)
+uv_cor = .true.                 ! T: Coriolis force in the momentum equations
+/
+
+&BOTTOM_DRAG_SETTINGS                                                !scalars.F90
+!--------------------
+rdrg = 0.e-4   ! (required) Linear bottom drag coefficient (m/s)
+rdrg2 = 1.0e-3 ! (required) Quadratic bottom drag coefficient (dimensionless)
+zob = 1.e-2    ! (required) Bottom roughness height (m)
+linear_drag = .false. ! T: linear drag rdrg only (no quadratic or log-layer drag)
+/
+
+&VERTICAL_MIXING_SETTINGS                                            !scalars.F90
+!------------------------
+akv_bak = 0.0        ! Background vertical viscosity (m2/s)
+akt_bak = 0.0 0.0    ! Background vertical diffusivity (m2/s) for each tracer; values beyond the number of tracers are ignored
+vmix_scheme = 'lmd'  ! 'lmd': Large et al. (1994); 'background': Akv, Akt = akv_bak, akt_bak; 'analytical': Akv, Akt from the case's ana_vmix.h
+lmd_kpp = .true.       ! T: with vmix_scheme = 'lmd', the KPP surface boundary layer
+lmd_bkpp = .true.      ! T: with vmix_scheme = 'lmd', the KPP bottom boundary layer
+lmd_nonlocal = .true.  ! T: with lmd_kpp, the nonlocal flux of the surface boundary layer
+lmd_rimix = .true.     ! T: with vmix_scheme = 'lmd', interior mixing by shear instability (gradient Richardson number)
+lmd_convec = .false.   ! T: with lmd_rimix, convective adjustment where the Richardson number is negative
+/
+
+&LATERAL_VISC_SETTINGS                                               !scalars.F90
+!---------------------
+visc2 = 0. ! Horizontal Laplacian kinematic viscosity (m2/s); 0 for none
+/
+
+&TRACER_DIFF2                                                        !scalars.F90
+!------------
+! Values beyond the number of tracers are ignored
+!------------
+tnu2=0.0 0.0 ! Horizontal Laplacian diffusion (m2/s) for each tracer; 0 for none
+/
+
+&GAMMA2_SETTINGS                                                     !scalars.F90
+!---------------
+gamma2 = 1.0 ! Slipperiness parameter (free-slip = +1, no-slip = -1)
+/
+
+&V_SPONGE_SETTINGS                                                   !scalars.F90
+!-----------------
+! Without this group, or with v_sponge = 0 and v_sponge_trc = 0, there is no sponge
+!-----------------
+v_sponge = 0.0 ! Maximum viscosity in sponge layer (m2/s)
+v_sponge_trc = -1.0 ! Maximum tracer diffusivity in sponge layer (m2/s); 0 for a sponge on currents only, negative for the same as v_sponge
+sponge_profile = 'linear' ! Profile of the sponge across its width: 'linear' or 'cosine'
+/
+
+&SPONGE_TUNE_SETTINGS                                            !sponge_tune.F90
+!--------------------
+apply_sponge_tune = .false. ! Tune boundary "sponge" to match parent bry conditions (needs calc_pflx)
+sponge_timescale = 86400    ! Filtering time scale (s)
+wrt_sponge = .false.   ! Write out sponge tuning values
+sponge_avg = .true.       ! Sponge tuning output averaged (T) or instantaneous (F)
+nrpf_sponge = 7               ! Number of records per sponge file
+output_period_sponge = 86400  ! Output period of the sponge tuning file (s)
+/
+
+&IMPLICIT_FS                                                 !implicit_fs_mod.F90
+!---------------------------
+! Without this group, fs_mode = 'split'. With fs_mode = 'implicit'
+! implicit (generalized-alpha) steps of the depth-integrated equations (two
+! sub-steps per baroclinic step by default) replace the split-explicit fast
+! loop (step2d); each solves a 2-D elliptic problem for the free-surface
+! increment (PCG with a multigrid preconditioner). ndtfast is then not used for
+! the barotropic mode. The values below are the defaults and the recommended
+! settings. Only these settings are listed; the solver and development settings
+! keep their defaults when omitted and are described in
+! docs/model_settings/runtime_settings.md (IMPLICIT_FS). See also
+! docs/model_settings/implicit_free_surface.md.
+!---------------------------
+fs_mode = 'split'                    ! 'split' (step2d fast loop) | 'implicit'
+fs_nsub = 2                          ! Implicit sub-steps of dt/fs_nsub per baroclinic step (1..4): more
+                                     ! accurate tides (phase error / ~4 with 2), one solve per sub-step
+fs_rho_inf = 0.5                     ! Spectral radius at infinite omega dt, 0 <= fs_rho_inf < 1: 0 damps
+                                     ! the fastest modes most (L-stable); 1 (Crank-Nicolson) is rejected
+fs_tol = 1.0e-8                      ! Relative residual of the elliptic solve (volume is exact regardless)
+fs_verbose = 0                       ! 1 FS_SOLVE line per step, FS_COST cost table at the end; 2 + FS_VOL
+                                     ! volume budget, FS_SRC source volumes (FS_SRC also with fs_mode = 'split')
+                                     ! and FS_WALL closed-face velocities
+/
+
+&NHMG_SETTINGS                                              !nhmg_settings_mod.F90
+!---------------------------
+! Without this group, nhmg = .false. The NHMG library is always
+! built; nhmg = .true. switches it on. WARNING: untested and unmaintained; may
+! break features such as exact restarts. Its solver settings are read from the
+! optional file nhmg_namelist (group &nhparam) in the run directory. Stops with
+! fs_mode = 'implicit' or mpi_masking. See docs/model_settings/runtime_settings.md.
+!---------------------------
+nhmg = .false.          ! Non-hydrostatic solver on (T) or off (F)
+/
+
+!================================================================================
+!                          BIOGEOCHEMISTRY AND CDR
+!================================================================================
+! MARBL needs a build made with make MARBL=yes
+!================================================================================
+&MARBL_BIOGEOCHEMISTRY_SETTINGS                                 !marbl_driver.F90
+!------------------------------
+use_marbl = .false.               ! Run MARBL (needs a build made with make MARBL=yes); nt_bgc must be its tracer count
+marbl_config_file = "marbl_in"  ! MARBL configuration file ("" runs MARBL with its default settings)
+marbl_tracers_to_write = ""     ! MARBL tracers to include in BGC output
+marbl_diagnostics_to_write = "" ! MARBL diagnostics to include in BGC output ("" writes all), e.g. "FG_CO2", "FG_ALT_CO2"
+marbl_timestep = 3600.0           ! Desired MARBL timestep (s); rounded to a whole multiple of dt (max 10800)
+use_constant_Fe = .false.         ! Hold MARBL's dissolved iron (Fe) at constant_Fe_value everywhere, overriding MARBL, transport and inputs
+constant_Fe_value = 3.0e-3        ! Fe imposed when use_constant_Fe (mmol/m^3, Fe's units; 1 nM = 1e-3)
+interp_bgc_frc = .false.          ! Interpolate forcing from coarser input grid if T
+use_xco2air_forcing = .true.      ! Read xco2_air and xco2_air_alt from the forcing files; if F, use xco2air_default
+xco2air_default = 284.7           ! Atmospheric xCO2 (ppm) when use_xco2air_forcing = F
+use_nox_forcing = .true.          ! Read nox (NOx deposition) from the forcing files; if F, none
+use_nhy_forcing = .true.          ! Read nhy (NHy deposition) from the forcing files; if F, none
+/
+
+&CDR_FRC_SETTINGS                                                    !cdr_frc.F90
+!----------------
+! Parameterized releases can target any tracer
+! (passive, CDR_LITE or BGC) and work with or without MARBL. Depth-profile
+! releases (upscaling) apply each column of cdr_trcflx_profile to the tracer
+! named in cdr_trc_name (columns for tracers the run lacks are skipped); files
+! without cdr_trc_name have two columns, ALK and DIC, which need MARBL. Use
+! cdr_relocate_to_wet_pts = .true. with depth profiles: child-boundary
+! profiles over land then go to the nearest wet parent point. 3D forcing
+! supplies ALK/DIC and needs MARBL.
+!----------------
+cdr_source = .false.             ! Apply CDR perturbation (T) or not (F)
+cdr_file = "cdr_release.nc"      ! File path to CDR perturbation
+cdr_ncdr_parm = 0                    ! Parameterized releases: number of releases
+cdr_nz_chd = 0                       ! Depth profiles: levels in the forcing file (0: take from its s_rho)
+cdr_forcing_type = ''                ! (required with cdr_source) 'parameterized' (Gaussian parameters), 'depth_profiles' or '3d' (fully 3D distribution)
+cdr_time_interpolation = .false.     ! Interpolate linearly between forcing records
+cdr_relocate_to_wet_pts = .false. ! Relocate CDR perturbation to sea if on land
+cdr_volume = .false.             ! Read in volume flux/tracer concentration
+/
+
+&CDR_LITE_SETTINGS                                                 !surf_flux.F90
+!--------------------------
+! Carbonate sensitivities (beta = dDIC/dCO2, eta = dDIC/dALK) for
+! the linearized air-sea CO2 flux of the CDR_LITE DIC tracers. If .true., they are
+! computed each step from the model's ALT_CO2 (no-CDR) surface state (needs
+! MARBL); if .false. (default), ddic_dco2/ddic_dalk are read from frcfiles.
+! The online option assumes ALT_CO2 sees the same atmosphere as DIC/ALK: with
+! use_xco2air_forcing, xco2_air_alt must equal xco2_air in the forcing files.
+! The surface-flux variables CDR_OAE_DIC<n>_flx and CDR_DOR_DIC<n>_flx in the
+! forcing files are optional: if absent, the tracer's surface flux is zero and
+! only the gas exchange (from ddic_dco2/ddic_dalk) acts.
+! cdr_carbonate_sensitivity_time_interpolation applies to ddic_dco2/ddic_dalk
+! read from frcfiles: if .true. (default), they are interpolated linearly in
+! time between the two bracketing records; if .false., each record is held
+! until the next one starts. It has no effect with the online option.
+! ddic_dco2 <= 0 marks a missing record (no gas exchange; the _cdrgas output
+! writes 0 where the carbonate solve failed). Next to it, 1/beta and eta/beta
+! are interpolated with 0 for the missing record, so the gas flux ramps
+! linearly to zero toward it.
+!--------------------------
+cdr_online_carbonate_sensitivity = .false.
+cdr_carbonate_sensitivity_time_interpolation = .true.
+/
+
+!================================================================================
+!                                   NESTING
+!================================================================================
+&EXTRACT_DATA_SETTINGS                                          !extract_data.F90
+!---------------------
+! Extraction is on when do_extract is T
+!---------------------
+! Up to 8 child domains: give extract_file, N_chd, theta_s_chd,
+! theta_b_chd, hc_chd and extract_root_name one entry per child, in the
+! same order (e.g. extract_file = "a.nc", "b.nc"; N_chd = 90, 50). A
+! single value sets child 1 only, as before; only child 1 has defaults for
+! theta_s_chd, theta_b_chd and hc_chd, so every other child needs its own
+! entry. All children share output_period_extract and nrpf_extract. With
+! parallel_io each child is written to <extract_root_name>_bry.<date>.nc,
+! so with several children each needs its own extract_root_name. Without
+! parallel_io the children share the per-rank _ext files, so each nesting
+! file needs its own variable prefix and all children the same N_chd.
+! A nesting file's variable prefix (roms-tools make_nesting_info prefix)
+! must not contain "_".
+!---------------------
+do_extract = .false.              ! Generate boundary files for nested domains
+output_period_extract = 0.0       ! (needed with do_extract) Output period of these files (s)
+nrpf_extract = 0                  ! (needed with do_extract) Number of time records per file
+extract_file = "sample_edata.nc"  ! File path(s) containing nesting info (set it with do_extract)
+N_chd = 0                         ! (required with do_extract) Number of vertical levels in nested domain(s)
+theta_s_chd = 5.0                 ! `theta_s` of nested domain(s)
+theta_b_chd = 2.0                 ! `theta_b` of nested domain(s)
+hc_chd = 250.0                    ! `hc` of nested domain(s)
+extract_root_name = ""            ! Output file root(s) (parallel_io; needed with several children)
+/
+
+&UPSCALE_SETTINGS                                             !upscale_output.F90
+!----------------
+! Needs MARBL tracers (ALK and DIC additionality) or CDR_LITE
+! tracers (their own boundary fluxes), or both
+!----------------
+do_upscale = .false.           ! Record CDR tracer fluxes through domain boundaries
+nrpf_upscale = 48                 ! Number of records per file
+output_period_upscale = 100       ! Output period (s)
+/
+
+!================================================================================
+!                                   OUTPUT
 !================================================================================
 &BASIC_OUTPUT_SETTINGS                                          !basic_output.F90
-!---------------------
-! Previously set in `ocean_vars.opt`
 !---------------------
 !
 ! INSTANTANEOUS OUTPUT (history files)
@@ -196,12 +459,10 @@ wrt_avg_Hbbl=.true.         ! Include `hbbl`
 !
 wrt_file_rst = .false.      ! Write restart files (containing full model state)
 monthly_restarts = .false.  ! Write restart files at start of calendar month
-output_period_rst = 2000    ! Period of restart output (s)
+output_period_rst = 100     ! Period of restart output (s)
 /
 
 &TS_OUTPUT_SETTINGS                                                  !tracers.F90
-!------------------------------
-! Previously set in tracers.opt
 !------------------------------
 wrt_temp = .false.          ! Include `temp` in history files
 wrt_salt = .false.          ! Include `salt` in history files
@@ -214,76 +475,39 @@ wrt_passive = .true.        ! Include the passive and CDR_LITE tracers in histor
 
 &FRC_OUTPUT_SETTINGS                                              !frc_output.F90
 !-------------------
-! Previously set in `frc_output.opt`
-!-------------------
 wrt_frc = .false.           ! Write model forcing to its own output file
 wrt_frc_avg = .false.       ! Forcing output averaged (T) or instantaneous (F)
-output_period_frc = 3600.       ! Averaging and output period of forcing output (s)
-nrpf_frc = 4                    ! Number of time records in forcing files
+output_period_frc = 0.          ! Averaging and output period of forcing output (s) (needed with wrt_frc)
+nrpf_frc = 0                    ! Number of time records in forcing files (needed with wrt_frc)
 /
 
-!================================================================================
-!                               NESTED SIMULATIONS
-!================================================================================
-&EXTRACT_DATA_SETTINGS                                          !extract_data.F90
-!---------------------
-! Previously set in `extract_data.opt`
-! Extraction is on when do_extract is T (no cpp key needed)
-!---------------------
-! Up to 8 child domains: give extract_file, N_chd, theta_s_chd,
-! theta_b_chd, hc_chd and extract_root_name one entry per child, in the
-! same order (e.g. extract_file = "a.nc", "b.nc"; N_chd = 90, 50). A
-! single value sets child 1 only, as before; only child 1 has defaults for
-! theta_s_chd, theta_b_chd and hc_chd, so every other child needs its own
-! entry. All children share output_period_extract and nrpf_extract. With
-! parallel_io each child is written to <extract_root_name>_bry.<date>.nc,
-! so with several children each needs its own extract_root_name. Without
-! parallel_io the children share the per-rank _ext files, so each nesting
-! file needs its own variable prefix and all children the same N_chd.
-! A nesting file's variable prefix (roms-tools make_nesting_info prefix)
-! must not contain "_".
-!---------------------
-do_extract = .false.              ! Generate boundary files for nested domains
-output_period_extract = 1800.0           ! Output period of these files (s)
-nrpf_extract = 48                 ! Number of time records per file
-extract_file = "sample_edata.nc"  ! File path(s) containing nesting info
-N_chd = 90                        ! Number of vertical levels in nested domain(s)
-theta_s_chd = 5.0                 ! `theta_s` of nested domain(s)
-theta_b_chd = 2.0                 ! `theta_b` of nested domain(s)
-hc_chd = 250.0                    ! `hc` of nested domain(s)
-extract_root_name = "child"       ! Output file root(s) (parallel_io)
-/
-
-&SPONGE_TUNE_SETTINGS                                            !sponge_tune.F90
-!--------------------
-! Previously set in `sponge_tune.opt`
-! Optional group
-!--------------------
-apply_sponge_tune = .false. ! Tune boundary "sponge" to match parent bry conditions (needs calc_pflx)
-sponge_timescale = 86400    ! Filtering time scale (s)
-wrt_sponge = .true.    ! Write out sponge tuning values
-sponge_avg = .true.       ! Sponge tuning output averaged (T) or instantaneous (F)
-nrpf_sponge = 7               ! Number of records per sponge file
-output_period_sponge = 86400  ! Output period of the sponge tuning file (s)
+&SURF_FLX_OUTPUT_SETTINGS                                          !surf_flux.F90
+!-----------------
+wrt_smflx = .false.        ! Output surface momentum flux
+wrt_stflx = .false.        ! Output surface tracer flux
+wrt_rstflx = .false.       ! Output surface restoring fluxes (shflx_rst, ssflx_rst, dicflx_rst, alkflx_rst; heat adds to shflx, the others are their tracer's whole flux)
+wrt_swflx = .false.        ! Output surface water flux (P-E)
+sflx_avg = .false.         ! Output average (T) or instantaneous (F) fields
+output_period_sflx = 120        ! Period of surface flux output (s)
+nrpf_sflx = 10                  ! Number of records per surface flux file
 /
 
 &CALC_PFLX_SETTINGS                                            !calc_pflx_mod.F90
 !---------------------
-! Previously set in `calc_pflx.opt`
-! calc_pflx = T requires pflx_timescale > 0 (no cpp key needed). Turn it on
+! calc_pflx = T requires pflx_timescale > 0. Turn it on
 ! only where it is used: in a parent whose children extract the pressure
 ! fluxes up/vp, and apply_sponge_tune; both stop if it is off.
 !---------------------
 calc_pflx = .false.    ! Enable baroclinic pressure flux calculation
-pflx_timescale = 86400      ! timescale for filtering pressure fluxes (s)
+pflx_timescale = 0.0        ! (needed with calc_pflx) timescale for filtering pressure fluxes (s), e.g. 86400
 /
 
-!================================================================================
-!                                OUTPUT ON Z LEVELS
-!================================================================================
-! Previously set in `zslice_output.opt`
-!================================================================================
 &ZSLICE_SETTINGS                                               !zslice_output.F90
+!----------------
+! With do_zslice, give ndep (up to 20) depths in vecdep, and with wrt_T_zslice
+! nt_zslice (up to 10) tracer indices in trc2zsc, e.g.
+! ndep = 2, vecdep = -2.0, -15.0, nt_zslice = 2, trc2zsc = 1, 2
+!----------------
 do_zslice = .false.   ! Output certain variables on regular z-levels
 zslice_avg = .false.  ! Averaged output (T) or instantaneous (F)
 wrt_T_zslice = .false.   ! Write tracers to z-level output
@@ -291,115 +515,76 @@ wrt_U_zslice = .false.   ! Write zonal velocity to z-level output
 wrt_V_zslice = .false.   ! Write meridional velocity to z-level output
 output_period_zslice = 1200  ! Period of z-level output (s)
 nrpf_zslice = 72             ! Number of records per file
-ndep = 2              ! Number of depth levels on which to write
-vecdep = -2.0, -15.0  ! Depths of levels on which to write
-nt_zslice = 2              ! Number of tracers to include
-trc2zsc = 1, 2        ! Indices of tracers to include
+ndep = 0              ! Number of depth levels on which to write
+vecdep = 0.0          ! Depths of levels on which to write
+nt_zslice = 0              ! Number of tracers to include
+trc2zsc = 0           ! Indices of tracers to include
 /
 
+&DIAGNOSTICS_SETTINGS                                            !diagnostics.F90
+!--------------------
+diag_avg = .false.          ! Output physics diags as avgs (T) or snapshots (F)
+diag_uv = .false.          ! Output momentum diagnostics
+diag_trc = .false.         ! Output tracer diagnostics
+output_period_diag = 0          ! Output period (s) (needed with diag_uv or diag_trc)
+nrpf_diag = 0                   ! Number of records per output file (needed with diag_uv or diag_trc)
+/
 
-!================================================================================
-!                              BIOGEOCHEMISTRY (BGC)
-!================================================================================
-! For MARBL (use_marbl = .true., in a build made with make MARBL=yes)
-!================================================================================
+&RANDOM_OUTPUT_SETTINGS                                        !random_output.F90
+!----------------------
+do_random = .false.        ! Output user-customized output fields
+output_period_random = 3600       ! Period of custom output (s)
+nrpf_random=10                    ! Number of records per output file
+/
+
+&PARTICLES_SETTINGS                                                !particles.F90
+floats = .false.         ! Release Lagrangian particles (T) or not (F)
+np=50                    ! Local number of particles
+extra_space_fac = 1.5    ! Buffer space to receive extra exchanged particles
+exchange_facx = 0.1      ! Maximum number of particles for transfer in N-S
+exchange_facy = 0.1      ! Maximum number of particles for transfer in E-W
+exchange_facc = 0.01     ! Maximum number of particles for transfer in corners
+output_period_particles = 400      ! Output period (s)
+nrpf_particles = 100               ! Number of records per file
+ppm3 = 1e-6              ! Target particles per cubic meter
+full_seed = .false.      ! T: seed at the constant density ppm3; F: np particles at random
+pmin = 200               ! Minimum of allocated space for particle array
+/
+
+&STDOUT_DIAG_SETTINGS                                               !diag_mod.F90
+!-----------------------------
+code_check_mode = .false.  ! diagnostics in stdout formatted for code testing
+/
+
 &BGC_SETTINGS                                                !bgc_shared_vars.F90
 !------------
-! Previously set in `bgc.opt`
+! BGC output of a MARBL run. The periods and record counts are needed with
+! the switch they follow.
 !------------
 wrt_bgc_his = .false.       ! Write instantaneous BGC tracers to output
-output_period_bgc_his = 100     ! Period of instantaneous BGC output (s)
-nrpf_bgc_his = 10               ! Number of time records per BGC output file
+output_period_bgc_his = 0       ! Period of instantaneous BGC output (s)
+nrpf_bgc_his = 0                ! Number of time records per BGC output file
 !
 wrt_bgc_avg = .false.       ! Write averaged BGC tracers to output
-output_period_bgc_avg = 100     ! Averaging and output period (s)
-nrpf_bgc_avg = 10               ! Number of time records per BGC average file
+output_period_bgc_avg = 0       ! Averaging and output period (s)
+nrpf_bgc_avg = 0                ! Number of time records per BGC average file
 !
 wrt_bgc_dia_his = .false.   ! Write instantaneous BGC diagnostics to output
-output_period_bgc_dia_his = 100 ! Period of diagnostics output (s)
-nrpf_bgc_dia_his = 10           ! Number of time records per BGC diagnostics file
+output_period_bgc_dia_his = 0   ! Period of diagnostics output (s)
+nrpf_bgc_dia_his = 0            ! Number of time records per BGC diagnostics file
 !
 wrt_bgc_dia_avg = .false.   ! Write averaged BGC diagnostics to output
-output_period_bgc_dia_avg = 100 ! Averaging and output period of diagnostics (s)
-nrpf_bgc_dia_avg = 10           ! Number of time records per BGC diagnostics file
-/
-
-&MARBL_BIOGEOCHEMISTRY_SETTINGS                                 !marbl_driver.F90
-!------------------------------
-! Previously set in `roms.in`
-!------------------------------
-use_marbl = .true.                ! Run MARBL (needs a build made with make MARBL=yes); nt_bgc must be its tracer count
-marbl_config_file = "marbl_in"  ! MARBL configuration file ("" runs MARBL with its default settings)
-marbl_tracers_to_write = ""     ! MARBL tracers to include in BGC output
-marbl_diagnostics_to_write = "FG_CO2", "FG_ALT_CO2" ! MARBL diagnostics to include in BGC output ("" writes all)
-marbl_timestep = 3600.0           ! Desired MARBL timestep (s); rounded to a whole multiple of dt (max 10800)
-use_constant_Fe = .false.         ! Hold MARBL's dissolved iron (Fe) at constant_Fe_value everywhere, overriding MARBL, transport and inputs
-constant_Fe_value = 3.0e-3        ! Fe imposed when use_constant_Fe (mmol/m^3, Fe's units; 1 nM = 1e-3)
-interp_bgc_frc = .false.          ! Interpolate forcing from coarser input grid if T
-use_xco2air_forcing = .true.      ! Read xco2_air and xco2_air_alt from the forcing files; if F, use xco2air_default
-xco2air_default = 284.7           ! Atmospheric xCO2 (ppm) when use_xco2air_forcing = F
-use_nox_forcing = .true.          ! Read nox (NOx deposition) from the forcing files; if F, none
-use_nhy_forcing = .true.          ! Read nhy (NHy deposition) from the forcing files; if F, none
-/
-
-!================================================================================
-!                    CARBON DIOXIDE REMOVAL FORCING & OUTPUT
-!================================================================================
-&CDR_FRC_SETTINGS                                                    !cdr_frc.F90
-!----------------
-! Previously set in `cdr_frc.opt`
-! Optional group. Parameterized releases can target any tracer
-! (passive, CDR_LITE or BGC) and work with or without MARBL. Depth-profile
-! releases (upscaling) apply each column of cdr_trcflx_profile to the tracer
-! named in cdr_trc_name (columns for tracers the run lacks are skipped); files
-! without cdr_trc_name have two columns, ALK and DIC, which need MARBL. Use
-! cdr_relocate_to_wet_pts = .true. with depth profiles: child-boundary
-! profiles over land then go to the nearest wet parent point. 3D forcing
-! supplies ALK/DIC and needs MARBL.
-!----------------
-cdr_source = .false.             ! Apply CDR perturbation (T) or not (F)
-cdr_file = "cdr_release.nc"      ! File path to CDR perturbation
-cdr_ncdr_parm = 1                    ! Parameterized releases: number of releases
-cdr_nz_chd = 0                       ! Depth profiles: levels in the forcing file (0: take from its s_rho)
-cdr_forcing_type = ''                ! Required with cdr_source: 'parameterized' (Gaussian parameters), 'depth_profiles' or '3d' (fully 3D distribution)
-cdr_time_interpolation = .false.     ! Interpolate linearly between forcing records
-cdr_relocate_to_wet_pts = .false. ! Relocate CDR perturbation to sea if on land
-cdr_volume = .false.             ! Read in volume flux/tracer concentration
+output_period_bgc_dia_avg = 0   ! Averaging and output period of diagnostics (s)
+nrpf_bgc_dia_avg = 0            ! Number of time records per BGC diagnostics file
 /
 
 &CDR_OUTPUT_SETTINGS                                              !cdr_output.F90
 !-------------------
-! Previously set in `cdr_output.opt`
-!-------------------
 do_cdr_output = .false.        ! Output CDR-relevant fields
-wrt_cdr_avg = .true.           ! Write averaged (T) or instantaneous (F) output
+wrt_cdr_avg = .false.          ! Write averaged (T) or instantaneous (F) output
 cdr_monthly_averages = .false. ! Write averaged outputs per calendar month
 output_period_cdr = 3600           ! Period of CDR-relevant output (s)
 nrpf_cdr = 4                       ! Time records per output file
-/
-
-&CDR_LITE_SETTINGS                                                 !surf_flux.F90
-!--------------------------
-! Optional. Carbonate sensitivities (beta = dDIC/dCO2, eta = dDIC/dALK) for
-! the linearized air-sea CO2 flux of the CDR_LITE DIC tracers. If .true., they are
-! computed each step from the model's ALT_CO2 (no-CDR) surface state (needs
-! MARBL); if .false. (default), ddic_dco2/ddic_dalk are read from frcfiles.
-! The online option assumes ALT_CO2 sees the same atmosphere as DIC/ALK: with
-! use_xco2air_forcing, xco2_air_alt must equal xco2_air in the forcing files.
-! The surface-flux variables CDR_OAE_DIC<n>_flx and CDR_DOR_DIC<n>_flx in the
-! forcing files are optional: if absent, the tracer's surface flux is zero and
-! only the gas exchange (from ddic_dco2/ddic_dalk) acts.
-! cdr_carbonate_sensitivity_time_interpolation applies to ddic_dco2/ddic_dalk
-! read from frcfiles: if .true. (default), they are interpolated linearly in
-! time between the two bracketing records; if .false., each record is held
-! until the next one starts. It has no effect with the online option.
-! ddic_dco2 <= 0 marks a missing record (no gas exchange; the _cdrgas output
-! writes 0 where the carbonate solve failed). Next to it, 1/beta and eta/beta
-! are interpolated with 0 for the missing record, so the gas flux ramps
-! linearly to zero toward it.
-!--------------------------
-cdr_online_carbonate_sensitivity = .false.
-cdr_carbonate_sensitivity_time_interpolation = .true.
 /
 
 &CDR_LITE_OUTPUT_SETTINGS                                    !cdr_lite_output.F90
@@ -409,14 +594,14 @@ cdr_carbonate_sensitivity_time_interpolation = .true.
 ! without MARBL. The *_source fields need cdr_source (CDR_FRC_SETTINGS).
 !--------------------------
 do_cdr_lite_output = .false.         ! Output CDR_LITE tracers
-wrt_cdr_lite_avg = .true.            ! Write averaged (T) or instantaneous (F)
+wrt_cdr_lite_avg = .false.           ! Write averaged (T) or instantaneous (F)
 cdr_lite_monthly_averages = .false.  ! Write averaged outputs per calendar month
 output_period_cdr_lite = 3600        ! Period of CDR_LITE tracer output (s)
 nrpf_cdr_lite = 4                    ! Time records per output file
-wrt_tracers = .true.                 ! Write CDR_LITE tracer concentrations
-wrt_vertical_integrals = .true.      ! Write int_z_* fields
-wrt_thickness_weighted = .true.      ! Write h* and h*_avg fields
-wrt_sources = .true.                 ! Write *_source fields (if cdr_source)
+wrt_tracers = .false.                ! Write CDR_LITE tracer concentrations
+wrt_vertical_integrals = .false.     ! Write int_z_* fields
+wrt_thickness_weighted = .false.     ! Write h* and h*_avg fields
+wrt_sources = .false.                ! Write *_source fields (if cdr_source)
 wrt_alk = .true.                     ! Write CDR_OAE_ALK and its variants
 wrt_dic = .true.                     ! Write CDR_OAE_DIC, CDR_DOR_DIC and variants
 wrt_gas_exchange = .false.           ! Write FG_CDR_*_DIC: air-sea CO2 flux into each CDR_LITE DIC tracer (mmol/m^2/s, + into ocean)
@@ -439,255 +624,8 @@ wrt_gas_exchange = .false.           ! Write FG_CDR_*_DIC: air-sea CO2 flux into
 ! CDR_LITE run forced by them sees the window-mean flux coefficients.
 !----------------------------
 do_cdr_gas_exch_output = .false.     ! Output CDR gas-exchange sensitivities
-wrt_cdr_gas_avg = .true.             ! Write averaged (T) or instantaneous (F)
+wrt_cdr_gas_avg = .false.            ! Write averaged (T) or instantaneous (F)
 cdr_gas_monthly_averages = .false.   ! Write averaged outputs per calendar month
-output_period_cdr_gas = 3600         ! Period of CDR gas-exchange output (s)
+output_period_cdr_gas = 3600        ! Period of CDR gas-exchange output (s)
 nrpf_cdr_gas = 4                     ! Time records per output file
-/
-
-&UPSCALE_SETTINGS                                             !upscale_output.F90
-!----------------
-! Previously set in `upscale_output.opt`
-! Optional group. Needs MARBL tracers (ALK and DIC additionality) or CDR_LITE
-! tracers (their own boundary fluxes), or both
-!----------------
-do_upscale = .false.           ! Record CDR tracer fluxes through domain boundaries
-nrpf_upscale = 48                 ! Number of records per file
-output_period_upscale = 100       ! Output period (s)
-/
-
-!================================================================================
-!                         OTHER MODEL PHYSICS SETTINGS
-!================================================================================
-! Previously set in `roms.in`
-!================================================================================
-&EOS_SETTINGS                                                        !eos_vars.F90
-!------------
-! Required group. rho0 has no default; Tcoef and T0 are needed with eos = 'linear',
-! and Scoef and S0 as well with salinity = .true. (PARAM_SETTINGS)
-!------------
-eos = 'nonlinear' ! equation of state: 'nonlinear' (Jackett and McDougall 1995, split form) or 'linear'
-rho0 = 1027.5     ! Boussinesq reference density (kg/m3)
-Tcoef = 0.2       ! Thermal expansion coefficient    (kg/m3/K)
-T0 = 1.0          ! Reference temperature            (*C)
-Scoef = 0.822     ! Saline contraction coefficient   (kg/m3/psu)
-S0 = 1.0          ! Reference salinity               (psu)
-/
-
-&GAMMA2_SETTINGS                                                     !scalars.F90
-!---------------
-gamma2 = 1.0 ! Slipperiness parameter (free-slip = +1, no-slip = -1)
-/
-
-&TRACER_DIFF2                                                        !scalars.F90
-!------------
-! Optional group; values beyond the number of tracers are ignored
-!------------
-tnu2=0.0 0.0 ! Horizontal Laplacian diffusion (m2/s) for each tracer; 0 for none
-/
-
-&BOTTOM_DRAG_SETTINGS                                                !scalars.F90
-!--------------------
-rdrg = 0.e-4   ! Linear bottom drag coefficient (m/s)
-rdrg2 = 1.0e-3 ! Quadratic bottom drag coefficient (dimensionless)
-zob = 1.e-2    ! Bottom roughness height (m)
-linear_drag = .false. ! T: linear drag rdrg only (no quadratic or log-layer drag)
-/
-
-&VERTICAL_MIXING_SETTINGS                                            !scalars.F90
-!------------------------
-akv_bak = 0.0        ! Background vertical viscosity (m2/s)
-akt_bak = 0.0 0.0    ! Background vertical diffusivity (m2/s) for each tracer; values beyond the number of tracers are ignored
-vmix_scheme = 'lmd'  ! 'lmd': Large et al. (1994); 'background': Akv, Akt = akv_bak, akt_bak; 'analytical': Akv, Akt from the case's ana_vmix.h
-lmd_kpp = .true.       ! T: with vmix_scheme = 'lmd', the KPP surface boundary layer
-lmd_bkpp = .true.      ! T: with vmix_scheme = 'lmd', the KPP bottom boundary layer
-lmd_nonlocal = .true.  ! T: with lmd_kpp, the nonlocal flux of the surface boundary layer
-lmd_rimix = .true.     ! T: with vmix_scheme = 'lmd', interior mixing by shear instability (gradient Richardson number)
-lmd_convec = .false.   ! T: with lmd_rimix, convective adjustment where the Richardson number is negative
-/
-
-&LATERAL_VISC_SETTINGS                                               !scalars.F90
-!---------------------
-! Optional group
-!---------------------
-visc2 = 0. ! Horizontal Laplacian kinematic viscosity (m2/s); 0 for none
-/
-
-&BOUNDARY_SETTINGS                                         !open_boundary_mod.F90
-!-----------------
-! Optional group; without it no direction is periodic and all four sides are open. A side
-! that is not open is closed (a wall). Sides in a periodic direction are never open.
-!-----------------
-ew_periodic = .false. ! The domain is periodic in the west-east direction
-ns_periodic = .false. ! The domain is periodic in the south-north direction
-obc_west  = .true. ! The sides that are open
-obc_east  = .true.
-obc_south = .true.
-obc_north = .true.
-obc_m2  = 'flather'  ! Scheme of zeta, ubar and vbar: 'flather', 'specified' or 'gradient'
-obc_m3  = 'orlanski' ! Scheme of u and v (and w): 'orlanski' or 'gradient'
-obc_t   = 'orlanski' ! Scheme of the tracers: 'orlanski' or 'gradient'
-obc_rad = 'oblique'  ! Phase speed of the orlanski scheme of u and v: 'oblique', 'normal' or 'npo'
-use_m3_boundary_data = .true. ! Relax u and v toward boundary data (with obc_m3 = 'orlanski')
-use_t_boundary_data  = .true. ! Relax the tracers toward boundary data (with obc_t = 'orlanski')
-ubind = 0.1 ! Open boundary binding velocity (m/s); used only with an open side, obc_m3 = 'orlanski'
-            ! and use_m3_boundary_data = T
-/
-
-&NUMERICS_SETTINGS                                     !numerics_settings_mod.F90
-!-----------------
-! Optional group; without it every key below keeps its default
-!-----------------
-adv_isoneutral = .false.        ! T: isoneutral biharmonic tracer hyperdiffusion, with 4th-order centred
-                                ! (not upstream) horizontal tracer advection in the corrector step
-upstream_ts_land_curv = .false. ! T: drop the curvature term of upstream tracer advection at faces whose
-                                ! stencil touches land (2nd-order centred there; ignored with adv_isoneutral)
-parabolic_splines = .false.     ! T: vertical tracer advection with parabolic splines instead of
-                                ! thickness-aware C4 (predictor) and U3 (corrector)
-uv_adv = .true.                 ! T: advection of momentum (with curvgrid in GRID_SETTINGS, also the
-                                ! curvilinear metric terms)
-uv_cor = .true.                 ! T: Coriolis force in the momentum equations
-/
-
-&V_SPONGE_SETTINGS                                                   !scalars.F90
-!-----------------
-! Optional group; without it, or with v_sponge = 0 and v_sponge_trc = 0, there is no sponge
-!-----------------
-v_sponge = 1.0 ! Maximum viscosity in sponge layer (m2/s)
-v_sponge_trc = -1.0 ! Maximum tracer diffusivity in sponge layer (m2/s); 0 for a sponge on currents only, negative for the same as v_sponge
-sponge_profile = 'linear' ! Profile of the sponge across its width: 'linear' or 'cosine'
-/
-
-!================================================================================
-!                               SURFACE RESTORING
-!================================================================================
-! Previously set in `roms.in`
-!================================================================================
-&SURFACE_RESTORING_SETTINGS                                        !surf_flux.F90
-!--------------------------
-! Optional group; without it no restoring term is on. Needs surf_frc_type = 'bulk'
-! (SURF_FRC_SETTINGS). A rate (a piston velocity) is required when its switch is T.
-!--------------------------
-restore_sss = .false.  ! Restore salinity toward sss if T (needs salinity = .true.)
-dSSSdt = 7.777         ! SSS restoring coefficient as piston velocity (cm/day)
-restore_sst = .false.  ! Restore temperature toward sst if T
-dSSTdt = 7.777         ! SST restoring coefficient as piston velocity (cm/day)
-restore_dic_alk = .false. ! Restore DIC and ALK toward sDIC and sALK if T (needs MARBL)
-dCdt = 7.777           ! DIC/ALK restoring coefficient as piston velocity (cm/day)
-/
-
-!================================================================================
-!                           OTHER OUTPUT CONTROLS
-!================================================================================
-&DIAGNOSTICS_SETTINGS                                            !diagnostics.F90
-!--------------------
-! Previously set in `diagnostics.opt`
-! Optional group
-!--------------------
-diag_avg = .false.          ! Output physics diags as avgs (T) or snapshots (F)
-diag_uv = .false.          ! Output momentum diagnostics
-diag_trc = .false.         ! Output tracer diagnostics
-output_period_diag = 3600       ! Output period (s)
-nrpf_diag = 4                   ! Number of records per output file
-/
-
-&STDOUT_DIAG_SETTINGS                                               !diag_mod.F90
-!-----------------------------
-! Previously set in `diag.opt`
-!-----------------------------
-code_check_mode = .false.  ! diagnostics in stdout formatted for code testing
-/
-
-
-&RANDOM_OUTPUT_SETTINGS                                        !random_output.F90
-!----------------------
-! Previously set in `random_output.opt`
-!----------------------
-do_random = .false.        ! Output user-customized output fields
-output_period_random = 3600       ! Period of custom output (s)
-nrpf_random=10                    ! Number of records per output file
-/
-
-&SURF_FLX_OUTPUT_SETTINGS                                          !surf_flux.F90
-!-----------------
-! Previously set in `surf_flx.opt`
-!-----------------
-wrt_smflx = .false.        ! Output surface momentum flux
-wrt_stflx = .false.        ! Output surface tracer flux
-wrt_rstflx = .false.       ! Output surface restoring fluxes (shflx_rst, ssflx_rst, dicflx_rst, alkflx_rst; heat adds to shflx, the others are their tracer's whole flux)
-wrt_swflx = .false.        ! Output surface water flux (P-E)
-sflx_avg = .false.         ! Output average (T) or instantaneous (F) fields
-output_period_sflx = 120        ! Period of surface flux output (s)
-nrpf_sflx = 10                  ! Number of records per surface flux file
-/
-
-!================================================================================
-!                            PIPE INPUT PARAMETERS
-!================================================================================
-! Formerly in `pipe_frc.opt`
-!================================================================================
-&PIPE_FRC_SETTINGS                                                  !pipe_frc.F90
-pipe_source = .false.     ! T if pipe inputs used, else F
-p_analytical = .false.    ! T if pipe inputs specified analytically
-npip = 1                  ! Number of pipe inputs
-/
-
-!================================================================================
-!                           LAGRANGIAN PARTICLES
-!================================================================================
-! Formerly in `particles.opt`
-!================================================================================
-&PARTICLES_SETTINGS                                                !particles.F90
-floats = .false.         ! Release Lagrangian particles (T) or not (F)
-np=50                    ! Local number of particles
-extra_space_fac = 1.5    ! Buffer space to receive extra exchanged particles
-exchange_facx = 0.1      ! Maximum number of particles for transfer in N-S
-exchange_facy = 0.1      ! Maximum number of particles for transfer in E-W
-exchange_facc = 0.01     ! Maximum number of particles for transfer in corners
-output_period_particles = 400      ! Output period (s)
-nrpf_particles = 100               ! Number of records per file
-ppm3 = 1e-6              ! Target particles per cubic meter
-full_seed = .false.      ! T: seed at the constant density ppm3; F: np particles at random
-pmin = 200               ! Minimum of allocated space for particle array
-/
-
-
-
-!================================================================================
-!                IMPLICIT FREE SURFACE (barotropic mode)
-!================================================================================
-! Optional group: if it is absent, fs_mode = 'split'. With fs_mode = 'implicit'
-! implicit (generalized-alpha) steps of the depth-integrated equations (two
-! sub-steps per baroclinic step by default) replace the split-explicit fast
-! loop (step2d); each solves a 2-D elliptic problem for the free-surface
-! increment (PCG with a multigrid preconditioner). ndtfast is then not used for
-! the barotropic mode. The values below are the defaults and the recommended
-! settings. Only these settings are listed; the solver and development settings
-! keep their defaults when omitted and are described in
-! docs/model_settings/runtime_settings.md (IMPLICIT_FS). See also
-! docs/model_settings/implicit_free_surface.md.
-!================================================================================
-&IMPLICIT_FS                                                 !implicit_fs_mod.F90
-fs_mode = 'split'                    ! 'split' (step2d fast loop) | 'implicit'
-fs_nsub = 2                          ! Implicit sub-steps of dt/fs_nsub per baroclinic step (1..4): more
-                                     ! accurate tides (phase error / ~4 with 2), one solve per sub-step
-fs_rho_inf = 0.5                     ! Spectral radius at infinite omega dt, 0 <= fs_rho_inf < 1: 0 damps
-                                     ! the fastest modes most (L-stable); 1 (Crank-Nicolson) is rejected
-fs_tol = 1.0e-8                      ! Relative residual of the elliptic solve (volume is exact regardless)
-fs_verbose = 0                       ! 1 FS_SOLVE line per step, FS_COST cost table at the end; 2 + FS_VOL
-                                     ! volume budget, FS_SRC source volumes (FS_SRC also with fs_mode = 'split')
-                                     ! and FS_WALL closed-face velocities
-/
-
-!================================================================================
-!                     NON-HYDROSTATIC SOLVER (NHMG)
-!================================================================================
-! Optional group: if it is absent, nhmg = .false. The NHMG library is always
-! built; nhmg = .true. switches it on. WARNING: untested and unmaintained; may
-! break features such as exact restarts. Its solver settings are read from the
-! optional file nhmg_namelist (group &nhparam) in the run directory. Stops with
-! fs_mode = 'implicit' or mpi_masking. See docs/model_settings/runtime_settings.md.
-!================================================================================
-&NHMG_SETTINGS                                              !nhmg_settings_mod.F90
-nhmg = .false.          ! Non-hydrostatic solver on (T) or off (F)
 /

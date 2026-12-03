@@ -2,7 +2,7 @@ module scalars
 
 #include "set_global_definitions.h"
 
-  use param, only: nt, nz, mynode
+  use param, only: nt, nz, mynode, nml_unset, nml_unset_int
   use open_boundary_mod, only: ew_periodic, ns_periodic
   implicit none
   character(len=7) :: module_name = "scalars"
@@ -69,8 +69,9 @@ module scalars
 ! levsfrc  Deepest and shallowest level to apply surface momentum
 ! levbfrc                                stress as as bodyforce.
 
-  real(kind=8) start_time, dt, dtfast, time_avg
-  real(kind=8) rdrg,rdrg2,Zob
+  real(kind=8) start_time, dtfast, time_avg
+  real(kind=8) :: dt = nml_unset                          ! TIME_STEPPING (required)
+  real(kind=8) :: rdrg = nml_unset, rdrg2 = nml_unset, Zob = nml_unset   ! BOTTOM_DRAG_SETTINGS (required)
   ! Wall slipperiness (GAMMA2_SETTINGS): +1 free slip, -1 no slip. Used
   ! unless both directions are periodic; the default applies without the group.
   real(kind=8) :: gamma2 = 1._8
@@ -123,8 +124,10 @@ module scalars
 
 
 
-  integer(kind=4) ntstart, ntimes, ndtfast, nfast, ninfo, &
-  &                                                barr_count(16)
+  integer(kind=4) ntstart, nfast, barr_count(16)
+  ! TIME_STEPPING: ntimes (required), ndtfast (required with the split free surface; see
+  ! read_namelists) and ninfo (default 1)
+  integer(kind=4) :: ntimes = nml_unset_int, ndtfast = nml_unset_int, ninfo = 1
   integer(kind=4) forw_start
 
 ! Physical constants:  Earth radius [m]; Aceleration of gravity
@@ -221,6 +224,11 @@ contains
     rewind(namelist_unit)
     read (unit=namelist_unit, nml=BOTTOM_DRAG_SETTINGS, iostat=ios, iomsg=msg)
     call check_required_nml(ios, msg, 'BOTTOM_DRAG_SETTINGS', module_name//'/'//sr_name)
+    if (ios == 0) then
+      call require_real('BOTTOM_DRAG_SETTINGS', 'rdrg', rdrg, module_name//'/'//sr_name)
+      call require_real('BOTTOM_DRAG_SETTINGS', 'rdrg2', rdrg2, module_name//'/'//sr_name)
+      call require_real('BOTTOM_DRAG_SETTINGS', 'zob', Zob, module_name//'/'//sr_name)
+    end if
 
     mpi_master_only write(*,'(7x,A,ES10.3,2x,A)') &
     &    'rdrg =', rdrg, &
@@ -322,6 +330,13 @@ contains
     read (unit=namelist_unit, nml=TIME_STEPPING, iostat=ios, iomsg=msg)
 
     call check_required_nml(ios, msg, 'TIME_STEPPING', module_name//'/'//sr_name)
+    if (ios == 0) then
+      call require_real('TIME_STEPPING', 'dt', dt, module_name//'/'//sr_name)
+      if (ntimes == nml_unset_int) call error_log%raise_global( &
+      &   context = module_name//'/'//sr_name, info='TIME_STEPPING ntimes is required (no default)')
+      ! ndtfast is required with the split free surface only: read_namelists checks it, and
+      ! sets dtfast, once IMPLICIT_FS has been read
+    end if
     mpi_master_only write(*, &
     &  '(5x,A,I10,3x,A/9x,A,F11.4,2x,A/4x,A,I10,3x,A/6x,A,I10,3x,2A)' &
     &    ) 'ntimes =',  ntimes, 'total number of 3D timesteps', &
@@ -330,7 +345,7 @@ contains
     &       'ninfo =',   ninfo, 'number of steps between runtime ', &
     &                                              'diagnostics'
 
-    dtfast = dt/dble(ndtfast)
+    if (ndtfast /= nml_unset_int .and. dt /= nml_unset) dtfast = dt/dble(ndtfast)
 !===============================================================================
 !v_sponge (optional group: v_sponge = 0, no sponge)
     v_sponge_trc = -1._8   ! negative (or absent): tracers get the same sponge as momentum
@@ -373,6 +388,15 @@ contains
 !===============================================================================
     close(namelist_unit)
   end subroutine read_nml_scalars
+
+  subroutine require_real(group, key, value, context)
+!     Stop if a required key is still the "not set" marker after its group was read
+    use error_handling_mod, only: error_log
+    character(len=*), intent(in) :: group, key, context
+    real(kind=8), intent(in) :: value
+    if (value == nml_unset) call error_log%raise_global( &
+    &   context = context, info=group//' '//key//' is required (no default)')
+  end subroutine require_real
 
   subroutine read_tracer_diff2(namelist_unit, tnu2_nt, ios, msg)
 !     Read tnu2 from the optional TRACER_DIFF2 group (absent: 0). The list

@@ -4,7 +4,7 @@ module eos_vars
 
 #include "set_global_definitions.h"
 
-  use param, only: lm, mm
+  use param, only: lm, mm, unset => nml_unset
   use scalars, only: rho0
   use numerics_settings_mod, only: eos, nonlin_eos
   implicit none
@@ -14,9 +14,6 @@ module eos_vars
 !
   real(kind=8) Tcoef, T0
   real(kind=8) Scoef, S0     ! used only with salinity (PARAM_SETTINGS)
-
-  ! "not set" marker of the EOS_SETTINGS keys that have no default
-  real(kind=8), parameter :: unset = -9.99e33_8
 
   ! EOS_SETTINGS (required): eos and nonlin_eos are declared in numerics_settings_mod,
   ! rho0 in scalars

@@ -131,6 +131,14 @@ STOPS = {
                                  ["EOS_SETTINGS Scoef is not set", "salinity = .true."]),
     "eos_group_missing": ("EOS_SETTINGS", None,
                           ["the EOS_SETTINGS section is required in the namelist file"]),
+    "required_dt_missing": ("TIME_STEPPING", None, ["TIME_STEPPING dt is required (no default)"]),
+    "required_ndtfast_missing": ("TIME_STEPPING", None,
+                                 ["TIME_STEPPING ndtfast is required (no default)"]),
+    "required_rdrg_missing": ("BOTTOM_DRAG_SETTINGS", None,
+                              ["BOTTOM_DRAG_SETTINGS rdrg is required (no default)"]),
+    "required_theta_b_missing": ("S_COORD", None, ["S_COORD theta_b is required (no default)"]),
+    "required_llm_missing": ("PARAM_SETTINGS", None,
+                             ["PARAM_SETTINGS LLm is required (no default)"]),
     "required_group_missing": ("BOTTOM_DRAG_SETTINGS", None,
                                ["the BOTTOM_DRAG_SETTINGS section is required in the namelist file"]),
     "restore_sss": ("SURFACE_RESTORING_SETTINGS", {"restore_sss": True},
@@ -210,6 +218,12 @@ STOPS = {
 RATE_LEFT_OUT = {
     "restoring_sst_rate_missing", "restoring_dic_alk_rate_missing", "restoring_sss_rate_missing",
 }
+# a required key (no default) is left out
+REQUIRED_KEY_LEFT_OUT = {
+    "required_dt_missing": "dt", "required_ndtfast_missing": "ndtfast",
+    "required_rdrg_missing": "rdrg", "required_theta_b_missing": "theta_b",
+    "required_llm_missing": "LLm",
+}
 REPLACED_GROUPS = {
     "reference_date_misspelled", "unknown_group", "retired_tides_group", "retired_lin_rho_eos_group",
     "retired_rho0_group", "retired_periodic_group", "retired_open_boundary_group",
@@ -228,6 +242,8 @@ def test_switch_stops(physics_conf, input_dir, tmp_path, case):
         rate = {"restore_sst": "dSSTdt", "restore_sss": "dSSSdt", "restore_dic_alk": "dCdt"}[next(iter(keys))]
         del nml[group][rate]
         nml[group].update(keys)
+    elif case in REQUIRED_KEY_LEFT_OUT:
+        del nml[group][REQUIRED_KEY_LEFT_OUT[case]]
     elif case == "eos_rho0_missing":
         del nml[group]["rho0"]
     elif case == "eos_linear_tcoef_missing":
@@ -411,7 +427,21 @@ def _required_groups_only(nml):
     nml["BOUNDARY_SETTINGS"] = dict(CLOSED_BOX)
 
 
+def _ndtfast_with_implicit_fs(nml):
+    # the implicit free surface does not use ndtfast
+    del nml["TIME_STEPPING"]["ndtfast"]
+    nml["IMPLICIT_FS"] = {"fs_mode": "implicit"}
+
+
+def _defaulted_time_stepping_and_name(nml):
+    # ninfo and output_root_name have defaults
+    del nml["TIME_STEPPING"]["ninfo"]
+    del nml["SIMULATION_NAME_SETTINGS"]["output_root_name"]
+
+
 NO_STOPS = {
+    "ndtfast_left_out_implicit_fs": _ndtfast_with_implicit_fs,
+    "ninfo_and_output_root_name_left_out": _defaulted_time_stepping_and_name,
     "required_groups_only": _required_groups_only,
     "parallel_io_left_out": _parallel_io_left_out,
     "mixing_groups_missing": _drop_mixing_groups,

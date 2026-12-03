@@ -31,9 +31,50 @@ _BASE_NAMELIST = nl.read(ROMS_ROOT / "src/namelist.nml")
 CLOSED_BOX = {"obc_west": False, "obc_east": False, "obc_south": False, "obc_north": False}
 
 
+# Template values before 0.17 that differ from the code defaults the template shows now
+_PRE_017_TEMPLATE_VALUES = {
+    "SIMULATION_NAME_SETTINGS": {"title": "roms_run"},
+    "BOUNDARY_SETTINGS": {"ubind": 0.1},
+    "SURF_FRC_SETTINGS": {"interp_bulk_frc": True, "interp_flux_frc": True},
+    "SURFACE_RESTORING_SETTINGS": {"dSSSdt": 7.777, "dSSTdt": 7.777, "dCdt": 7.777},
+    "RIVER_FRC_SETTINGS": {"nriv": 1},
+    "TIDAL_FRC_SETTINGS": {"ntides": 10},
+    "PIPE_FRC_SETTINGS": {"npip": 1},
+    "EOS_SETTINGS": {"Tcoef": 0.2, "T0": 1.0, "Scoef": 0.822, "S0": 1.0},
+    "V_SPONGE_SETTINGS": {"v_sponge": 1.0},
+    "SPONGE_TUNE_SETTINGS": {"wrt_sponge": True},
+    "EXTRACT_DATA_SETTINGS": {
+        "output_period_extract": 1800.0, "nrpf_extract": 48, "N_chd": 90,
+        "extract_root_name": "child",
+    },
+    "BASIC_OUTPUT_SETTINGS": {"output_period_rst": 2000},
+    "FRC_OUTPUT_SETTINGS": {"output_period_frc": 3600.0, "nrpf_frc": 4},
+    "DIAGNOSTICS_SETTINGS": {"output_period_diag": 3600, "nrpf_diag": 4},
+    "ZSLICE_SETTINGS": {"ndep": 2, "vecdep": [-2.0, -15.0], "nt_zslice": 2, "trc2zsc": [1, 2]},
+    "BGC_SETTINGS": {
+        "output_period_bgc_his": 100, "nrpf_bgc_his": 10,
+        "output_period_bgc_avg": 100, "nrpf_bgc_avg": 10,
+        "output_period_bgc_dia_his": 100, "nrpf_bgc_dia_his": 10,
+        "output_period_bgc_dia_avg": 100, "nrpf_bgc_dia_avg": 10,
+    },
+    "CDR_FRC_SETTINGS": {"cdr_ncdr_parm": 1},
+    "CDR_OUTPUT_SETTINGS": {"wrt_cdr_avg": True},
+    "CDR_LITE_OUTPUT_SETTINGS": {
+        "wrt_cdr_lite_avg": True, "wrt_tracers": True, "wrt_vertical_integrals": True,
+        "wrt_thickness_weighted": True, "wrt_sources": True,
+    },
+    "CDR_GAS_EXCH_OUTPUT_SETTINGS": {"wrt_cdr_gas_avg": True},
+}
+
+
 def create_test_namelist_dict(input_dir: Path) -> dict:
     """Return a fresh namelist dict pointed at the shared input directory."""
     this_nml = copy.deepcopy(_BASE_NAMELIST)
+    # Values of the template before 0.17 that the reference outputs were made with. The template
+    # now shows the code defaults, and the tests keep their namelists. (np_xi, np_eta, nt_bgc,
+    # frcfiles, use_marbl, marbl_diagnostics_to_write and pflx_timescale are set below.)
+    for group, pins in _PRE_017_TEMPLATE_VALUES.items():
+        this_nml[group].update(pins)
     this_nml["TIME_STEPPING"]["ntimes"] = 20
     this_nml["TIME_STEPPING"]["dt"] = 40
 
