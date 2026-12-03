@@ -657,8 +657,9 @@ fs_verbose = 0                       ! 1 FS_SOLVE line per step, FS_COST cost ta
 ! implicit part is handled by the vertical solve as for other tracers.
 ! posdef_limit_tracers (default scheme or HSIMT/MPDATA): keeps each cell
 !   non-negative, conserves exactly, does not bound from above. With TS_DIF2
-!   it also limits the lateral diffusion fluxes (e.g. the boundary sponge) of
-!   these tracers.
+!   (and not TS_DIF4) it also limits the lateral diffusion fluxes (e.g. the
+!   boundary sponge) of these tracers; with TS_DIF4 those are not limited and a
+!   startup warning says so.
 !================================================================================
 &TRACER_ADVECTION_SETTINGS                                     !tracer_adv_mod.F90
 mpdata_tracers = ' '            ! Tracers advected with MPDATA (horizontal + vertical)

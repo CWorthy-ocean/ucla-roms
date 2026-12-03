@@ -211,6 +211,16 @@ contains
             &mpdata_iters, ' antidiffusive pass(es)'
           endif
         endif
+        if (any(posdef_limit)) then
+#if defined TS_DIF2 && !defined TS_DIF4
+          write(*,'(3x,A)') 'posdef limiter: advection and lateral diffusion (TS_DIF2) fluxes'
+#elif defined TS_DIF2 || defined TS_DIF4
+          write(*,'(3x,A)') 'WARNING posdef limiter: advection fluxes only; the lateral '//&
+          &'diffusion (TS_DIF4) is not limited and can still make these tracers negative'
+#else
+          write(*,'(3x,A)') 'posdef limiter: advection fluxes (no lateral tracer diffusion)'
+#endif
+        endif
       endif
     endif
 
