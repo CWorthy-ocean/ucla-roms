@@ -1,0 +1,1 @@
+Corrected comments in ``src/namelist.nml`` and ``docs/model_settings/runtime_settings.md``: output periods are periods in seconds, not frequencies; ``Tcoef`` is in kg/m3/K; ``akv_bak`` and ``akt_bak`` are background values; ``cdr_ncdr_parm`` counts parameterized releases; stale CPP-key wording removed; ``full_seed`` (``PARTICLES_SETTINGS``) added to both.

@@ -58,14 +58,15 @@ contains
 
     integer(kind=4) ::  namelist_unit, ios
     character(len=20) :: sr_name = "read_nml_pflx"
+    character(len=512) :: msg = ""
     ! Read namelist
     call open_namelist_file(namelist_unit)
     rewind(namelist_unit)
-    read (unit=namelist_unit, nml=CALC_PFLX_SETTINGS, iostat=ios)
+    read (unit=namelist_unit, nml=CALC_PFLX_SETTINGS, iostat=ios, iomsg=msg)
     if (ios /= 0) then
       call error_log%raise_global(&
       &context=module_name//'/'//sr_name, info=&
-      &'could not read CALC_PFLX_SETTINGS section of namelist file'&
+      &'could not read CALC_PFLX_SETTINGS section of namelist file: '//trim(msg)&
       &)
     else
       if (calc_pflx .and. pflx_timescale <= 0) then  ! init_pflx divides by it
