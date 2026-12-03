@@ -25,11 +25,28 @@ contains
   end function write_dim_error_info
 
 
+  subroutine raise_file_error(context, info)
+    ! A PIO build reads one joined file on every rank, so a mismatch is the
+    ! same everywhere and is reported once; otherwise each rank checks its
+    ! own file.
+    use error_handling_mod, only: error_log
+    character(*), intent(in) :: context, info
+#ifdef PARALLEL_IO
+    call error_log%raise_global(context=context, info=info)
+#else
+    call error_log%raise_from_rank(context=context, info=info)
+#endif
+  end subroutine raise_file_error
+
+
   integer(kind=4) function checkdims(ncid, fname, max_rec)  ![
 
 ! Verify that all spatial dimensions in file with netCDF ID=ncid
 ! and file name=fname are consistent with the corresponding model
 ! dimensions and find the current size of unlimited dimension.
+! The expected sizes are those of the file being read (ds_xr etc. from
+! mpi_setup): the whole grid for a PIO build's joined file, this rank's
+! tile otherwise.
 !
 ! input: ncid      netCDF ID and file name of input netCDF file
 !        fname     [both arguments are assumed to be defined,
@@ -41,11 +58,10 @@ contains
 !         max_rec   current size of unlimited dimension
 !                   [=0, if there is no unlimited dimension].
 
-    use param, only: nz
     use netcdf, only:&
     &nf90_noerr, nf90_inquire,&
     &nf90_inquire_dimension, nf90_strerror
-    use dimensions, only: eta_rho, eta_v, xi_rho, xi_u
+    use dimensions, only: ds_xr, ds_xu, ds_yr, ds_yv, ds_zr, ds_zw
     use error_handling_mod, only: error_log
 
     implicit none
@@ -66,7 +82,6 @@ contains
     recdim=0      ! netCDF ID of unlimited dimension (if exists);
     max_rec=0     ! current size unlimited dimension (if exists).
 
-#ifndef PARALLEL_IO
     ierr=nf90_inquire(ncid, ndimensions = ndims)
 
 
@@ -82,61 +97,50 @@ contains
           ldim=lenstr(dname)
           if ( (ldim == 6 .and. dname(1:ldim) == 'xi_rho') .or.&
           &(ldim == 4 .and. dname(1:ldim) == 'xi_v' ) ) then
-            if (dsize/=xi_rho) then
+            if (dsize /= ds_xr) then
               error_info=write_dim_error_info(&
-              &dname(1:ldim), fname(1:lname), xi_rho, dsize)
-              call error_log%raise_from_rank(&
-              &context=fn_name,&
-              &info=error_info)
+              &dname(1:ldim), fname(1:lname), ds_xr, dsize)
+              call raise_file_error(context=fn_name, info=error_info)
               icount=icount+1
             endif
           elseif ( (ldim == 4 .and. dname(1:ldim) == 'xi_u'  ) .or.&
           &(ldim == 6 .and. dname(1:ldim) == 'xi_psi') ) then
-            if (dsize /= xi_u) then
+            if (dsize /= ds_xu) then
               error_info=write_dim_error_info(&
-              &dname(1:ldim), fname(1:lname), xi_u, dsize)
-              call error_log%raise_from_rank(&
-              &context=fn_name,&
-              &info=error_info)
+              &dname(1:ldim), fname(1:lname), ds_xu, dsize)
+              call raise_file_error(context=fn_name, info=error_info)
               icount=icount+1
             endif
           elseif ( (ldim == 7 .and. dname(1:ldim) == 'eta_rho') .or.&
           &(ldim == 5 .and. dname(1:ldim) == 'eta_u' ) ) then
-            if (dsize/=eta_rho) then
+            if (dsize /= ds_yr) then
               error_info=write_dim_error_info(&
-              &dname(1:ldim), fname(1:lname), eta_rho, dsize)
-              call error_log%raise_from_rank(&
-              &context=fn_name,&
-              &info=error_info)
+              &dname(1:ldim), fname(1:lname), ds_yr, dsize)
+              call raise_file_error(context=fn_name, info=error_info)
               icount=icount+1
             endif
           elseif ( (ldim == 5 .and. dname(1:ldim) == 'eta_v' ) .or.&
           &(ldim == 7 .and. dname(1:ldim) =='eta_psi') ) then
-            if (dsize /= eta_v) then
+            if (dsize /= ds_yv) then
               error_info=write_dim_error_info(&
-              &dname(1:ldim), fname(1:lname), eta_v, dsize)
-              call error_log%raise_from_rank(&
-              &context=fn_name,&
-              &info=error_info)
+              &dname(1:ldim), fname(1:lname), ds_yv, dsize)
+              call raise_file_error(context=fn_name, info=error_info)
               icount=icount+1
             endif
           elseif (ldim == 3 .and. dname(1:ldim) == 's_w') then
             chk_Cs_wr=chk_Cs_wr+1
-            if (dsize /= nz+1) then
+            if (dsize /= ds_zw) then
               error_info=write_dim_error_info(&
-              &dname(1:ldim), fname(1:lname), nz+1, dsize)
-              call error_log%raise_from_rank(&
-              &context=fn_name,&
-              &info=error_info)
+              &dname(1:ldim), fname(1:lname), ds_zw, dsize)
+              call raise_file_error(context=fn_name, info=error_info)
+              icount=icount+1
             endif
           elseif (ldim == 5 .and. dname(1:ldim) == 's_rho') then
             chk_Cs_wr=chk_Cs_wr+2
-            if (dsize /= nz) then
+            if (dsize /= ds_zr) then
               error_info=write_dim_error_info(&
-              &dname(1:ldim), fname(1:lname), nz, dsize)
-              call error_log%raise_from_rank(&
-              &context=fn_name,&
-              &info=error_info)
+              &dname(1:ldim), fname(1:lname), ds_zr, dsize)
+              call raise_file_error(context=fn_name, info=error_info)
               icount=icount+1
             endif
           elseif (id==recdim) then
@@ -168,16 +172,6 @@ contains
       icount=icount+check_scoord(ncid, fname, chk_Cs_wr)
     endif
 
-#else
-    ierr=nf90_inquire(ncid, ndimensions = ndims)
-    ierr=nf90_inquire(ncid,unlimiteddimid = recdim)
-    do id=1,ndims
-      ierr=nf90_inquire_dimension (ncid, id, dname, dsize)
-      if (id==recdim) then
-        max_rec=dsize
-      endif
-    enddo
-#endif
     checkdims=icount
 
   end function checkdims  !]
@@ -222,7 +216,6 @@ contains
     ierr=read_nc1dat(ncid, fname, 'hc', 1, tst_val)
     if (ierr == 0) then
       if (abs((hc-tst_val(1))/hc)>epsil) then
-        print *, hc,tst_val(1)
         write(error_info,*)&
         &'Mismatch in ''hc'': should be', hc, 'found',&
         &tst_val(1), 'in file ''', fname(1:lfile), '''.'
@@ -245,9 +238,7 @@ contains
           write(error_info,*)&
           &'Mismatch in ''Cs_w'' ',&
           &'values in file ''', fname(1:lfile), '''.'
-          call error_log%raise_from_rank(&
-          &context=fn_name,&
-          &info=error_info)
+          call raise_file_error(context=fn_name, info=error_info)
           icount=icount+1
         endif
       endif
@@ -265,9 +256,7 @@ contains
           write(error_info,*)&
           &'Mismatch in ''Cs_r'' ',&
           &'values in file ''', fname(1:lfile), '''.'
-          call error_log%raise_from_rank(&
-          &context=fn_name,&
-          &info=error_info)
+          call raise_file_error(context=fn_name, info=error_info)
           icount=icount+1
         endif
       endif
@@ -280,9 +269,7 @@ contains
           write(error_info,*)&
           &'Mismatch in ''theta_s'': should be',   theta_s,&
           &'found',tst_val(1),'in file ''', fname(1:lfile),'''.'
-          call error_log%raise_from_rank(&
-          &context=fn_name,&
-          &info=error_info)
+          call raise_file_error(context=fn_name, info=error_info)
         endif
       endif
       ierr=read_nc1dat(ncid, fname, 'theta_b', 1,  tst_val)
@@ -291,9 +278,7 @@ contains
           write(error_info,*)&
           &'Mismatch in ''theta_b'': should be',   theta_b, 'found',&
           &tst_val(1), 'in file ''', fname(1:lfile), '''.'
-          call error_log%raise_from_rank(&
-          &context=fn_name,&
-          &info=error_info)
+          call raise_file_error(context=fn_name, info=error_info)
 
         endif
       endif
@@ -442,9 +427,7 @@ contains
       &'Unexpected size of ''', vname(1:lvar),&
       &''' in file ''',  fname(1:lfile),  ''':', 'should be',&
       &nlen, 'but found', size
-      call error_log%raise_from_rank(&
-      &context=fn_name,&
-      &info=error_info)
+      call raise_file_error(context=fn_name, info=error_info)
       ierr=+1
 
     endif
