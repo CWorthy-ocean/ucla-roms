@@ -318,6 +318,8 @@ module sl_adv_mod
   ! other levels skip their swept arithmetic (their exchanges are still made, so every rank calls the same ones)
   logical, allocatable, dimension(:) :: sl_lact
   real(kind=8), allocatable, dimension(:,:,:) :: sl_actf
+  ! what the tile's own cells of sl_actf hold at each level (.true. = 1)
+  logical, allocatable, dimension(:) :: actf_on
   real(kind=8) :: sl_c2sw = 0._8
   integer(kind=4) :: sl_cfb_call = 0
   ! (sl_edge_fix = 1) the carry's cell-levels taken by the guard (T) and the smallest v1/Hz^n met (T) with its
@@ -401,8 +403,8 @@ module sl_adv_mod
   ! e^n + rho E; rho E (velocities, with halos)
   real(kind=8), allocatable, dimension(:,:,:) :: sl_ut, sl_vt, sl_ue, sl_ve, sl_uw, sl_vw, sl_ur, sl_vr
   ! per cell: the blended horizontal advective rate (ru units), the blended
-  ! and the stock transport divergences [m3/s]
-  real(kind=8), allocatable, dimension(:,:,:) :: sl_rhu, sl_rhv, sl_dvu, sl_dvv, sl_dsu, sl_dsv
+  ! transport divergence [m3/s]; per u cell the stock one too (sl_diag only)
+  real(kind=8), allocatable, dimension(:,:,:) :: sl_rhu, sl_rhv, sl_dvu, sl_dvv, sl_dsu
   ! the points' trajectory-Coriolis weights; the new carry (pg units); the
   ! Coriolis sweeps' work
   real(kind=8), allocatable, dimension(:,:,:) :: sl_wcu, sl_wcv, sl_eun, sl_evn, sl_zu, sl_zv, sl_r0u, sl_r0v
@@ -973,12 +975,18 @@ contains
     sl_anyhot = any(sl_levhot)
     if (.not. allocated(sl_lact)) then
       allocate(sl_lact(nz), sl_actf(GLOBAL_2D_ARRAY,nz)) ; sl_lact = .false. ; sl_actf = 0._8
+      allocate(actf_on(nz)) ; actf_on = .false.
     end if
     sl_lact = .false.
     if (sl_anyhot) then                      ! (O2) one exchange of the per-level hot flags
-      sl_actf = 0._8
+      ! sl_actf is written only where it changes. Its values are the tile's own cells, 1 or 0 by level (actf_on(k)
+      ! says which they hold), the exchanged halos, which the exchange below rewrites at every level, and the other
+      ! points, which nothing writes after the allocation's 0
       do k = 1, nz
-        if (lmx(2+nz+k) > 0.5_8) sl_actf(istr:iend,jstr:jend,k) = 1._8
+        if ((lmx(2+nz+k) > 0.5_8) .neqv. actf_on(k)) then
+          actf_on(k) = (lmx(2+nz+k) > 0.5_8)
+          sl_actf(istr:iend,jstr:jend,k) = merge(1._8, 0._8, actf_on(k))
+        end if
       end do
       call exchange_xxx(sl_actf)
       do k = 1, nz
@@ -1703,6 +1711,167 @@ contains
   end subroutine sl_sweep
 
 ! ----------------------------------------------------------------------
+  subroutine sl_sweep2(k, msub, vx, vy, q1, q2, Fsx1, Fsy1, Fsx2, Fsy2, istr, iend, jstr, jend, rtrc1, rtrc2, idle)
+    ! sl_sweep for two fields q1, q2 of level k, which share the face volumes, the level-n volumes and the sub-pass
+    ! count. Per pass: each field's concentrations by sl_sweep's own loop (the pseudo-volumes vs do not depend on
+    ! the field and are set by both loops), ONE exchange of (qs1, qs2, vs) in place of two of (qs, vs), vol and the
+    ! Lin-Rood coefficients once (lr_coef), and each field's fluxes (lr_fluxes) with its own river concentrations
+    ! (rtrc1, rtrc2). An idle rank sends the start values, as sl_sweep does
+    !DIR$ ATTRIBUTES NOINLINE :: sl_sweep2
+    use river_frc, only: river_source
+    use dimensions, only: nz
+    use grid, only: pm, pn
+    use roms_mpi, only: exchange_xxx
+    use swept_flux_mod, only: lr_coef, lr_fluxes
+    implicit none
+    integer(kind=4), intent(in) :: k, msub, istr, iend, jstr, jend, rtrc1, rtrc2
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(in) :: vx, vy, q1, q2
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: Fsx1, Fsy1, Fsx2, Fsy2
+    logical, intent(in) :: idle
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: vol, cc1, cc2, vxf, cxf, vyf, cyf, dnx, dny,&
+    &                                                      Fx, Fy, Fxi, Fyi, sx, sy, dx2, dy2, rcu1, rcv1, rcu2, rcv2
+    real(kind=8), allocatable, dimension(:,:), save :: qs1, qs2, vs
+    real(kind=8) :: fm
+    integer(kind=4) :: i, j, isub, ilo, ihi, jlo, jhi
+    call sl_ranges(istr, iend, jstr, jend, ilo, ihi, jlo, jhi)
+    if (.not. allocated(qs1)) then
+      allocate(qs1(istr-2:iend+2,jstr-2:jend+2), qs2(istr-2:iend+2,jstr-2:jend+2), vs(istr-2:iend+2,jstr-2:jend+2))
+      qs1 = 0._8 ; qs2 = 0._8 ; vs = 0._8
+    end if
+    if (idle) then
+      Fsx1 = 0._8 ; Fsy1 = 0._8 ; Fsx2 = 0._8 ; Fsy2 = 0._8
+      if (msub > 1) then
+        do j = jlo, jhi
+          do i = ilo, ihi
+            qs1(i,j) = q1(i,j) ; qs2(i,j) = q2(i,j) ; vs(i,j) = sl_hz0(i,j,k)
+          end do
+        end do
+      end if
+      do isub = 2, msub
+        call exchange_xxx(qs1, qs2, vs)
+      end do
+      return
+    end if
+    fm = 1._8/dble(msub)
+    do j = jlo, jhi
+      do i = ilo, ihi
+        qs1(i,j) = q1(i,j)
+        vs(i,j) = sl_hz0(i,j,k)
+        vol(i,j) = sl_hz0(i,j,k)/(pm(i,j)*pn(i,j))
+      end do
+    end do
+    do j = jlo, jhi
+      do i = ilo, ihi
+        qs2(i,j) = q2(i,j)
+      end do
+    end do
+    do j = jstr, jend
+      do i = istr, iend
+        cc1(i,j) = sl_hz0(i,j,k)*q1(i,j)
+      end do
+    end do
+    do j = jstr, jend
+      do i = istr, iend
+        cc2(i,j) = sl_hz0(i,j,k)*q2(i,j)
+      end do
+    end do
+    Fsx1 = 0._8 ; Fsy1 = 0._8 ; Fsx2 = 0._8 ; Fsy2 = 0._8
+    if (river_source) then
+      call sl_rivconc(rtrc1, q1, rcu1, rcv1, istr, iend, jstr, jend)
+      call sl_rivconc(rtrc2, q2, rcu2, rcv2, istr, iend, jstr, jend)
+    end if
+    do isub = 1, msub
+      if (isub > 1) then
+        ! pseudo-volumes and concentrations after the previous passes
+        ! (interior; the boundary rows keep the start values)
+        do j = jstr, jend
+          do i = istr, iend
+            vs(i,j) = sl_hz0(i,j,k) - dble(isub-1)*fm*pm(i,j)*pn(i,j)*(vx(i+1,j)-vx(i,j)+vy(i,j+1)-vy(i,j))
+            if (sl_keept(k)) then                ! (e) the floor: a drained cell keeps its concentration
+              if (vs(i,j) < sl_vfloor*sl_hz0(i,j,k)) then
+                vs(i,j) = sl_vfloor*sl_hz0(i,j,k)
+              else
+                qs1(i,j) = cc1(i,j)/vs(i,j)
+              end if
+            else
+              if (vs(i,j) > 0._8) qs1(i,j) = cc1(i,j)/vs(i,j)
+            end if
+          end do
+        end do
+        do j = jstr, jend                        ! the same loop for the second field (vs takes the same values)
+          do i = istr, iend
+            vs(i,j) = sl_hz0(i,j,k) - dble(isub-1)*fm*pm(i,j)*pn(i,j)*(vx(i+1,j)-vx(i,j)+vy(i,j+1)-vy(i,j))
+            if (sl_keept(k)) then
+              if (vs(i,j) < sl_vfloor*sl_hz0(i,j,k)) then
+                vs(i,j) = sl_vfloor*sl_hz0(i,j,k)
+              else
+                qs2(i,j) = cc2(i,j)/vs(i,j)
+              end if
+            else
+              if (vs(i,j) > 0._8) qs2(i,j) = cc2(i,j)/vs(i,j)
+            end if
+          end do
+        end do
+        call exchange_xxx(qs1, qs2, vs)
+        do j = jlo, jhi
+          do i = ilo, ihi
+            vol(i,j) = vs(i,j)/(pm(i,j)*pn(i,j))
+          end do
+        end do
+      end if
+      call lr_coef(vol, vx, vy, fm, vxf, cxf, vyf, cyf, dnx, dny, istr, iend, jstr, jend, ilo, ihi, jlo, jhi)
+      if (river_source) then
+        call lr_fluxes(qs1, vol, vxf, cxf, vyf, cyf, dnx, dny, Fx, Fy, Fxi, Fyi, sx, sy, dx2, dy2,&
+        &              istr, iend, jstr, jend, ilo, ihi, jlo, jhi, sl_rfu, rcu1, sl_rfv, rcv1)
+      else
+        call lr_fluxes(qs1, vol, vxf, cxf, vyf, cyf, dnx, dny, Fx, Fy, Fxi, Fyi, sx, sy, dx2, dy2,&
+        &              istr, iend, jstr, jend, ilo, ihi, jlo, jhi)
+      end if
+      do j = jstr, jend
+        do i = istr, iend+1
+          Fsx1(i,j) = Fsx1(i,j) + Fx(i,j)
+        end do
+      end do
+      do j = jstr, jend+1
+        do i = istr, iend
+          Fsy1(i,j) = Fsy1(i,j) + Fy(i,j)
+        end do
+      end do
+      if (isub < msub) then
+        do j = jstr, jend
+          do i = istr, iend
+            cc1(i,j) = cc1(i,j) - pm(i,j)*pn(i,j)*(Fx(i+1,j)-Fx(i,j)+Fy(i,j+1)-Fy(i,j))
+          end do
+        end do
+      end if
+      if (river_source) then
+        call lr_fluxes(qs2, vol, vxf, cxf, vyf, cyf, dnx, dny, Fx, Fy, Fxi, Fyi, sx, sy, dx2, dy2,&
+        &              istr, iend, jstr, jend, ilo, ihi, jlo, jhi, sl_rfu, rcu2, sl_rfv, rcv2)
+      else
+        call lr_fluxes(qs2, vol, vxf, cxf, vyf, cyf, dnx, dny, Fx, Fy, Fxi, Fyi, sx, sy, dx2, dy2,&
+        &              istr, iend, jstr, jend, ilo, ihi, jlo, jhi)
+      end if
+      do j = jstr, jend
+        do i = istr, iend+1
+          Fsx2(i,j) = Fsx2(i,j) + Fx(i,j)
+        end do
+      end do
+      do j = jstr, jend+1
+        do i = istr, iend
+          Fsy2(i,j) = Fsy2(i,j) + Fy(i,j)
+        end do
+      end do
+      if (isub < msub) then
+        do j = jstr, jend
+          do i = istr, iend
+            cc2(i,j) = cc2(i,j) - pm(i,j)*pn(i,j)*(Fx(i+1,j)-Fx(i,j)+Fy(i,j+1)-Fy(i,j))
+          end do
+        end do
+      end if
+    end do
+  end subroutine sl_sweep2
+
+! ----------------------------------------------------------------------
   subroutine sl_wave_incr(ua, va, e)
     ! e(:,:,:,itrc), itrc = 1..iTandS, interior cells: dt A(sl_tref; PF,
     ! W_PF), the advective-form change of the reference T, S by the
@@ -2156,7 +2325,9 @@ contains
     ! FE: on the hot faces the blend (1 - w) FX + w F_swept(t~)/dt; for T, S
     ! the horizontal part of the new carry Gd (the swept fluxes of e^n,
     ! weighted by w) into sl_gdn; with sl_diag the shadow tracer and the
-    ! budget of the changes
+    ! budget of the changes. For T and S the sweep of the departure field and the sweep of e^n are made in one call
+    ! of sl_sweep2 (the pass's coefficients once, one exchange a pass for the two fields)
+    !DIR$ ATTRIBUTES NOINLINE :: sl_hflux_k1
     use dimensions, only: nz, inode, jnode
     use param, only: np_xi, np_eta
     use scalars, only: dt, nstp
@@ -2167,7 +2338,7 @@ contains
     implicit none
     integer(kind=4), intent(in) :: k, itrc, istr, iend, jstr, jend
     real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: FX, FE
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: vx, vy, q, Fsx, Fsy, dfx, dfy
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: vx, vy, q, q2, Fsx, Fsy, Fsx2, Fsy2, dfx, dfy
     real(kind=8) :: w, a, sm
     integer(kind=4) :: i, j, n, ilo, ihi, jlo, jhi
     if (.not. sl_on) return
@@ -2197,10 +2368,20 @@ contains
           q(i,j) = q(i,j) + sl_nu*sl_en(i,j,k,itrc) + sl_rho*sl_et(i,j,k,itrc)
         end do
       end do
+      do j = jlo, jhi
+        do i = ilo, ihi
+          q2(i,j) = sl_en(i,j,k,itrc)
+        end do
+      end do
+      call reg_tic(rg_sl_sweep)
+      call sl_sweep2(k, sl_msubc(k), vx, vy, q, q2, Fsx, Fsy, Fsx2, Fsy2, istr, iend, jstr, jend, itrc, -1,&
+      &              .not. sl_lact(k))
+      call reg_toc(rg_sl_sweep)
+    else
+      call reg_tic(rg_sl_sweep)
+      call sl_sweep(k, sl_msubc(k), vx, vy, q, Fsx, Fsy, istr, iend, jstr, jend, itrc, idle=.not. sl_lact(k))
+      call reg_toc(rg_sl_sweep)
     end if
-    call reg_tic(rg_sl_sweep)
-    call sl_sweep(k, sl_msubc(k), vx, vy, q, Fsx, Fsy, istr, iend, jstr, jend, itrc, idle=.not. sl_lact(k))
-    call reg_toc(rg_sl_sweep)
     dfx = 0._8 ; dfy = 0._8
     do n = hu_off(k-1)+1, hu_off(k)
       i = hu_i(n) ; j = hu_j(n) ; w = sl_wu(i,j,k)
@@ -2216,22 +2397,14 @@ contains
     if (itrc <= iTandS) then
       ! the step's swept fluxes of e^n on the hot faces, weighted by w: the
       ! horizontal part of the next step's Gd (content per area)
-      do j = jlo, jhi
-        do i = ilo, ihi
-          q(i,j) = sl_en(i,j,k,itrc)
-        end do
-      end do
-      call reg_tic(rg_sl_sweep)
-      call sl_sweep(k, sl_msubc(k), vx, vy, q, Fsx, Fsy, istr, iend, jstr, jend, -1, idle=.not. sl_lact(k))
-      call reg_toc(rg_sl_sweep)
       do j = jstr, jend
         do i = istr, iend+1
-          dfx(i,j) = sl_wu(i,j,k)*Fsx(i,j)
+          dfx(i,j) = sl_wu(i,j,k)*Fsx2(i,j)
         end do
       end do
       do j = jstr, jend+1
         do i = istr, iend
-          dfy(i,j) = sl_wv(i,j,k)*Fsy(i,j)
+          dfy(i,j) = sl_wv(i,j,k)*Fsy2(i,j)
         end do
       end do
       do j = jstr, jend
@@ -2339,6 +2512,8 @@ contains
       &        ctr_swe(GLOBAL_2D_ARRAY,0:nz), ctr_swi(GLOBAL_2D_ARRAY,0:nz), ctr_du(GLOBAL_2D_ARRAY,nz),&
       &        ctr_dv(GLOBAL_2D_ARRAY,nz), ctr_dw(GLOBAL_2D_ARRAY,0:nz))
       ctr_du = 0._8 ; ctr_dv = 0._8 ; ctr_dw = 0._8
+      ctr_swe = 0._8 ; ctr_swi = 0._8        ! the scaling's omega leaves columns of them unwritten, which its
+      !                                        exchange then sends (sl_ctr_scale)
       if (sl_ctr_sc) then                    ! the scaling's face factors (sl_ctr 11's)
         allocate(ctr_shu(GLOBAL_2D_ARRAY), ctr_shv(GLOBAL_2D_ARRAY)) ; ctr_shu = 1._8 ; ctr_shv = 1._8
       end if
@@ -2349,36 +2524,52 @@ contains
 ! ----------------------------------------------------------------------
   subroutine sl_ctr_swap(stage)
     ! (sl_ctr /= 0) main, around step3d_t. 1 (just before it): dF = FlxU - ctr_fu, FlxV - ctr_fv, dW = (We +
-    ! Wi) - (ctr_we + ctr_wi); keep the final arrays; FlxU, FlxV, We, Wi := the kept ones; the SL_CTR
-    ! line. With sl_ctr 2 the kept arrays are first set to the final ones (dF = 0 exactly). 2 (just after it): the
-    ! final arrays back (bgc, the diagnostics and the next step read them)
+    ! Wi) - (ctr_we + ctr_wi); the SL_CTR line; then FlxU, FlxV, We, Wi take the kept arrays and ctr_su, ctr_sv,
+    ! ctr_swe, ctr_swi the final ones.
+    ! With sl_ctr 2 the kept arrays are first set to the final ones (dF = 0 exactly). 2 (just after it): the
+    ! final arrays back (bgc, the diagnostics and the next step read them).
+    ! The arrays change places (move_alloc), with no copy: all arrays of a kind have the same bounds
+    ! (GLOBAL_2D_ARRAY, nz or 0:nz) and none is a pointer target. After stage 1 ctr_fu, ctr_fv, ctr_we, ctr_wi hold
+    ! the old ctr_s* storage, and after stage 2 ctr_s* hold the kept arrays': nothing reads either before
+    ! sl_ctr_keep and the next stage 1 set them again
     !DIR$ ATTRIBUTES NOINLINE :: sl_ctr_swap
     use param, only: ieast, iwest, jnorth, jsouth, nsub_e, nsub_x
     use ocean_vars, only: flxu, flxv, we, wi
     implicit none
     integer(kind=4), intent(in) :: stage
     integer(kind=4), save :: tile = 0
+    real(kind=8), allocatable, dimension(:,:,:) :: tq
 # include "compute_tile_bounds.h"
     if (.not. sl_adv .or. sl_ctr == 0) return
     if (.not. allocated(ctr_fu)) return
     if (stage == 1) then
       if (sl_ctr_sc) c2_scl = [0._8, 0._8, 0._8, 1._8, 0._8, 0._8]   ! the scaling's counts (11)
-      ctr_su = FlxU ; ctr_sv = FlxV ; ctr_swe = We ; ctr_swi = Wi
       if (sl_ctr_sc) then
-        ! dF, then the scaling s (it may change the kept arrays and dF, and calls omega, after
-        ! which it puts the final FlxU, FlxV, We, Wi back), then dW from the final We, Wi (= ctr_swe, ctr_swi)
+        ! dF, then the scaling s (it may change the kept arrays and dF, and calls omega, which writes into
+        ! ctr_swe, ctr_swi's storage), then dW from the final We, Wi, which are still in place
         ! sl_ctr 11: the difference fluxes (sl_ctr_h, sl_ctr_v, ctr_pvd) then read the scaled dF, dW
         ctr_du = FlxU - ctr_fu ; ctr_dv = FlxV - ctr_fv
         call sl_ctr_scale(istr, iend, jstr, jend)
-        ctr_dw = (ctr_swe + ctr_swi) - (ctr_we + ctr_wi)
+        ctr_dw = (We + Wi) - (ctr_we + ctr_wi)
       else
         ctr_du = FlxU - ctr_fu ; ctr_dv = FlxV - ctr_fv ; ctr_dw = (We + Wi) - (ctr_we + ctr_wi)
       end if
       if (sl_ctr_cv < 1.d29) call sl_ctr_cvcap(istr, iend, jstr, jend)   ! dW capped, the excess to Wi
-      FlxU = ctr_fu ; FlxV = ctr_fv ; We = ctr_we ; Wi = ctr_wi
-      if (sl_dl(2)) call sl_ctr_stats(istr, iend, jstr, jend)   ! the SL_CTR line from level 2 on
+      ! the SL_CTR line from level 2 on; its sums read the ctr_* arrays only, so before the arrays change places
+      if (sl_dl(2)) call sl_ctr_stats(istr, iend, jstr, jend)
+      call move_alloc(ctr_su, tq) ; call move_alloc(FlxU, ctr_su)
+      call move_alloc(ctr_fu, FlxU) ; call move_alloc(tq, ctr_fu)
+      call move_alloc(ctr_sv, tq) ; call move_alloc(FlxV, ctr_sv)
+      call move_alloc(ctr_fv, FlxV) ; call move_alloc(tq, ctr_fv)
+      call move_alloc(ctr_swe, tq) ; call move_alloc(We, ctr_swe)
+      call move_alloc(ctr_we, We) ; call move_alloc(tq, ctr_we)
+      call move_alloc(ctr_swi, tq) ; call move_alloc(Wi, ctr_swi)
+      call move_alloc(ctr_wi, Wi) ; call move_alloc(tq, ctr_wi)
     else
-      FlxU = ctr_su ; FlxV = ctr_sv ; We = ctr_swe ; Wi = ctr_swi
+      call move_alloc(FlxU, tq) ; call move_alloc(ctr_su, FlxU) ; call move_alloc(tq, ctr_su)
+      call move_alloc(FlxV, tq) ; call move_alloc(ctr_sv, FlxV) ; call move_alloc(tq, ctr_sv)
+      call move_alloc(We, tq) ; call move_alloc(ctr_swe, We) ; call move_alloc(tq, ctr_swe)
+      call move_alloc(Wi, tq) ; call move_alloc(ctr_swi, Wi) ; call move_alloc(tq, ctr_swi)
       if (sl_ctr_sc .and. sl_dl(2)) call sl_ctr_sline   ! the SL_CTRS line (sl_ctr 11; level 2)
     end if
   end subroutine sl_ctr_swap
@@ -2435,16 +2626,18 @@ contains
 ! ----------------------------------------------------------------------
   subroutine sl_ctr_scale(istr, iend, jstr, jend)
     ! (sl_ctr 11; c2_scl is reset at sl_ctr_swap(1) and reduced in sl_ctr_sline)
-    ! sl_ctr_swap(1), after dF (ctr_du, ctr_dv) is formed and the
-    ! final arrays are kept (ctr_su, ctr_sv, ctr_swe, ctr_swi), before dW. Per face column a factor s in
+    ! sl_ctr_swap(1), after dF (ctr_du, ctr_dv) is formed, before dW; the final FlxU, FlxV, We, Wi are still in
+    ! place. Per face column a factor s in
     ! [0, 1] (all levels of a face): s = 0 on a wet face (umask, vmask) with a cell within sl_ctr_eb cells of an open
     ! physical edge (bre_edge's rule, imex_igw; sl_ctr_eb = 0: no band); elsewhere s = min(1, sl_ctr_ch / C), C the
     ! largest dt max(pm pn of the two cells) |dF| / min(Hz of the two cells) over the face's levels (Hz = Hz^n+1
-    ! here). s is exchanged (halos); on the whole arrays ctr_fu += (1 - s) dFu, dFu *= s (v likewise), which leaves
-    ! a face with s = 1 bit for bit. If any face has s < 1 (all ranks): FlxU, FlxV := the new kept arrays, omega,
-    ! and in the columns with a face s < 1 (touched;
-    ! whole arrays, halos included, as omega exchanged We, Wi) ctr_we, ctr_wi := omega's We, Wi;
-    ! then FlxU, FlxV, We, Wi := the final arrays again. Counts into c2_scl (interior faces once each)
+    ! here). s is exchanged (halos); in the face columns with s < 1 of the whole arrays ctr_fu += (1 - s) dFu,
+    ! dFu *= s (v likewise). If any face has s < 1 (all ranks): omega from the new kept arrays, only on the columns
+    ! with a face s < 1 (touched; omega_cols_tile), and in those columns
+    ! (whole arrays, halos included, as omega exchanges We, Wi) ctr_we, ctr_wi := omega's We, Wi.
+    ! For omega's call FlxU, FlxV change places with the kept arrays and We, Wi with ctr_swe, ctr_swi, whose
+    ! contents nothing needs here (sl_ctr_swap moves the final arrays into them afterwards); then they change back,
+    ! so the final arrays are never copied. Counts into c2_scl (interior faces once each)
     !DIR$ ATTRIBUTES NOINLINE :: sl_ctr_scale
     use dimensions, only: nz, inode, jnode
     use param, only: llm, mmm, iSW_corn, jSW_corn, ocean_grid_comm, np_xi, np_eta
@@ -2452,11 +2645,13 @@ contains
     use ocean_vars, only: hz, flxu, flxv, we, wi
     use grid, only: pm, pn, rmask, umask, vmask
     use roms_mpi, only: exchange_xxx
-    use omega_mod, only: omega
+    use omega_mod, only: omega_cols_tile
     use mpi_f08, only: mpi_allreduce, mpi_logical, mpi_lor
     implicit none
     integer(kind=4), intent(in) :: istr, iend, jstr, jend
     real(kind=8) :: c, cm, s, hm
+    real(kind=8), allocatable, dimension(:,:,:) :: tq
+    logical, allocatable, dimension(:,:), save :: tch
     integer(kind=4) :: i, j, k, ierr, i0, i1, j0, j1, ilast, jlast
     logical :: anyl, anyg, band, touch
     ctr_shu = 1._8 ; ctr_shv = 1._8
@@ -2522,15 +2717,43 @@ contains
     if (.not. anyg) return
     call exchange_xxx(ctr_shu, ctr_shv)
     c2_scl(6) = 1._8
-    do k = 1, nz
-      ctr_fu(:,:,k) = ctr_fu(:,:,k) + (1._8 - ctr_shu)*ctr_du(:,:,k)
-      ctr_du(:,:,k) = ctr_shu*ctr_du(:,:,k)
-      ctr_fv(:,:,k) = ctr_fv(:,:,k) + (1._8 - ctr_shv)*ctr_dv(:,:,k)
-      ctr_dv(:,:,k) = ctr_shv*ctr_dv(:,:,k)
-    end do
-    FlxU = ctr_fu ; FlxV = ctr_fv
-    call omega
     i0 = lbound(ctr_shu,1) ; i1 = ubound(ctr_shu,1) ; j0 = lbound(ctr_shu,2) ; j1 = ubound(ctr_shu,2)
+    do j = j0, j1                            ! (a face column with s = 1 would keep its values)
+      do i = i0, i1
+        if (ctr_shu(i,j) < 1._8) then
+          do k = 1, nz
+            ctr_fu(i,j,k) = ctr_fu(i,j,k) + (1._8 - ctr_shu(i,j))*ctr_du(i,j,k)
+            ctr_du(i,j,k) = ctr_shu(i,j)*ctr_du(i,j,k)
+          end do
+        end if
+        if (ctr_shv(i,j) < 1._8) then
+          do k = 1, nz
+            ctr_fv(i,j,k) = ctr_fv(i,j,k) + (1._8 - ctr_shv(i,j))*ctr_dv(i,j,k)
+            ctr_dv(i,j,k) = ctr_shv(i,j)*ctr_dv(i,j,k)
+          end do
+        end if
+      end do
+    end do
+    ! omega from the new kept transports, into ctr_swe, ctr_swi's storage: the four arrays change places
+    call move_alloc(FlxU, tq) ; call move_alloc(ctr_fu, FlxU) ; call move_alloc(tq, ctr_fu)
+    call move_alloc(FlxV, tq) ; call move_alloc(ctr_fv, FlxV) ; call move_alloc(tq, ctr_fv)
+    call move_alloc(We, tq) ; call move_alloc(ctr_swe, We) ; call move_alloc(tq, ctr_swe)
+    call move_alloc(Wi, tq) ; call move_alloc(ctr_swi, Wi) ; call move_alloc(tq, ctr_swi)
+    if (.not. allocated(tch)) allocate(tch(i0:i1,j0:j1))
+    do j = j0, j1                            ! the columns the loop below copies (its own flag)
+      do i = i0, i1
+        touch = ctr_shu(i,j) < 1._8 .or. ctr_shv(i,j) < 1._8
+        if (i < i1) touch = touch .or. ctr_shu(i+1,j) < 1._8
+        if (j < j1) touch = touch .or. ctr_shv(i,j+1) < 1._8
+        tch(i,j) = touch
+      end do
+    end do
+    call omega_cols_tile(istr, iend, jstr, jend, tch)
+    ! We, Wi are read only in the touched columns. One on the tile is computed; one in the first row beyond a
+    ! physical edge gets the tile's edge column by omega's boundary copy; one in the halo gets the neighbour's
+    ! values by omega's exchange (the neighbour has the same flags, as s is exchanged). No column of the second
+    ! row beyond a physical edge is touched: the faces set above are the tile's, and the exchange of s does not
+    ! fill that row
     do j = j0, j1
       do i = i0, i1
         touch = ctr_shu(i,j) < 1._8 .or. ctr_shv(i,j) < 1._8
@@ -2543,7 +2766,11 @@ contains
         end if
       end do
     end do
-    FlxU = ctr_su ; FlxV = ctr_sv ; We = ctr_swe ; Wi = ctr_swi
+    ! the final arrays back in place, untouched
+    call move_alloc(FlxU, tq) ; call move_alloc(ctr_fu, FlxU) ; call move_alloc(tq, ctr_fu)
+    call move_alloc(FlxV, tq) ; call move_alloc(ctr_fv, FlxV) ; call move_alloc(tq, ctr_fv)
+    call move_alloc(We, tq) ; call move_alloc(ctr_swe, We) ; call move_alloc(tq, ctr_swe)
+    call move_alloc(Wi, tq) ; call move_alloc(ctr_swi, Wi) ; call move_alloc(tq, ctr_swi)
   contains
     logical function ctr_edge(ii, jj)
       ! bre_edge's rule (imex_igw, bre_weights) with sl_ctr_eb cells: the column lies within sl_ctr_eb cells of an
@@ -3226,7 +3453,6 @@ contains
       end if
       if (dof) then
       call reg_tic(rg_sl_f4f)                ! factor loop, exchange, apply, census and lines
-      fct_rp = 0._8 ; fct_rm = 0._8
       if (d2) then
         ds = 0._8 ; dx = 0._8
       end if
@@ -3249,10 +3475,16 @@ contains
           end do
         end do
       end do
+      ! R+- := 0 where the loop leaves a cell (land, Ve <= 0), not over the whole arrays first: the loop visits
+      ! every interior cell; the halo towards a neighbour is set by the exchange below; the ghost cells at physical
+      ! edges keep the 0 of the allocation (nothing writes them)
       do k = 1, nz
         do j = jstr, jend
           do i = istr, iend
-            if (rmask(i,j) < 0.5_8) cycle
+            if (rmask(i,j) < 0.5_8) then
+              fct_rp(i,j,k) = 0._8 ; fct_rm(i,j,k) = 0._8
+              cycle
+            end if
             dtpp = dt*pm(i,j)*pn(i,j)
             ve = Hz(i,j,k)
             if (k < nz) ve = ve + dtpp*Wi(i,j,k)
@@ -3261,7 +3493,10 @@ contains
               fct_ve(i,j,k) = 0._8
               if (.not. (ve > 0._8)) ds(15) = ds(15) + 1._8
             end if
-            if (.not. (ve > 0._8)) cycle
+            if (.not. (ve > 0._8)) then
+              fct_rp(i,j,k) = 0._8 ; fct_rm(i,j,k) = 0._8
+              cycle
+            end if
             pin = max(0._8, fct_ax(i,j,k,itrc)) - min(0._8, fct_ax(i+1,j,k,itrc)) + max(0._8, fct_ay(i,j,k,itrc))&
             &   - min(0._8, fct_ay(i,j+1,k,itrc)) + max(0._8, fct_az(i,j,k-1,itrc)) - min(0._8, fct_az(i,j,k,itrc))
             pout = max(0._8, fct_ax(i+1,j,k,itrc)) - min(0._8, fct_ax(i,j,k,itrc)) + max(0._8, fct_ay(i,j+1,k,itrc))&
@@ -3649,13 +3884,20 @@ contains
     implicit none
     real(kind=8) :: gsh(2), lsh(2), lcz(1), gcz(1), gspk(4), gv1(3)
     real(kind=8), allocatable :: gb(:,:), lc(:), gc(:), lmn(:), gmn(:), lmxx(:), gmxx(:)
+    real(kind=8), allocatable :: tq3(:,:,:), tq4(:,:,:,:)
     integer(kind=4) :: ierr, ip, jp, itrc, i, j, k
     integer(kind=4), save :: tile = 0
     character(len=32) :: fmt
 # include "compute_tile_bounds.h"
-    if (sl_on) sl_gd = sl_gdn
+    ! the new carry and the state change places (move_alloc), with no copy. The next step sets sl_gdn before it
+    ! reads it (per level and tracer the whole plane to 0, or the interior, which is all that is read of either
+    ! array; sl_hflux_k1) and zeroes sl_eun, sl_evn whole (sl_uv_prep_tile)
+    if (sl_on) then
+      call move_alloc(sl_gd, tq4) ; call move_alloc(sl_gdn, sl_gd) ; call move_alloc(tq4, sl_gdn)
+    end if
     if (sl_on .and. allocated(sl_eun)) then   ! the new momentum carry
-      sl_eu = sl_eun ; sl_ev = sl_evn
+      call move_alloc(sl_eu, tq3) ; call move_alloc(sl_eun, sl_eu) ; call move_alloc(tq3, sl_eun)
+      call move_alloc(sl_ev, tq3) ; call move_alloc(sl_evn, sl_ev) ; call move_alloc(tq3, sl_evn)
     end if
     sl_hotprev = sl_anyhot
     if (sl_edge_fix == 1 .and. sl_dl(2)) call edge_line   ! (from level 2 on)
@@ -3771,7 +4013,7 @@ contains
     allocate(sl_ut(GLOBAL_2D_ARRAY,nz), sl_vt(GLOBAL_2D_ARRAY,nz), sl_ue(GLOBAL_2D_ARRAY,nz), sl_ve(GLOBAL_2D_ARRAY,nz))
     allocate(sl_uw(GLOBAL_2D_ARRAY,nz), sl_vw(GLOBAL_2D_ARRAY,nz), sl_ur(GLOBAL_2D_ARRAY,nz), sl_vr(GLOBAL_2D_ARRAY,nz))
     allocate(sl_rhu(GLOBAL_2D_ARRAY,nz), sl_rhv(GLOBAL_2D_ARRAY,nz), sl_dvu(GLOBAL_2D_ARRAY,nz), sl_dvv(GLOBAL_2D_ARRAY,nz))
-    allocate(sl_dsu(GLOBAL_2D_ARRAY,nz), sl_dsv(GLOBAL_2D_ARRAY,nz))
+    allocate(sl_dsu(GLOBAL_2D_ARRAY,nz))
     allocate(sl_wcu(GLOBAL_2D_ARRAY,nz), sl_wcv(GLOBAL_2D_ARRAY,nz), sl_eun(GLOBAL_2D_ARRAY,nz), sl_evn(GLOBAL_2D_ARRAY,nz))
     allocate(sl_zu(GLOBAL_2D_ARRAY,nz), sl_zv(GLOBAL_2D_ARRAY,nz), sl_r0u(GLOBAL_2D_ARRAY,nz), sl_r0v(GLOBAL_2D_ARRAY,nz))
     allocate(sl_dfu(GLOBAL_2D_ARRAY), sl_dfv(GLOBAL_2D_ARRAY))
@@ -3780,7 +4022,7 @@ contains
     mwux = 0._8 ; mwuy = 0._8 ; mwvx = 0._8 ; mwvy = 0._8
     mvux = 0._8 ; mvuy = 0._8 ; mvvx = 0._8 ; mvvy = 0._8 ; mvolu = 1._8 ; mvolv = 1._8
     sl_ut = 0._8 ; sl_vt = 0._8 ; sl_ue = 0._8 ; sl_ve = 0._8 ; sl_uw = 0._8 ; sl_vw = 0._8 ; sl_ur = 0._8 ; sl_vr = 0._8
-    sl_rhu = 0._8 ; sl_rhv = 0._8 ; sl_dvu = 0._8 ; sl_dvv = 0._8 ; sl_dsu = 0._8 ; sl_dsv = 0._8
+    sl_rhu = 0._8 ; sl_rhv = 0._8 ; sl_dvu = 0._8 ; sl_dvv = 0._8 ; sl_dsu = 0._8
     sl_wcu = 0._8 ; sl_wcv = 0._8 ; sl_eun = 0._8 ; sl_evn = 0._8 ; sl_zu = 0._8 ; sl_zv = 0._8
     sl_r0u = 0._8 ; sl_r0v = 0._8 ; sl_dfu = 0._8 ; sl_dfv = 0._8
     sl_levhm = .false. ; sl_msubm = 1
@@ -3829,6 +4071,75 @@ contains
       gu%on = NORTHERN_EDGE ; gv%on = NORTHERN_EDGE
     endif
   end subroutine sl_malloc
+
+! ----------------------------------------------------------------------
+  subroutine ring_set(q, s, g, mk)
+    ! one level of a momentum array: q := s (times the mask mk, if given) at the points of the array outside the
+    ! cells g%i0..g%i1 x g%j0..g%j1. For a level whose cells the caller's loop sets itself: with this before the
+    ! loop, the level is as after "q = s" over the whole array followed by the loop
+    use param, only: lm, mm
+    implicit none
+    real(kind=8), dimension(GLOBAL_2D_ARRAY), intent(inout) :: q
+    real(kind=8), dimension(GLOBAL_2D_ARRAY), intent(in) :: s
+    type(mgrid_t), intent(in) :: g
+    real(kind=8), dimension(GLOBAL_2D_ARRAY), intent(in), optional :: mk
+    integer(kind=4) :: i, j
+    if (present(mk)) then
+      do j = lbound(q,2), ubound(q,2)
+        if (j < g%j0 .or. j > g%j1) then
+          do i = lbound(q,1), ubound(q,1)
+            q(i,j) = s(i,j)*mk(i,j)
+          end do
+        else
+          do i = lbound(q,1), g%i0-1
+            q(i,j) = s(i,j)*mk(i,j)
+          end do
+          do i = g%i1+1, ubound(q,1)
+            q(i,j) = s(i,j)*mk(i,j)
+          end do
+        end if
+      end do
+    else
+      do j = lbound(q,2), ubound(q,2)
+        if (j < g%j0 .or. j > g%j1) then
+          do i = lbound(q,1), ubound(q,1)
+            q(i,j) = s(i,j)
+          end do
+        else
+          do i = lbound(q,1), g%i0-1
+            q(i,j) = s(i,j)
+          end do
+          do i = g%i1+1, ubound(q,1)
+            q(i,j) = s(i,j)
+          end do
+        end if
+      end do
+    end if
+  end subroutine ring_set
+
+! ----------------------------------------------------------------------
+  subroutine ring_zero(q, g)
+    ! ring_set with 0 for s
+    use param, only: lm, mm
+    implicit none
+    real(kind=8), dimension(GLOBAL_2D_ARRAY), intent(inout) :: q
+    type(mgrid_t), intent(in) :: g
+    integer(kind=4) :: i, j
+    do j = lbound(q,2), ubound(q,2)
+      if (j < g%j0 .or. j > g%j1) then
+        do i = lbound(q,1), ubound(q,1)
+          q(i,j) = 0._8
+        end do
+      else
+        do i = lbound(q,1), g%i0-1
+          q(i,j) = 0._8
+        end do
+        do i = g%i1+1, ubound(q,1)
+          q(i,j) = 0._8
+        end do
+      end if
+    end do
+  end subroutine ring_zero
 
 ! ----------------------------------------------------------------------
   subroutine msweep_x(s, F, vxf, cxf, dx2, mx, g, j0, j1, istr, iend, jstr, jend)
@@ -3943,19 +4254,17 @@ contains
   end subroutine msweep_y
 
 ! ----------------------------------------------------------------------
-  subroutine mlr_pass(qs, vol, vx, vy, fm, mx, my, mc, Fx, Fy, g, istr, iend, jstr, jend)
-    ! one Lin-Rood pass on a grid g (swept_flux_mod's lr_coef + lr_fluxes
-    ! with the grid's ranges and masks; no river faces): the outer swept
-    ! fluxes Fx (x-faces g%i0..g%i1+1 of rows g%j0..g%j1) and Fy (y-faces
-    ! g%j0..g%j1+1 of columns g%i0..g%i1) of qs with the face volumes fm*vx,
-    ! fm*vy in the cell volumes vol (valid on the grid's halo)
+  subroutine mlr_coef(vol, vx, vy, fm, vxf, cxf, vyf, cyf, dnx, dny, g, istr, iend, jstr, jend)
+    ! one Lin-Rood pass on a grid g, the part that does not read the field (swept_flux_mod's lr_coef with the
+    ! grid's ranges): the pass's face volumes fm*vx, fm*vy and Courant numbers, and the cell volumes after the y
+    ! and the x pass, from the cell volumes vol (valid on the grid's halo). Two fields that share the volumes
+    ! share these
     implicit none
     type(mgrid_t), intent(in) :: g
     integer(kind=4), intent(in) :: istr, iend, jstr, jend
     real(kind=8), intent(in) :: fm
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(in) :: qs, vol, vx, vy, mx, my, mc
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: Fx, Fy
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: vxf, cxf, vyf, cyf, dnx, dny, Fxi, Fyi, sx, sy, dx2, dy2
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(in) :: vol, vx, vy
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: vxf, cxf, vyf, cyf, dnx, dny
     real(kind=8) :: vv
     integer(kind=4) :: ii, jj
     do jj = g%jlo, g%jhi
@@ -3994,6 +4303,21 @@ contains
         dnx(ii,jj) = vol(ii,jj) - fm*(vx(ii+1,jj)-vx(ii,jj))
       end do
     end do
+  end subroutine mlr_coef
+
+! ----------------------------------------------------------------------
+  subroutine mlr_flux(qs, vol, vxf, cxf, vyf, cyf, dnx, dny, mx, my, mc, Fx, Fy, g, istr, iend, jstr, jend)
+    ! one Lin-Rood pass on a grid g, the part that reads the field qs (swept_flux_mod's lr_fluxes with the grid's
+    ! ranges and masks; no river faces), with mlr_coef's arrays: the inner fluxes, the half-updated values and the
+    ! outer swept fluxes Fx (x-faces g%i0..g%i1+1 of rows g%j0..g%j1) and Fy (y-faces g%j0..g%j1+1 of columns
+    ! g%i0..g%i1) of qs
+    implicit none
+    type(mgrid_t), intent(in) :: g
+    integer(kind=4), intent(in) :: istr, iend, jstr, jend
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(in) :: qs, vol, vxf, cxf, vyf, cyf, dnx, dny, mx, my, mc
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: Fx, Fy
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: Fxi, Fyi, sx, sy, dx2, dy2
+    integer(kind=4) :: ii, jj
     call msweep_y(qs, Fyi, vyf, cyf, dy2, my, g, g%ilo, g%ihi, istr, iend, jstr, jend)
     call msweep_x(qs, Fxi, vxf, cxf, dx2, mx, g, g%jlo, g%jhi, istr, iend, jstr, jend)
     do jj = g%j0, g%j1
@@ -4016,64 +4340,73 @@ contains
     end do
     call msweep_x(sx, Fx, vxf, cxf, dx2, mx, g, g%j0, g%j1, istr, iend, jstr, jend)
     call msweep_y(sy, Fy, vyf, cyf, dy2, my, g, g%i0, g%i1, istr, iend, jstr, jend)
-  end subroutine mlr_pass
+  end subroutine mlr_flux
 
 ! ----------------------------------------------------------------------
-  subroutine msweep(msub, g, vol0, vx, vy, q, mx, my, mc, Fsx, Fsy, istr, iend, jstr, jend, idle, floor)
-    ! as sl_sweep on a grid g: the swept fluxes (volume x value over the
-    ! step) of q (valid on the grid's halo) as msub Lin-Rood passes of the
+  subroutine msweep2(msub, g, vol0, vx, vy, q1, q2, mx, my, mc, Fsx1, Fsy1, Fsx2, Fsy2, istr, iend, jstr, jend, idle, fl)
+    ! as sl_sweep2 on a grid g: the swept fluxes (volume x value over the
+    ! step) of two fields q1, q2 (valid on the grid's halo), which share the cell volumes, the face volumes, the
+    ! masks and the sub-pass count, as msub Lin-Rood passes of the
     ! face volumes vx/msub, vy/msub in the cell volumes vol0, each pass from
     ! the previous one's pseudo-densities (exchanged; msub is the same on
-    ! all ranks); summed over the passes
+    ! all ranks); summed over the passes. Per pass: each field's pseudo-densities by its own loop (the
+    ! pseudo-volumes vs do not depend on the field and are set by both loops), ONE exchange of (qs1, qs2, vs), the
+    ! Lin-Rood coefficients once (mlr_coef) and each field's fluxes (mlr_flux)
+    !DIR$ ATTRIBUTES NOINLINE :: msweep2
     use roms_mpi, only: exchange_xxx
     use param, only: lm, mm
     implicit none
     type(mgrid_t), intent(in) :: g
     integer(kind=4), intent(in) :: msub, istr, iend, jstr, jend
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(in) :: vol0, vx, vy, q, mx, my, mc
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: Fsx, Fsy
-    logical, intent(in), optional :: idle  ! (O2) no hot face here or next door: only the passes' exchanges
-    logical, intent(in), optional :: floor ! (e) a level with a kept face: pass volumes floored at sl_vfloor
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: cc, Fx, Fy
-    logical :: fl
-    real(kind=8), allocatable, dimension(:,:), save :: qs, vs
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(in) :: vol0, vx, vy, q1, q2, mx, my, mc
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(inout) :: Fsx1, Fsy1, Fsx2, Fsy2
+    logical, intent(in) :: idle            ! (O2) no hot face here or next door: only the passes' exchanges
+    logical, intent(in) :: fl              ! (e) a level with a kept face: pass volumes floored at sl_vfloor
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: cc1, cc2, Fx, Fy, vxf, cxf, vyf, cyf, dnx, dny
+    real(kind=8), allocatable, dimension(:,:), save :: qs1, qs2, vs
     real(kind=8) :: fm
     integer(kind=4) :: i, j, isub
-    if (.not. allocated(qs)) then
-      allocate(qs(GLOBAL_2D_ARRAY), vs(GLOBAL_2D_ARRAY))
-      qs = 0._8 ; vs = 0._8
+    if (.not. allocated(qs1)) then
+      allocate(qs1(GLOBAL_2D_ARRAY), qs2(GLOBAL_2D_ARRAY), vs(GLOBAL_2D_ARRAY))
+      qs1 = 0._8 ; qs2 = 0._8 ; vs = 0._8
     end if
-    if (present(idle)) then
-      if (idle) then                         ! the neighbours read halos of start values from here (finite, and
-        !                                      the same whatever the run's history: a restart repeats them)
-        Fsx = 0._8 ; Fsy = 0._8
-        if (msub > 1) then
-          do j = g%jlo, g%jhi
-            do i = g%ilo, g%ihi
-              qs(i,j) = q(i,j) ; vs(i,j) = vol0(i,j)
-            end do
+    if (idle) then                           ! the neighbours read halos of start values from here (finite, and
+      !                                        the same whatever the run's history: a restart repeats them)
+      Fsx1 = 0._8 ; Fsy1 = 0._8 ; Fsx2 = 0._8 ; Fsy2 = 0._8
+      if (msub > 1) then
+        do j = g%jlo, g%jhi
+          do i = g%ilo, g%ihi
+            qs1(i,j) = q1(i,j) ; qs2(i,j) = q2(i,j) ; vs(i,j) = vol0(i,j)
           end do
-        end if
-        do isub = 2, msub
-          call exchange_xxx(qs, vs)
         end do
-        return
       end if
+      do isub = 2, msub
+        call exchange_xxx(qs1, qs2, vs)
+      end do
+      return
     end if
-    fl = .false.
-    if (present(floor)) fl = floor
     fm = 1._8/dble(msub)
     do j = g%jlo, g%jhi
       do i = g%ilo, g%ihi
-        qs(i,j) = q(i,j) ; vs(i,j) = vol0(i,j)
+        qs1(i,j) = q1(i,j) ; vs(i,j) = vol0(i,j)
+      end do
+    end do
+    do j = g%jlo, g%jhi
+      do i = g%ilo, g%ihi
+        qs2(i,j) = q2(i,j)
       end do
     end do
     do j = g%j0, g%j1
       do i = g%i0, g%i1
-        cc(i,j) = vol0(i,j)*q(i,j)
+        cc1(i,j) = vol0(i,j)*q1(i,j)
       end do
     end do
-    Fsx = 0._8 ; Fsy = 0._8
+    do j = g%j0, g%j1
+      do i = g%i0, g%i1
+        cc2(i,j) = vol0(i,j)*q2(i,j)
+      end do
+    end do
+    Fsx1 = 0._8 ; Fsy1 = 0._8 ; Fsx2 = 0._8 ; Fsy2 = 0._8
     do isub = 1, msub
       if (isub > 1) then
         do j = g%j0, g%j1
@@ -4083,35 +4416,68 @@ contains
               if (vs(i,j) < sl_vfloor*vol0(i,j)) then
                 vs(i,j) = sl_vfloor*vol0(i,j)
               else
-                qs(i,j) = cc(i,j)/vs(i,j)
+                qs1(i,j) = cc1(i,j)/vs(i,j)
               end if
             else
-              if (vs(i,j) > 0._8) qs(i,j) = cc(i,j)/vs(i,j)
+              if (vs(i,j) > 0._8) qs1(i,j) = cc1(i,j)/vs(i,j)
             end if
           end do
         end do
-        call exchange_xxx(qs, vs)
+        do j = g%j0, g%j1                        ! the same loop for the second field (vs takes the same values)
+          do i = g%i0, g%i1
+            vs(i,j) = vol0(i,j) - dble(isub-1)*fm*(vx(i+1,j)-vx(i,j)+vy(i,j+1)-vy(i,j))
+            if (fl) then
+              if (vs(i,j) < sl_vfloor*vol0(i,j)) then
+                vs(i,j) = sl_vfloor*vol0(i,j)
+              else
+                qs2(i,j) = cc2(i,j)/vs(i,j)
+              end if
+            else
+              if (vs(i,j) > 0._8) qs2(i,j) = cc2(i,j)/vs(i,j)
+            end if
+          end do
+        end do
+        call exchange_xxx(qs1, qs2, vs)
       end if
-      call mlr_pass(qs, vs, vx, vy, fm, mx, my, mc, Fx, Fy, g, istr, iend, jstr, jend)
+      call mlr_coef(vs, vx, vy, fm, vxf, cxf, vyf, cyf, dnx, dny, g, istr, iend, jstr, jend)
+      call mlr_flux(qs1, vs, vxf, cxf, vyf, cyf, dnx, dny, mx, my, mc, Fx, Fy, g, istr, iend, jstr, jend)
       do j = g%j0, g%j1
         do i = g%i0, g%i1+1
-          Fsx(i,j) = Fsx(i,j) + Fx(i,j)
+          Fsx1(i,j) = Fsx1(i,j) + Fx(i,j)
         end do
       end do
       do j = g%j0, g%j1+1
         do i = g%i0, g%i1
-          Fsy(i,j) = Fsy(i,j) + Fy(i,j)
+          Fsy1(i,j) = Fsy1(i,j) + Fy(i,j)
         end do
       end do
       if (isub < msub) then
         do j = g%j0, g%j1
           do i = g%i0, g%i1
-            cc(i,j) = cc(i,j) - (Fx(i+1,j)-Fx(i,j)+Fy(i,j+1)-Fy(i,j))
+            cc1(i,j) = cc1(i,j) - (Fx(i+1,j)-Fx(i,j)+Fy(i,j+1)-Fy(i,j))
+          end do
+        end do
+      end if
+      call mlr_flux(qs2, vs, vxf, cxf, vyf, cyf, dnx, dny, mx, my, mc, Fx, Fy, g, istr, iend, jstr, jend)
+      do j = g%j0, g%j1
+        do i = g%i0, g%i1+1
+          Fsx2(i,j) = Fsx2(i,j) + Fx(i,j)
+        end do
+      end do
+      do j = g%j0, g%j1+1
+        do i = g%i0, g%i1
+          Fsy2(i,j) = Fsy2(i,j) + Fy(i,j)
+        end do
+      end do
+      if (isub < msub) then
+        do j = g%j0, g%j1
+          do i = g%i0, g%i1
+            cc2(i,j) = cc2(i,j) - (Fx(i+1,j)-Fx(i,j)+Fy(i,j+1)-Fy(i,j))
           end do
         end do
       end if
     end do
-  end subroutine msweep
+  end subroutine msweep2
 
 ! ----------------------------------------------------------------------
   real(kind=8) function coru(va, i, j, k)
@@ -4655,18 +5021,24 @@ contains
     call reg_tic(rg_sl_a2f)
     dl = sl_dl(2)
     ls = 0._8 ; lm = 1._8
-    pf_rp = 0._8 ; pf_rm = 0._8
+    ! R+- := 0 where the loop leaves a cell (land, Ve <= 0), not over the whole arrays first: the loop visits every
+    ! interior cell; the halo towards a neighbour is set by the exchange below; the ghost cells at physical edges
+    ! keep the 0 of the allocation (nothing writes them)
     do itrc = 1, nt_step
       do k = 1, nz
         do j = jstr, jend
           do i = istr, iend
-            if (rmask(i,j) < 0.5_8) cycle
+            if (rmask(i,j) < 0.5_8) then
+              pf_rp(i,j,k,itrc) = 0._8 ; pf_rm(i,j,k,itrc) = 0._8
+              cycle
+            end if
             dtpp = dtau*pm(i,j)*pn(i,j)
             ve = Hz_fwd(i,j,k)
             if (k < nz) ve = ve + dtpp*Wi(i,j,k)
             if (k > 1) ve = ve - dtpp*Wi(i,j,k-1)
             if (.not. (ve > 0._8)) then
               ls(6,itrc) = ls(6,itrc) + 1._8
+              pf_rp(i,j,k,itrc) = 0._8 ; pf_rm(i,j,k,itrc) = 0._8
               cycle
             end if
             w1 = 1._8 - pf_w(i,j,k)
@@ -4841,6 +5213,9 @@ contains
     integer(kind=4), intent(in) :: istr, iend, jstr, jend
     character(len=160) :: info
     real(kind=8), allocatable, dimension(:,:,:), save :: wtu, wtv, degu, degv
+    ! per level: wtu, wtv hold values of a step at which the level was active (wt_act); the face weights or degu,
+    ! degv may hold nonzero values in the tile (mw_act)
+    logical, allocatable, dimension(:), save :: wt_act, mw_act
     real(kind=8) :: fa, fb, rv, v1, v1x, v1y, cfc, dvx, dvy, lmx(2*nz), gmx(2*nz), lsm(3), gsm(3), lkm(nz), gkm(nz),&
     &               cm2
     logical :: hc(istr-2:iend+2,jstr-2:jend+2)
@@ -4862,8 +5237,22 @@ contains
     call sl_malloc(istr, iend, jstr, jend)
     if (.not. allocated(wtu)) then
       allocate(wtu(GLOBAL_2D_ARRAY,nz), wtv(GLOBAL_2D_ARRAY,nz), degu(GLOBAL_2D_ARRAY,nz), degv(GLOBAL_2D_ARRAY,nz))
+      ! the four as the levels' tests below take them: all 0 (the face weights are 0 from sl_malloc)
+      allocate(wt_act(nz), mw_act(nz))
+      wtu = 0._8 ; wtv = 0._8 ; degu = 0._8 ; degv = 0._8 ; wt_act = .false. ; mw_act = .false.
     end if
-    wtu = sl_wu ; wtv = sl_wv
+    ! a level's copy is made when the level is active (sl_lact) or was at its last copy. Otherwise the level of wtu,
+    ! wtv already holds what the copy would give: at a level that is not active, the tile has no hot face
+    ! (sl_weights_tile: a hot face on the tile makes sl_lact true), so sl_wu, sl_wv are 0 on the faces that
+    ! sl_weights_tile sets, and nothing else writes them after their allocation's 0 but sl_cfallback_tile's zeros;
+    ! they were 0 likewise at the last copy, made at a step with the level not active (or never made: the
+    ! allocation's 0 above). The exchange below rewrites the halos at every level
+    do k = 1, nz
+      if (sl_lact(k) .or. wt_act(k)) then
+        wtu(:,:,k) = sl_wu(:,:,k) ; wtv(:,:,k) = sl_wv(:,:,k)
+        wt_act(k) = sl_lact(k)
+      end if
+    end do
     ! (e) the tracer faces' c2d on the halo for the momentum faces: exchanged together with the volumes after their
     ! loop, which does not read these four
     if (sl_mvol == 2) then          ! swept volume dt U* alone (the means below then give dt U*)
@@ -4897,9 +5286,16 @@ contains
     call reg_toc(rg_sl_mp2)
     call reg_tic(rg_sl_mp3)
     ! face weights before the fallback
-    mwux = 0._8 ; mwuy = 0._8 ; mwvx = 0._8 ; mwvy = 0._8
-    degu = 0._8 ; degv = 0._8
     do k = 1, nz
+      ! the six arrays are zeroed level by level, an active level just before its loops, another level only if it
+      ! was active at its last zeroing. A level that was not is still all 0 in the face weights (they are written
+      ! only under sl_lact(k), here and in the fallback loop below) and, in degu, degv, at every point but the
+      ! exchanged halos, which the exchange below rewrites before bad() reads them
+      if (sl_lact(k) .or. mw_act(k)) then
+        mwux(:,:,k) = 0._8 ; mwuy(:,:,k) = 0._8 ; mwvx(:,:,k) = 0._8 ; mwvy(:,:,k) = 0._8
+        degu(:,:,k) = 0._8 ; degv(:,:,k) = 0._8
+        mw_act(k) = sl_lact(k)
+      end if
       if (.not. sl_lact(k)) cycle            ! (O2) no tracer hot face on the rank or its halo: weights 0
       do j = gu%j0, gu%j1
         do i = gu%i0, gu%i1+1
@@ -5090,9 +5486,14 @@ contains
     if (.not. sl_mon) return
     call reg_tic(rg_sl_mp6)
     ! departure fields
-    sl_uw = u(:,:,:,nstp) ; sl_vw = v(:,:,:,nstp)
-    sl_ur = 0._8 ; sl_vr = 0._8 ; sl_ue = 0._8 ; sl_ve = 0._8
+    ! (the loops below set every cell of the u grid (gu) of sl_uw, sl_ur, sl_ue, sl_ut and of the v grid (gv) of
+    ! sl_vw, sl_vr, sl_ve, sl_vt, at every level. Outside those cells the arrays hold u, v (nstp) or 0: ring_set
+    ! and ring_zero put these values there, level by level just before the level's loops, so every point is set as
+    ! by a whole-array copy or zeroing followed by the loops)
     do k = 1, nz
+      call ring_set(sl_uw(:,:,k), u(:,:,k,nstp), gu) ; call ring_set(sl_vw(:,:,k), v(:,:,k,nstp), gv)
+      call ring_zero(sl_ur(:,:,k), gu) ; call ring_zero(sl_vr(:,:,k), gv)
+      call ring_zero(sl_ue(:,:,k), gu) ; call ring_zero(sl_ve(:,:,k), gv)
       do j = gu%j0, gu%j1
         do i = gu%i0, gu%i1
           rv = dt*0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))*umask(i,j)
@@ -5111,9 +5512,9 @@ contains
       end do
     end do
     call exchange_xxx(sl_uw, sl_vw, sl_ur, sl_vr)
-    sl_ut = u(:,:,:,nstp) ; sl_vt = v(:,:,:,nstp)
     if (uv_cor) then
       do k = 1, nz
+        call ring_set(sl_ut(:,:,k), u(:,:,k,nstp), gu) ; call ring_set(sl_vt(:,:,k), v(:,:,k,nstp), gv)
         do j = gu%j0, gu%j1
           do i = gu%i0, gu%i1
             rv = dt*0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))*umask(i,j)
@@ -5131,6 +5532,7 @@ contains
       end do
     else              ! uv_cor = .false.: no Coriolis term (cor0 = 0)
       do k = 1, nz
+        call ring_set(sl_ut(:,:,k), u(:,:,k,nstp), gu) ; call ring_set(sl_vt(:,:,k), v(:,:,k,nstp), gv)
         do j = gu%j0, gu%j1
           do i = gu%i0, gu%i1
             rv = dt*0.25_8*(pm(i,j)+pm(i-1,j))*(pn(i,j)+pn(i-1,j))/(0.5_8*(Hz(i,j,k)+Hz(i-1,j,k)))*umask(i,j)
@@ -5266,11 +5668,16 @@ contains
   subroutine sl_uv_hflux(k, ru, rv, UFx, UFe, VFx, VFe, istr, iend, jstr, jend)
     ! step3d_uv1, level k, after the stock horizontal momentum fluxes of
     ! u* (compute_horiz_rhs_uv_terms.h; ru units): on the hot faces the blend
-    ! (1 - w) F_stock + w F_swept(u~)/dt (msweep: the swept volumes dt (U^n +
+    ! (1 - w) F_stock + w F_swept(u~)/dt (msweep2: the swept volumes dt (U^n +
     ! U*)/2), added to ru, rv as the change of the flux divergence; per cell
-    ! the blended advective rate and the blended and stock transport
-    ! divergences (the hot columns' pseudo-density); the horizontal part of
-    ! the new carry (the swept fluxes of e^n weighted by w, pg units)
+    ! the blended advective rate and the blended transport divergence (the
+    ! hot columns' pseudo-density); the horizontal part of
+    ! the new carry (the swept fluxes of e^n weighted by w, pg units). Per
+    ! grid the departure field and e^n are swept in one call of msweep2, which
+    ! shares each pass's coefficients and makes one exchange a pass for both.
+    ! The u cells' stock transport divergence sl_dsu is stored only with
+    ! sl_diag: its one reader is the statistic of sl_uv_vcol that SL_MDIAG prints
+    !DIR$ ATTRIBUTES NOINLINE :: sl_uv_hflux
     use dimensions, only: nz, inode, jnode
     use param, only: np_xi, np_eta
     use scalars, only: dt
@@ -5280,7 +5687,7 @@ contains
     integer(kind=4), intent(in) :: k, istr, iend, jstr, jend
     real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2,nz), intent(inout) :: ru, rv
     real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2), intent(in) :: UFx, UFe, VFx, VFe
-    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: q, Fsx, Fsy, dfx, dfy, tx, ty, gx, gy
+    real(kind=8), dimension(istr-2:iend+2,jstr-2:jend+2) :: q, q2, Fsx, Fsy, Fsx2, Fsy2, dfx, dfy, tx, ty, gx, gy
     real(kind=8) :: w, a
     integer(kind=4) :: i, j
 # include "compute_auxiliary_bounds.h"
@@ -5292,8 +5699,9 @@ contains
     dfx = 0._8 ; dfy = 0._8 ; gx = tx ; gy = ty
     if (sl_levhm(k)) then
       q = sl_ut(:,:,k)
-      call msweep(sl_msubm(k), gu, mvolu(:,:,k), mvux(:,:,k), mvuy(:,:,k), q, mmxu, mmyu, umask, Fsx, Fsy,&
-      &           istr, iend, jstr, jend, idle=.not. sl_lact(k), floor=sl_keepm(k))
+      q2 = sl_ue(:,:,k)
+      call msweep2(sl_msubm(k), gu, mvolu(:,:,k), mvux(:,:,k), mvuy(:,:,k), q, q2, mmxu, mmyu, umask, Fsx, Fsy,&
+      &            Fsx2, Fsy2, istr, iend, jstr, jend, .not. sl_lact(k), sl_keepm(k))
       do j = gu%j0, gu%j1
         do i = gu%i0, gu%i1+1
           w = mwux(i,j,k)
@@ -5321,30 +5729,37 @@ contains
       end do
       if (sl_diag > 0) call budget(gu, dfx, dfy, 1)
       ! the new carry: swept fluxes of e^n
-      q = sl_ue(:,:,k)
-      call msweep(sl_msubm(k), gu, mvolu(:,:,k), mvux(:,:,k), mvuy(:,:,k), q, mmxu, mmyu, umask, Fsx, Fsy,&
-      &           istr, iend, jstr, jend, idle=.not. sl_lact(k), floor=sl_keepm(k))
       do j = gu%j0, gu%j1
         do i = gu%i0, gu%i1
-          sl_eun(i,j,k) = -(mwux(i+1,j,k)*Fsx(i+1,j) - mwux(i,j,k)*Fsx(i,j)&
-          &               + mwuy(i,j+1,k)*Fsy(i,j+1) - mwuy(i,j,k)*Fsy(i,j))/dt*umask(i,j)
+          sl_eun(i,j,k) = -(mwux(i+1,j,k)*Fsx2(i+1,j) - mwux(i,j,k)*Fsx2(i,j)&
+          &               + mwuy(i,j+1,k)*Fsy2(i,j+1) - mwuy(i,j,k)*Fsy2(i,j))/dt*umask(i,j)
         end do
       end do
     end if
-    do j = gu%j0, gu%j1
-      do i = gu%i0, gu%i1
-        sl_rhu(i,j,k) = -(UFx(i,j)+dfx(i+1,j)-UFx(i-1,j)-dfx(i,j) + UFe(i,j+1)+dfy(i,j+1)-UFe(i,j)-dfy(i,j))
-        sl_dvu(i,j,k) = gx(i+1,j)-gx(i,j)+gy(i,j+1)-gy(i,j)
-        sl_dsu(i,j,k) = tx(i+1,j)-tx(i,j)+ty(i,j+1)-ty(i,j)
+    if (sl_diag == 0) then
+      do j = gu%j0, gu%j1
+        do i = gu%i0, gu%i1
+          sl_rhu(i,j,k) = -(UFx(i,j)+dfx(i+1,j)-UFx(i-1,j)-dfx(i,j) + UFe(i,j+1)+dfy(i,j+1)-UFe(i,j)-dfy(i,j))
+          sl_dvu(i,j,k) = gx(i+1,j)-gx(i,j)+gy(i,j+1)-gy(i,j)
+        end do
       end do
-    end do
+    else
+      do j = gu%j0, gu%j1
+        do i = gu%i0, gu%i1
+          sl_rhu(i,j,k) = -(UFx(i,j)+dfx(i+1,j)-UFx(i-1,j)-dfx(i,j) + UFe(i,j+1)+dfy(i,j+1)-UFe(i,j)-dfy(i,j))
+          sl_dvu(i,j,k) = gx(i+1,j)-gx(i,j)+gy(i,j+1)-gy(i,j)
+          sl_dsu(i,j,k) = tx(i+1,j)-tx(i,j)+ty(i,j+1)-ty(i,j)
+        end do
+      end do
+    end if
     ! ---- v: VFx(i,j) is the x-face west of v(i,j) (psi(i,j)), VFe(i,j) the y-face north of it (rho(i,j))
     call sl_stock_tr(2, k, tx, ty, istr, iend, jstr, jend)
     dfx = 0._8 ; dfy = 0._8 ; gx = tx ; gy = ty
     if (sl_levhm(k)) then
       q = sl_vt(:,:,k)
-      call msweep(sl_msubm(k), gv, mvolv(:,:,k), mvvx(:,:,k), mvvy(:,:,k), q, mmxv, mmyv, vmask, Fsx, Fsy,&
-      &           istr, iend, jstr, jend, idle=.not. sl_lact(k), floor=sl_keepm(k))
+      q2 = sl_ve(:,:,k)
+      call msweep2(sl_msubm(k), gv, mvolv(:,:,k), mvvx(:,:,k), mvvy(:,:,k), q, q2, mmxv, mmyv, vmask, Fsx, Fsy,&
+      &            Fsx2, Fsy2, istr, iend, jstr, jend, .not. sl_lact(k), sl_keepm(k))
       do j = gv%j0, gv%j1
         do i = gv%i0, gv%i1+1
           w = mwvx(i,j,k)
@@ -5371,13 +5786,10 @@ contains
         end do
       end do
       if (sl_diag > 0) call budget(gv, dfx, dfy, 2)
-      q = sl_ve(:,:,k)
-      call msweep(sl_msubm(k), gv, mvolv(:,:,k), mvvx(:,:,k), mvvy(:,:,k), q, mmxv, mmyv, vmask, Fsx, Fsy,&
-      &           istr, iend, jstr, jend, idle=.not. sl_lact(k), floor=sl_keepm(k))
       do j = gv%j0, gv%j1
         do i = gv%i0, gv%i1
-          sl_evn(i,j,k) = -(mwvx(i+1,j,k)*Fsx(i+1,j) - mwvx(i,j,k)*Fsx(i,j)&
-          &               + mwvy(i,j+1,k)*Fsy(i,j+1) - mwvy(i,j,k)*Fsy(i,j))/dt*vmask(i,j)
+          sl_evn(i,j,k) = -(mwvx(i+1,j,k)*Fsx2(i+1,j) - mwvx(i,j,k)*Fsx2(i,j)&
+          &               + mwvy(i,j+1,k)*Fsy2(i,j+1) - mwvy(i,j,k)*Fsy2(i,j))/dt*vmask(i,j)
         end do
       end do
     end if
@@ -5385,7 +5797,6 @@ contains
       do i = gv%i0, gv%i1
         sl_rhv(i,j,k) = -(VFx(i+1,j)+dfx(i+1,j)-VFx(i,j)-dfx(i,j) + VFe(i,j)+dfy(i,j+1)-VFe(i,j-1)-dfy(i,j))
         sl_dvv(i,j,k) = gx(i+1,j)-gx(i,j)+gy(i,j+1)-gy(i,j)
-        sl_dsv(i,j,k) = tx(i+1,j)-tx(i,j)+ty(i,j+1)-ty(i,j)
       end do
     end do
     call reg_toc(rg_sl_mhflux)
@@ -5509,6 +5920,7 @@ contains
         def = qu + dtpp*sl_dvu(i,j,k)/hzc(k) - 0.5_8*(qr0+qr1)
         if (sl_mvol == 1 .and. wmx(k) > 0._8) ru(i,j,k) = ru(i,j,k) + x(k)*hzc(k)*dlim(def)/dtpp
         if (sl_vstat > 0) then       ! the residual the term cancels (stock and blended transports; every level)
+          ! sl_dsu holds the stock divergence only with sl_diag (sl_uv_hflux), which is when dm_def is printed
           dm_def(1) = max(dm_def(1), abs(qu + dtpp*sl_dsu(i,j,k)/hzc(k) - 0.5_8*(qr0+qr1)))
           dm_def(2) = max(dm_def(2), abs(def))
         end if
@@ -5686,6 +6098,7 @@ contains
     implicit none
     integer(kind=4), intent(in) :: istr, iend, jstr, jend
     real(kind=8), allocatable, dimension(:,:,:), save :: tu, tv, pu, pv
+    logical, allocatable, dimension(:), save :: p_act    ! the level of pu, pv was last set as active
     real(kind=8) :: hzc, rvl
     integer(kind=4) :: i, j, k, isw
     if (.not. sl_mon) return
@@ -5694,10 +6107,20 @@ contains
     if (.not. allocated(tu)) then
       allocate(tu(GLOBAL_2D_ARRAY,nz), tv(GLOBAL_2D_ARRAY,nz), pu(GLOBAL_2D_ARRAY,nz), pv(GLOBAL_2D_ARRAY,nz))
       tu = 0._8 ; tv = 0._8 ; pu = 0._8 ; pv = 0._8
+      allocate(p_act(nz)) ; p_act = .false.
     end if
     ! p = (theta_c + mu) dt pm pn pg_*/Hz, the implicit-level PG's explicit part that u(nnew) holds: the
     ! arrival half acts on z - p (the implicit-level PG is applied after the sweeps, as in the frozen scheme)
-    pu = 0._8 ; pv = 0._8
+    ! pu, pv are not zeroed whole. At an active level the loop below sets every cell of the u, v grids; at another
+    ! level those cells are 0 already unless the level was active when last set: then it is zeroed here. The
+    ! exchanged halos are rewritten by the exchange below at every level, and nothing writes the other points after
+    ! the allocation's 0
+    do k = 1, nz
+      if (.not. sl_lact(k) .and. p_act(k)) then
+        pu(:,:,k) = 0._8 ; pv(:,:,k) = 0._8
+      end if
+      p_act(k) = sl_lact(k)
+    end do
     do k = 1, nz
       if (.not. sl_lact(k)) cycle            ! (O2) read only at the hot points of the level
       do j = gu%j0, gu%j1
@@ -5714,12 +6137,22 @@ contains
       end do
     end do
     call exchange_xxx(pu, pv)
-    sl_zu = u(:,:,:,nstp) ; sl_zv = v(:,:,:,nstp)
-    if (sl_cor_mask == 1) then               ! the levels not filled below: masked too
-      do k = 1, nz
-        sl_zu(:,:,k) = sl_zu(:,:,k)*umask(:,:) ; sl_zv(:,:,k) = sl_zv(:,:,k)*vmask(:,:)
-      end do
-    end if
+    ! sl_zu, sl_zv get u, v (nstp), masked with sl_cor_mask 1 (the levels not filled below: masked too), in one pass
+    ! a level, and at an active level only outside the cells of the u, v grids, every one of which the loops below
+    ! set (ring_set)
+    do k = 1, nz
+      if (sl_lact(k)) then
+        if (sl_cor_mask == 1) then
+          call ring_set(sl_zu(:,:,k), u(:,:,k,nstp), gu, umask) ; call ring_set(sl_zv(:,:,k), v(:,:,k,nstp), gv, vmask)
+        else
+          call ring_set(sl_zu(:,:,k), u(:,:,k,nstp), gu) ; call ring_set(sl_zv(:,:,k), v(:,:,k,nstp), gv)
+        end if
+      else if (sl_cor_mask == 1) then
+        sl_zu(:,:,k) = u(:,:,k,nstp)*umask(:,:) ; sl_zv(:,:,k) = v(:,:,k,nstp)*vmask(:,:)
+      else
+        sl_zu(:,:,k) = u(:,:,k,nstp) ; sl_zv(:,:,k) = v(:,:,k,nstp)
+      end if
+    end do
     if (uv_cor) then
       do k = 1, nz
         if (.not. sl_lact(k)) cycle            ! (O2) no point with wc > 0 on this level of the rank
@@ -5828,6 +6261,9 @@ contains
       end do
     end do
     do k = 1, nz
+      ! (a level that is not active has sl_wcu = sl_wcv = 0 in every cell, as sl_uv_prep_tile forms them from face
+      ! weights that are 0 at such a level, so the loops below would change nothing there)
+      if (.not. sl_lact(k)) cycle
       do j = gu%j0, gu%j1
         do i = gu%i0, gu%i1
           hzc = 0.5_8*(Hz(i,j,k)+Hz(i-1,j,k))

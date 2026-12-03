@@ -1,0 +1,3 @@
+Runs with swept-volume advection (``sl_adv = .true.`` in ``SL_ADV_SETTINGS``) take 4 to 9 % less time per step; results are unchanged bit for bit.
+- Measured with ifx at ``dt = 3600``: 7.8 % on an Iceland domain, 4.3 % on a Hawaii nest, 5.0 % on a Bay of Bengal nest and 6.6 % on a Gulf of Mexico nest (one node each), and 8.9 % on a Pacific domain on four nodes.
+- The two fields that each level sweeps share their sub-passes and one halo exchange per pass; whole-array copies and zeroings become storage swaps or work on the points that are read; the IMEX reference-state rebuild makes one copy and one exchange fewer.
