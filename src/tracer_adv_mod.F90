@@ -322,6 +322,13 @@ contains
     real(kind=8), intent(in), optional :: hz(1-bf:nx+bf,1-bf:ny+bf,nz)
     integer(kind=4) :: i, j, k
     real(kind=8) :: q, cpos, cff
+    ! A cell may lose at most this fraction of its content: a cell the limiter
+    ! drains would otherwise land at zero +- the rounding of the flux update
+    ! (a few eps of its content, often below zero). The update's relative
+    ! rounding error is ~10-20 eps, 1e-15 was the smallest margin with no
+    ! negatives on the CCS 16 km test (4e-16 left some), and 1e-14 leaves
+    ! headroom for other compilers and FMA. Conservation is unaffected.
+    real(kind=8), parameter :: posdef_margin = 1._8 - 1.e-14_8
 
     if (present(hz)) then
       do k = 1, nz
@@ -330,7 +337,7 @@ contains
             cff = dt*pm(i,j)*pn(i,j)
             q = cff*( max(fx3(i+1,j,k,s),0._8) + max(-fx3(i,j,k,s),0._8)&
             &       + max(fe3(i,j+1,k,s),0._8) + max(-fe3(i,j,k,s),0._8) )
-            cpos = max(C(i,j,k)*hz(i,j,k),0._8)
+            cpos = max(C(i,j,k)*hz(i,j,k),0._8)*posdef_margin
             if (q <= cpos .or. rmask(i,j) == 0._8) then
               rlim(i,j,k,s) = 1._8
             else
@@ -349,7 +356,7 @@ contains
           q = cff*( max(fx3(i+1,j,k,s),0._8) + max(-fx3(i,j,k,s),0._8)&
           &       + max(fe3(i,j+1,k,s),0._8) + max(-fe3(i,j,k,s),0._8)&
           &       + max(fc3(i,j,k,s),0._8)   + max(-fc3(i,j,k-1,s),0._8) )
-          cpos = max(C(i,j,k),0._8)
+          cpos = max(C(i,j,k),0._8)*posdef_margin
           if (q <= cpos .or. rmask(i,j) == 0._8) then
             rlim(i,j,k,s) = 1._8
           else
