@@ -611,9 +611,9 @@ These settings control "Z-slice" output, i.e. the output of certain fields verti
 | `output_period_zslice` | Z-slice output interval (s) (default `1200`) |
 | `nrpf_zslice` | Number of time records per file (default `72`) |
 | `ndep` | Number of depth levels on which to remap outputs (1 to 20) (default `0`) |
-| `vecdep` | Depth values for slices (`ndep` comma separated values) (default `0`) |
+| `vecdep` | Depth values for slices: exactly `ndep` comma separated values (unset by default) |
 | `nt_zslice` | Number of tracers to write to output (1 to 10) (default `0`) |
-| `trc2zsc` | Indices of tracers to include (1 to the number of tracers) (default `0`) |
+| `trc2zsc` | Indices of tracers to include, with `wrt_T_zslice`: exactly `nt_zslice` values, each 1 to the number of tracers (unset by default) |
 
 ### `BGC_SETTINGS`
 (read by module `bgc_shared_vars.F90`)
