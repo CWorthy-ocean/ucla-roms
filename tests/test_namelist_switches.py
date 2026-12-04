@@ -16,15 +16,12 @@ HORIZONTAL_MIXING_SETTINGS ...). A scan of the namelist file (namelist_scan_mod)
 name and on a retired group or key. These runs write no hashed output and need
 no reference results.
 """
-import subprocess
 from pathlib import Path
 
-import f90nml as nl
 import pytest
 
 from ._helpers import (
     CLOSED_BOX,
-    ABORT_ATTEMPTS,
     ROMSConfiguration,
     assert_run_rejected,
     create_test_namelist_dict,
@@ -277,32 +274,19 @@ def test_switch_stops(physics_conf, input_dir, tmp_path, case):
 
 def test_retired_key_followed_by_tab_is_caught(physics_conf, input_dir, tmp_path):
     """The scan finds a retired key whose name is followed by a tab before the "=".
-
-    f90nml writes "key = value", so the namelist text is edited after it is written, and the
-    binary is run directly instead of through ROMSConfiguration.run.
-    """
+    f90nml writes "key = value", so the written namelist text is edited before the run."""
     nml = _namelist(input_dir)
     nml["SURF_FRC_SETTINGS"]["sflx_corr"] = True
-    path = tmp_path / "namelist.nml"
-    nl.write(nml, path, force=True)
-    text = path.read_text()
-    assert "sflx_corr = " in text
-    path.write_text(text.replace("sflx_corr = ", "sflx_corr\t= "))
-    binary = (physics_conf.location / "roms").resolve()
-    ncpu = nml["PARAM_SETTINGS"]["NP_XI"] * nml["PARAM_SETTINGS"]["NP_ETA"]
-    expected = squeezed("sflx_corr is now named restore_sss in SURFACE_RESTORING_SETTINGS")
-    for _ in range(ABORT_ATTEMPTS):
-        proc = subprocess.run(
-            f"mpirun -n {ncpu} {binary} namelist.nml", cwd=tmp_path, shell=True, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        )
-        print(proc.stdout)  # as ROMSConfiguration.run does, so a failure shows what ROMS said
-        assert proc.returncode != 0
-        assert squeezed(AFTER_NAMELISTS) not in squeezed(proc.stdout)
-        if expected in squeezed(proc.stdout):
-            return
-    pytest.fail(f"no run of {ABORT_ATTEMPTS} named the tab-separated retired key; the last printed:\n"
-                f"{proc.stdout[-3000:]}")
+
+    def tab_before_equals(text):
+        assert "sflx_corr = " in text
+        return text.replace("sflx_corr = ", "sflx_corr\t= ")
+
+    assert_run_rejected(
+        physics_conf, nml, tmp_path,
+        ["sflx_corr is now named restore_sss in SURFACE_RESTORING_SETTINGS"],
+        label="tab before =", absent=[AFTER_NAMELISTS], edit_text=tab_before_equals,
+    )
 
 
 def test_cdr_source_without_forcing_type(physics_conf, input_dir, tmp_path):
