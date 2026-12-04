@@ -1,0 +1,1 @@
+History files now hold ``temp`` and ``salt``, and averages files (with ``wrt_file_avg``) too: ``wrt_temp``, ``wrt_salt``, ``wrt_avg_temp`` and ``wrt_avg_salt`` (``TS_OUTPUT_SETTINGS``) default to ``.true.``; set them to ``.false.`` to leave them out.
