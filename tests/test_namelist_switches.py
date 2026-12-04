@@ -11,8 +11,8 @@ which main.F90 prints once every group has been read. A no-stop case runs two
 steps and must exit 0, printing that line and the final "MPI_run_time =".
 
 Every group that is present is read, so a misspelled key stops the run even
-in a group whose feature is off (BGC_SETTINGS without MARBL, GAMMA2_SETTINGS
-...). A scan of the namelist file (namelist_scan_mod) stops on an unknown group
+in a group whose feature is off (BGC_SETTINGS without MARBL,
+HORIZONTAL_MIXING_SETTINGS ...). A scan of the namelist file (namelist_scan_mod) stops on an unknown group
 name and on a retired group or key. These runs write no hashed output and need
 no reference results.
 """
@@ -75,13 +75,13 @@ STOPS = {
     "unknown_group": ("ZSLCE_SETTINGS", {"do_zslice": True},
                       ["unknown namelist section &", "(misspelled?)"]),
     "retired_tides_group": ("TIDES_SETTINGS", {"ntides": 1},
-                            ["is now named TIDAL_FRC_SETTINGS",
+                            ["has moved to TIDAL_FRC_SETTINGS",
                              "Tools-Roms/convert_cppdefs.py converts old namelists"]),
     # groups whose feature is off in this run are read all the same
     "bgc_misspelled_without_marbl": ("BGC_SETTINGS", {"wrt_bgc_hiss": True},
                                      ["could not read BGC_SETTINGS"]),
-    "gamma2_misspelled": ("GAMMA2_SETTINGS", {"gama2": -1.0},
-                          ["could not read GAMMA2_SETTINGS"]),
+    "gamma2_misspelled": ("HORIZONTAL_MIXING_SETTINGS", {"gama2": -1.0},
+                          ["could not read HORIZONTAL_MIXING_SETTINGS"]),
     "boundary_misspelled": ("BOUNDARY_SETTINGS", {"ubnd": 1.0},
                             ["could not read the BOUNDARY_SETTINGS section"]),
     "restoring_group_misspelled_switch_off": ("SURFACE_RESTORING_SETTINGS", {"dSSSdtt": 1.0},
@@ -92,34 +92,43 @@ STOPS = {
                                     ["SURFACE_RESTORING_SETTINGS restore_sst = .true. needs dSSTdt"]),
     # old group and moved keys: the scan names the new place
     "retired_lin_rho_eos_group": ("LIN_RHO_EOS_SETTINGS", {"Tcoef": 0.2},
-                                  ["is now named EOS_SETTINGS (with the same keys)",
+                                  ["has moved to EOS_SETTINGS (with the same keys)",
                                    "Tools-Roms/convert_cppdefs.py converts old namelists"]),
-    "retired_rho0_group": ("RHO0_SETTINGS", {"rho0": 1027.5}, ["is now named EOS_SETTINGS"]),
+    "retired_rho0_group": ("RHO0_SETTINGS", {"rho0": 1027.5}, ["has moved to EOS_SETTINGS"]),
     "retired_periodic_group": ("PERIODIC_SETTINGS", {"ew_periodic": False},
-                               ["is now named BOUNDARY_SETTINGS"]),
+                               ["has moved to BOUNDARY_SETTINGS"]),
     "retired_open_boundary_group": ("OPEN_BOUNDARY_SETTINGS", {"obc_west": True},
-                                    ["is now named BOUNDARY_SETTINGS"]),
-    "retired_ubind_group": ("UBIND_SETTINGS", {"ubind": 0.1}, ["is now named BOUNDARY_SETTINGS"]),
+                                    ["has moved to BOUNDARY_SETTINGS"]),
+    "retired_ubind_group": ("UBIND_SETTINGS", {"ubind": 0.1}, ["has moved to BOUNDARY_SETTINGS"]),
     "retired_sss_correction_group": ("SSS_CORRECTION", {"dSSSdt": 7.777},
-                                     ["is now named SURFACE_RESTORING_SETTINGS"]),
+                                     ["has moved to SURFACE_RESTORING_SETTINGS"]),
     "retired_sst_correction_group": ("SST_CORRECTION", {"dSSTdt": 7.777},
-                                     ["is now named SURFACE_RESTORING_SETTINGS"]),
+                                     ["has moved to SURFACE_RESTORING_SETTINGS"]),
     "retired_dic_alk_correction_group": ("DIC_ALK_CORRECTION", {"dCdt": 7.777},
-                                         ["is now named SURFACE_RESTORING_SETTINGS"]),
+                                         ["has moved to SURFACE_RESTORING_SETTINGS"]),
+    "retired_reference_date_group": ("REFERENCE_DATE_SETTINGS", {"reference_date": [2000, 1, 1]},
+                                     ["has moved to TIME_STEPPING"]),
+    "retired_stdout_diag_group": ("STDOUT_DIAG_SETTINGS", {"code_check_mode": True},
+                                  ["has moved to TIME_STEPPING"]),
+    "retired_lateral_visc_group": ("LATERAL_VISC_SETTINGS", {"visc2": 0.0},
+                                   ["has moved to HORIZONTAL_MIXING_SETTINGS"]),
+    "retired_tracer_diff2_group": ("TRACER_DIFF2", {"tnu2": [0.0, 0.0]},
+                                   ["has moved to HORIZONTAL_MIXING_SETTINGS"]),
+    "retired_gamma2_group": ("GAMMA2_SETTINGS", {"gamma2": 1.0},
+                             ["has moved to HORIZONTAL_MIXING_SETTINGS"]),
     "moved_sflx_corr": ("SURF_FRC_SETTINGS", {"sflx_corr": True},
                         ["sflx_corr is now named restore_sss in SURFACE_RESTORING_SETTINGS"]),
     "moved_qcorrection": ("SURF_FRC_SETTINGS", {"qcorrection": True},
                           ["qcorrection is now named restore_sst in SURFACE_RESTORING_SETTINGS"]),
     "moved_cflx_corr": ("SURF_FRC_SETTINGS", {"cflx_corr": True},
                         ["cflx_corr is now named restore_dic_alk in SURFACE_RESTORING_SETTINGS"]),
-    "moved_eos": ("NUMERICS_SETTINGS", {"eos": "linear"}, ["eos is now named eos in EOS_SETTINGS"]),
+    "moved_eos": ("NUMERICS_SETTINGS", {"eos": "linear"}, ["eos has moved to EOS_SETTINGS"]),
     "moved_interp_bgc_frc": ("BGC_SETTINGS", {"interp_bgc_frc": True},
-                             ["interp_bgc_frc is now named interp_bgc_frc in MARBL_BIOGEOCHEMISTRY_SETTINGS"]),
+                             ["interp_bgc_frc has moved to MARBL_BIOGEOCHEMISTRY_SETTINGS"]),
     "moved_use_xco2air_forcing": ("BGC_SETTINGS", {"use_xco2air_forcing": False},
-                                  ["use_xco2air_forcing is now named use_xco2air_forcing in"
-                                   " MARBL_BIOGEOCHEMISTRY_SETTINGS"]),
+                                  ["use_xco2air_forcing has moved to MARBL_BIOGEOCHEMISTRY_SETTINGS"]),
     "moved_xco2air_default": ("BGC_SETTINGS", {"xco2air_default": 300.0},
-                              ["xco2air_default is now named xco2air_default in MARBL_BIOGEOCHEMISTRY_SETTINGS"]),
+                              ["xco2air_default has moved to MARBL_BIOGEOCHEMISTRY_SETTINGS"]),
     "restoring_dic_alk_rate_missing": ("SURFACE_RESTORING_SETTINGS", {"restore_dic_alk": True},
                                        ["SURFACE_RESTORING_SETTINGS restore_dic_alk = .true. needs dCdt"]),
     "restoring_sss_rate_missing": ("SURFACE_RESTORING_SETTINGS", {"restore_sss": True},
@@ -210,9 +219,8 @@ STOPS = {
                  "use 'nonlinear' or 'linear'"]),
     "grid_misspelled": ("GRID_SETTINGS", {"sphericl": True},
                         ["could not read GRID_SETTINGS"]),
-    # the group holds only the misspelled key
-    "reference_date_misspelled": ("REFERENCE_DATE_SETTINGS", {"referenc_date": [2000, 1, 1]},
-                                  ["could not read REFERENCE_DATE_SETTINGS"]),
+    "reference_date_misspelled": ("TIME_STEPPING", {"referenc_date": [2000, 1, 1]},
+                                  ["could not read TIME_STEPPING"]),
 }
 # the switch in `keys` is on and its rate is left out
 RATE_LEFT_OUT = {
@@ -225,10 +233,11 @@ REQUIRED_KEY_LEFT_OUT = {
     "required_llm_missing": "LLm",
 }
 REPLACED_GROUPS = {
-    "reference_date_misspelled", "unknown_group", "retired_tides_group", "retired_lin_rho_eos_group",
+    "unknown_group", "retired_tides_group", "retired_lin_rho_eos_group",
     "retired_rho0_group", "retired_periodic_group", "retired_open_boundary_group",
     "retired_ubind_group", "retired_sss_correction_group", "retired_sst_correction_group",
-    "retired_dic_alk_correction_group",
+    "retired_dic_alk_correction_group", "retired_reference_date_group", "retired_stdout_diag_group",
+    "retired_lateral_visc_group", "retired_tracer_diff2_group", "retired_gamma2_group",
 }
 
 
@@ -260,6 +269,23 @@ def test_switch_stops(physics_conf, input_dir, tmp_path, case):
         nml[group].update(keys)
     assert_run_rejected(
         physics_conf, nml, tmp_path, messages, label=case, absent=[AFTER_NAMELISTS]
+    )
+
+
+def test_retired_key_followed_by_tab_is_caught(physics_conf, input_dir, tmp_path):
+    """The scan finds a retired key whose name is followed by a tab before the "=".
+    f90nml writes "key = value", so the written namelist text is edited before the run."""
+    nml = _namelist(input_dir)
+    nml["SURF_FRC_SETTINGS"]["sflx_corr"] = True
+
+    def tab_before_equals(text):
+        assert "sflx_corr = " in text
+        return text.replace("sflx_corr = ", "sflx_corr\t= ")
+
+    assert_run_rejected(
+        physics_conf, nml, tmp_path,
+        ["sflx_corr is now named restore_sss in SURFACE_RESTORING_SETTINGS"],
+        label="tab before =", absent=[AFTER_NAMELISTS], edit_text=tab_before_equals,
     )
 
 
@@ -387,7 +413,7 @@ def _unused_spn_period(nml):
 
 
 def _drop_reference_date(nml):
-    del nml["REFERENCE_DATE_SETTINGS"]
+    del nml["TIME_STEPPING"]["reference_date"]
 
 
 def _add_error_handling(nml):
@@ -401,13 +427,13 @@ def _drop_numerics(nml):
 
 
 def _drop_mixing_groups(nml):
-    for group in ("TRACER_DIFF2", "LATERAL_VISC_SETTINGS", "V_SPONGE_SETTINGS"):
+    for group in ("HORIZONTAL_MIXING_SETTINGS", "V_SPONGE_SETTINGS"):
         del nml[group]
 
 
 def _extra_tracer_values(nml):
     # two tracers in this build: the extra values are ignored
-    nml["TRACER_DIFF2"]["tnu2"] = [1.0, 2.0, 3.0, 4.0]
+    nml["HORIZONTAL_MIXING_SETTINGS"]["tnu2"] = [1.0, 2.0, 3.0, 4.0]
     nml["VERTICAL_MIXING_SETTINGS"]["akt_bak"] = [1.0e-5, 1.0e-5, 1.0, 1.0]
 
 

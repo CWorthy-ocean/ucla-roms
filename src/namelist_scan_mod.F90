@@ -26,8 +26,10 @@ module namelist_scan_mod
 
   !-----------------------------------------------------------------------
   ! Retired groups and keys: (old group, old key or blank for the whole
-  ! group, what replaces it). The message reads "<old> is now named <new>", or
-  ! "<old> is gone: <new>" when `gone` is set (a key with no replacement key).
+  ! group, what replaces it). The message for a group reads "<old> has moved to
+  ! <new>". For a key it reads "<key> has moved to <where>" when <new> is the same
+  ! key "in <where>", "<key> is now named <new>" otherwise, and "<key> is gone:
+  ! <new>" when `gone` is set (a key with no replacement key).
   !-----------------------------------------------------------------------
   type :: retired_t
     character(len=name_len) :: group
@@ -69,7 +71,12 @@ module namelist_scan_mod
   & retired_t('BGC_SETTINGS', 'OUTPUT_PERIOD_BGC_AVG_DIA', 'output_period_bgc_dia_avg in BGC_SETTINGS'), &
   & retired_t('BGC_SETTINGS', 'NRPF_BGC_AVG_DIA', 'nrpf_bgc_dia_avg in BGC_SETTINGS'), &
   & retired_t('UPSCALE_SETTINGS', 'OUTPUT_PERIOD_USCL', 'output_period_upscale in UPSCALE_SETTINGS'), &
-  & retired_t('UPSCALE_SETTINGS', 'NRPF_USCL', 'nrpf_upscale in UPSCALE_SETTINGS') &
+  & retired_t('UPSCALE_SETTINGS', 'NRPF_USCL', 'nrpf_upscale in UPSCALE_SETTINGS'), &
+  & retired_t('REFERENCE_DATE_SETTINGS', '', 'TIME_STEPPING (with the same key, reference_date)'), &
+  & retired_t('STDOUT_DIAG_SETTINGS', '', 'TIME_STEPPING (with the same key, code_check_mode)'), &
+  & retired_t('LATERAL_VISC_SETTINGS', '', 'HORIZONTAL_MIXING_SETTINGS (with the same key, visc2)'), &
+  & retired_t('TRACER_DIFF2', '', 'HORIZONTAL_MIXING_SETTINGS (with the same key, tnu2)'), &
+  & retired_t('GAMMA2_SETTINGS', '', 'HORIZONTAL_MIXING_SETTINGS (with the same key, gamma2)') &
   & ]
 
   !-----------------------------------------------------------------------
@@ -79,14 +86,13 @@ module namelist_scan_mod
   !-----------------------------------------------------------------------
   character(len=name_len), parameter :: known_groups(*) = [character(len=name_len) :: &
   & 'PARAM_SETTINGS', 'GRID_SETTINGS', 'S_COORD', 'TIME_STEPPING', 'INITIAL_CONDITIONS', &
-  & 'SIMULATION_NAME_SETTINGS', 'REFERENCE_DATE_SETTINGS', 'FORCING_FILES', &
-  & 'EOS_SETTINGS', 'BOTTOM_DRAG_SETTINGS', 'GAMMA2_SETTINGS', &
-  & 'LATERAL_VISC_SETTINGS', 'TRACER_DIFF2', 'VERTICAL_MIXING_SETTINGS', 'V_SPONGE_SETTINGS', &
+  & 'SIMULATION_NAME_SETTINGS', 'FORCING_FILES', 'EOS_SETTINGS', 'BOTTOM_DRAG_SETTINGS', &
+  & 'HORIZONTAL_MIXING_SETTINGS', 'VERTICAL_MIXING_SETTINGS', 'V_SPONGE_SETTINGS', &
   & 'BOUNDARY_SETTINGS', 'NUMERICS_SETTINGS', &
   & 'IMPLICIT_FS', 'NHMG_SETTINGS', 'PIO_SETTINGS', &
   & 'SURF_FRC_SETTINGS', 'SURF_FLX_OUTPUT_SETTINGS', 'SURFACE_RESTORING_SETTINGS', &
   & 'BASIC_OUTPUT_SETTINGS', 'TS_OUTPUT_SETTINGS', 'FRC_OUTPUT_SETTINGS', &
-  & 'DIAGNOSTICS_SETTINGS', 'STDOUT_DIAG_SETTINGS', 'RANDOM_OUTPUT_SETTINGS', &
+  & 'DIAGNOSTICS_SETTINGS', 'RANDOM_OUTPUT_SETTINGS', &
   & 'EXTRACT_DATA_SETTINGS', 'CALC_PFLX_SETTINGS', 'SPONGE_TUNE_SETTINGS', 'ZSLICE_SETTINGS', &
   & 'UPSCALE_SETTINGS', 'PARTICLES_SETTINGS', 'RIVER_FRC_SETTINGS', 'TIDAL_FRC_SETTINGS', &
   & 'PIPE_FRC_SETTINGS', 'MARBL_BIOGEOCHEMISTRY_SETTINGS', 'BGC_SETTINGS', &
@@ -176,7 +182,7 @@ contains
       if (retired(k)%key /= '') cycle
       if (retired(k)%group == group) then
         call error_log%raise_global(context=module_name//'/scan_namelist', &
-        & info='namelist section &'//trim(typed)//' is now named '//trim(retired(k)%new)//'. '//convert_hint)
+        & info='namelist section &'//trim(typed)//' has moved to '//trim(retired(k)%new)//'. '//convert_hint)
         return
       end if
     end do
@@ -190,19 +196,32 @@ contains
     ! `before`: the text of the line up to an "=" outside a string
     character(len=*), intent(in) :: group, before
     character(len=name_len) :: key
-    character(len=14) :: verb
-    integer :: k
+    character(len=len(retired(1)%new)) :: new
+    character(len=256) :: text
+    integer :: k, sp
+    logical :: moved
 
     call key_before(before, key)
     if (key == '') return
     do k = 1, size(retired)
       if (retired(k)%key == '') cycle
       if (retired(k)%group == group .and. retired(k)%key == to_upper(key)) then
-        verb = ' is now named '
-        if (retired(k)%gone) verb = ' is gone: '
+        new = retired(k)%new
+        sp = index(new, ' ')             ! the first word of `new` ends here
+        moved = .false.
+        if (sp > 1 .and. sp + 3 <= len(new)) then
+          moved = to_upper(new(1:sp-1)) == retired(k)%key .and. new(sp:sp+3) == ' in '
+        end if
+        if (retired(k)%gone) then
+          text = ' is gone: '//trim(new)
+        else if (moved) then
+          text = ' has moved to '//trim(new(sp+4:))
+        else
+          text = ' is now named '//trim(new)
+        end if
         call error_log%raise_global(context=module_name//'/scan_namelist', &
         & info='namelist section &'//trim(group)//': '//trim(to_lower(retired(k)%key))// &
-        & trim(verb)//' '//trim(retired(k)%new)//'. '//convert_hint)
+        & trim(text)//'. '//convert_hint)
       end if
     end do
   end subroutine check_key

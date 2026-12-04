@@ -42,6 +42,7 @@ _PRE_017_TEMPLATE_VALUES = {
     "PIPE_FRC_SETTINGS": {"npip": 1},
     "EOS_SETTINGS": {"Tcoef": 0.2, "T0": 1.0, "Scoef": 0.822, "S0": 1.0},
     "V_SPONGE_SETTINGS": {"v_sponge": 1.0},
+    "TS_OUTPUT_SETTINGS": {"wrt_temp": False, "wrt_salt": False, "wrt_avg_temp": False, "wrt_avg_salt": False},
     "SPONGE_TUNE_SETTINGS": {"wrt_sponge": True},
     "EXTRACT_DATA_SETTINGS": {
         "output_period_extract": 1800.0, "nrpf_extract": 48, "N_chd": 90,
@@ -113,7 +114,7 @@ def create_test_namelist_dict(input_dir: Path) -> dict:
     this_nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["interp_bgc_frc"] = True
     this_nml["BGC_SETTINGS"]["output_period_bgc_his"] = 400
 
-    this_nml["STDOUT_DIAG_SETTINGS"]["code_check_mode"] = True
+    this_nml["TIME_STEPPING"]["code_check_mode"] = True
 
     # MARBL with its default settings. The template names a "marbl_in" the
     # tests don't provide; ROMS used to create it empty and run on the
@@ -161,7 +162,7 @@ class ROMSConfiguration:
 
     def run(
         self, namelist_dict: dict, cwd: Path | None = None,
-        capture_output: bool = False,
+        capture_output: bool = False, edit_text=None,
     ) -> str:
         """Run the compiled binary against ``namelist_dict``.
 
@@ -173,11 +174,17 @@ class ROMSConfiguration:
         printed, so it still reaches ``pytest -s`` and a failure report)
         instead of streaming to the terminal; otherwise the return value is
         an empty string.
+
+        ``edit_text``, a function of the written namelist text, replaces that text before
+        the run, for layouts f90nml does not write (such as a tab before "=").
         """
         if cwd is None:
             cwd = self.location
 
         nl.write(namelist_dict, cwd / "namelist.nml", force=True)
+        if edit_text is not None:
+            path = cwd / "namelist.nml"
+            path.write_text(edit_text(path.read_text()))
         np_xi = namelist_dict["PARAM_SETTINGS"]["NP_XI"]
         np_eta = namelist_dict["PARAM_SETTINGS"]["NP_ETA"]
         ncpu = np_xi * np_eta
@@ -217,16 +224,17 @@ def squeezed(text: str) -> str:
 
 def assert_run_rejected(
     conf: "ROMSConfiguration", namelist_dict: dict, cwd: Path, messages, label: str = "",
-    absent=(),
+    absent=(), edit_text=None,
 ) -> None:
     """Run ``namelist_dict``, which ROMS must refuse, up to ``ABORT_ATTEMPTS`` times.
 
     Every run must fail, and at least one must print all of ``messages``
-    (compared without whitespace). No run may print any of ``absent``.
+    (compared without whitespace). No run may print any of ``absent``. ``edit_text`` is
+    passed to ``ROMSConfiguration.run``.
     """
     for _ in range(ABORT_ATTEMPTS):
         with pytest.raises(subprocess.CalledProcessError) as excinfo:
-            conf.run(namelist_dict, cwd=cwd, capture_output=True)
+            conf.run(namelist_dict, cwd=cwd, capture_output=True, edit_text=edit_text)
         output = squeezed(excinfo.value.output)
         for text in absent:
             assert squeezed(text) not in output, f"{label}: printed {text!r}"

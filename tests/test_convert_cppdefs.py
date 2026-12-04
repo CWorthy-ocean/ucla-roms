@@ -66,7 +66,8 @@ def _assert_consistent(result, nml, skip=()):
 # The groups and keys that release 0.17 moved (a 0.16.0 conversion has none of them)
 RETIRED_GROUPS = {"periodic_settings", "open_boundary_settings", "ubind_settings", "sss_correction",
                   "sst_correction", "dic_alk_correction", "rho0_settings", "lin_rho_eos_settings",
-                  "tides_settings"}
+                  "tides_settings", "reference_date_settings", "stdout_diag_settings",
+                  "lateral_visc_settings", "tracer_diff2", "gamma2_settings"}
 
 
 def _convert_file(tmp_path, cpp_name, nml_name):
@@ -158,6 +159,23 @@ def test_template_0_16_0_namelist(tmp_path):
     assert new["marbl_biogeochemistry_settings"]["use_xco2air_forcing"] is True
     assert "use_xco2air_forcing" not in new["bgc_settings"]
     assert not any(k.startswith("ERROR") for k in p.stderr.splitlines())
+    _assert_time_stepping_and_horizontal_mixing(new, f90nml.read(OLD_CPPDEFS / "namelist_0.16.0.nml"))
+
+
+def _assert_time_stepping_and_horizontal_mixing(new, old):
+    """The five groups of release 0.17 that were folded are gone from the converted namelist `new`
+    of the old namelist `old`; their keys are in TIME_STEPPING and HORIZONTAL_MIXING_SETTINGS
+    with the old values (the build decided visc2 and tnu2, so those two are only checked to be
+    there)."""
+    folded = {"reference_date_settings", "stdout_diag_settings", "lateral_visc_settings",
+              "tracer_diff2", "gamma2_settings"}
+    assert not (folded & set(new))
+    assert new["time_stepping"]["reference_date"] == old["reference_date_settings"]["reference_date"]
+    assert new["time_stepping"]["code_check_mode"] == old["stdout_diag_settings"]["code_check_mode"]
+    assert new["time_stepping"]["ntimes"] == old["time_stepping"]["ntimes"]   # the group's own keys stay
+    hm = new["horizontal_mixing_settings"]
+    assert hm["gamma2"] == old["gamma2_settings"]["gamma2"]
+    assert "visc2" in hm and "tnu2" in hm
 
 
 def test_template_consistent_with_template_namelist():
@@ -187,6 +205,20 @@ def test_iceland_0_16_0():
     if "v_sponge_settings" in r.settings:
         assert "use_boundary_sponge" not in r.settings["v_sponge_settings"]
     # (the Example's namelist is checked in test_iceland_consistent_with_example)
+
+
+def test_iceland_0_16_0_namelist(tmp_path):
+    """The command line on the Iceland example of 0.16.0: the folded groups are in TIME_STEPPING
+    and HORIZONTAL_MIXING_SETTINGS."""
+    new, _ = _convert_file(tmp_path, "Iceland_parent_with_upscaling_0.16.0.opt",
+                           "Iceland_parent_with_upscaling_namelist_0.16.0.nml")
+    assert "stdout_diag_settings" in f90nml.read(
+        OLD_CPPDEFS / "Iceland_parent_with_upscaling_namelist_0.16.0.nml")
+    folded = {"reference_date_settings", "stdout_diag_settings", "lateral_visc_settings",
+              "tracer_diff2", "gamma2_settings"}
+    assert not (folded & set(new))
+    assert "code_check_mode" in new["time_stepping"]
+    assert {"visc2", "tnu2", "gamma2"} <= set(new["horizontal_mixing_settings"])
 
 
 def test_iceland_consistent_with_example():
@@ -257,8 +289,8 @@ def test_gated_switches():
     assert r.settings["diagnostics_settings"] == {"diag_uv": True, "diag_trc": False}
     assert r.settings["sponge_tune_settings"] == {"apply_sponge_tune": True}
     assert r.rename == {"sponge_tune_settings": {"ub_tune": "apply_sponge_tune"}}
-    assert r.settings["tracer_diff2"]["tnu2"] == [0.0, 0.0]
-    assert r.settings["lateral_visc_settings"]["visc2"] == 0.0
+    assert r.settings["horizontal_mixing_settings"]["tnu2"] == [0.0, 0.0]
+    assert r.settings["horizontal_mixing_settings"]["visc2"] == 0.0
     r = cc.convert({}, nml)
     assert r.settings["diagnostics_settings"] == {"diag_uv": False, "diag_trc": False}
 
@@ -557,7 +589,9 @@ def test_cli_arrays_and_renames(tmp_path):
     text = (tmp_path / "namelist_converted.nml").read_text()
     assert "tnu2 = 37*0.0 ! m2/s" in text
     new = f90nml.read(tmp_path / "namelist_converted.nml")
-    assert new["tracer_diff2"]["tnu2"] == [0.0] * 37
+    assert new["horizontal_mixing_settings"]["tnu2"] == [0.0] * 37
+    assert new["horizontal_mixing_settings"]["visc2"] == 0.0
+    assert "tracer_diff2" not in new and "lateral_visc_settings" not in new
     assert new["sponge_tune_settings"]["apply_sponge_tune"] is True
     assert new["sponge_tune_settings"]["sponge_timescale"] == 3600.0
     assert "ub_tune" not in new["sponge_tune_settings"]
@@ -567,7 +601,8 @@ def test_cli_arrays_and_renames(tmp_path):
     p = _cli(cpp, src, "--overwrite", cwd=tmp_path)
     assert p.returncode == 0, p.stdout + p.stderr
     new = f90nml.read(tmp_path / "namelist_converted.nml")
-    assert new["tracer_diff2"]["tnu2"] == [0.0] * 5 and new["tracer_diff2"]["other"] == 1
+    assert new["horizontal_mixing_settings"]["tnu2"] == [0.0] * 5
+    assert "tnu2" not in new["tracer_diff2"] and new["tracer_diff2"]["other"] == 1   # unknown, left
     assert new["sponge_tune_settings"]["apply_sponge_tune"] is False
     assert "ub_tune" not in new["sponge_tune_settings"]
 
@@ -714,7 +749,7 @@ def test_converted_filament(tmp_path, input_dir, reference_results):
     nml["FORCING_FILES"] = {"frcfiles": ""}
     nml["PARAM_SETTINGS"].update({"NP_XI": 2, "NP_ETA": 2, "LLm": 64, "MMm": 64, "nz": 32})
     nml["VERTICAL_MIXING_SETTINGS"] = {"akv_bak": 0., "akt_bak": 0.}
-    nml["TRACER_DIFF2"] = {"tnu2": 0.}
+    nml["HORIZONTAL_MIXING_SETTINGS"]["tnu2"] = 0.
     nml["EOS_SETTINGS"].update({"rho0": 1000, "Tcoef": 0.2, "T0": 1.0})
     nml["S_COORD"]["theta_b"] = 2.0
     converted, p = _convert(tmp_path, FILAMENT_KEYS, nml, force=True)
@@ -915,6 +950,80 @@ def test_migrate_group_terminators(open_, end):
     assert new["surface_restoring_settings"] == {"restore_sss": True, "dsssdt": 7.0}
     assert new["surf_frc_settings"] == {"surf_frc_type": "flux"}
     assert "sss_correction" not in new
+
+
+def _group_keys(nml):
+    return {g: set(v) for g, v in nml.items()}
+
+
+def test_namelist_only_main_since_0_16_0(tmp_path):
+    """The template of main just before the five groups were folded (namelist_cc772c28.nml)
+    converts to a namelist with the folded keys in TIME_STEPPING and HORIZONTAL_MIXING_SETTINGS,
+    their values unchanged, and the same groups and keys as today's src/namelist.nml."""
+    src, p = _namelist_only(tmp_path, (OLD_CPPDEFS / "namelist_cc772c28.nml").read_text())
+    assert p.returncode == 0, p.stdout + p.stderr
+    old = f90nml.read(src)
+    out = tmp_path / "in_converted.nml"
+    new = f90nml.read(out)
+    folded = {"reference_date_settings", "stdout_diag_settings", "lateral_visc_settings",
+              "tracer_diff2", "gamma2_settings"}
+    assert folded <= set(old) and not (folded & set(new))
+    assert new["time_stepping"]["reference_date"] == [2000, 1, 1]
+    assert new["time_stepping"]["code_check_mode"] is False
+    hm = new["horizontal_mixing_settings"]
+    assert hm == {"visc2": old["lateral_visc_settings"]["visc2"], "tnu2": old["tracer_diff2"]["tnu2"],
+                  "gamma2": old["gamma2_settings"]["gamma2"]}
+    text = out.read_text()
+    for comment in ("! Horizontal Laplacian kinematic viscosity (m2/s); 0 for none",
+                    "! Horizontal Laplacian diffusion (m2/s) for each tracer; 0 for none",
+                    "! diagnostics in stdout formatted for code testing"):
+        assert comment in text
+    # the converted template has the groups and keys of the new template (the values the new
+    # template shows differ in the TS_OUTPUT switches, which the conversion does not change)
+    assert _group_keys(new) == _group_keys(f90nml.read(ROMS_ROOT / "src/namelist.nml"))
+    assert f90nml.read(out)["ts_output_settings"]["wrt_temp"] is False
+
+
+def test_cpp_decided_tnu2_visc2_stay_where_the_old_key_was(tmp_path):
+    """A 0.16.0 namelist with TRACER_DIFF2 and LATERAL_VISC_SETTINGS, with and without TS_DIF2 and
+    UV_VIS2 in cppdefs.opt, ends with one tnu2 and one visc2, in HORIZONTAL_MIXING_SETTINGS only,
+    with the value the build decided."""
+    nml_text = ("&GRID_SETTINGS\n  grdname = 'g.nc'\n/\n"
+                "&TRACER_DIFF2\n  tnu2 = 3*10.0 ! m2/s\n/\n"
+                "&LATERAL_VISC_SETTINGS\n  visc2 = 5.0 ! viscosity\n/\n")
+    for keys, tnu2, visc2 in ((["UV_ADV", "MASKING"], [0.0] * 3, 0.0),
+                              (["UV_ADV", "MASKING", "TS_DIF2", "UV_VIS2"], [10.0] * 3, 5.0)):
+        run = tmp_path / ("with" if "TS_DIF2" in keys else "without")
+        run.mkdir()
+        src = run / "namelist.nml"
+        src.write_text(nml_text)
+        cpp = _write_cppdefs(run / "cppdefs.opt", keys)
+        p = _cli(cpp, src, cwd=run)
+        assert p.returncode == 0, p.stdout + p.stderr
+        out = run / "namelist_converted.nml"
+        new = f90nml.read(out)
+        assert new["horizontal_mixing_settings"] == {"tnu2": tnu2, "visc2": visc2}
+        assert not ({"tracer_diff2", "lateral_visc_settings"} & set(new))
+        text = out.read_text().upper()
+        assert text.count("TNU2") == 1 and text.count("VISC2") == 1
+        assert "! M2/S" in text and "! VISCOSITY" in text   # the comments went with the keys
+        assert list(new).index("horizontal_mixing_settings") == 1   # where the first old group was
+
+
+def test_migration_into_existing_time_stepping(tmp_path):
+    """A key that moves into a group that exists is added at its end, with value and comment."""
+    src, p = _namelist_only(
+        tmp_path, "&TIME_STEPPING\n  ntimes = 5  ! steps\n  dt = 40\n/\n"
+                  "&REFERENCE_DATE_SETTINGS\n  reference_date = 2012, 3, 4 ! the day\n/\n"
+                  "&STDOUT_DIAG_SETTINGS code_check_mode = .true. /\n")
+    assert p.returncode == 0, p.stdout + p.stderr
+    out = tmp_path / "in_converted.nml"
+    new = f90nml.read(out)
+    assert new["time_stepping"] == {"ntimes": 5, "dt": 40, "reference_date": [2012, 3, 4],
+                                    "code_check_mode": True}
+    assert not ({"reference_date_settings", "stdout_diag_settings"} & set(new))
+    text = out.read_text()
+    assert "! steps" in text and "! the day" in text
 
 
 def test_table_matches_roms_scan():

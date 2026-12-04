@@ -4,9 +4,7 @@ module diag_mod
   private
 
   character(len=8) :: module_name = "diag_mod"
-  logical, public :: code_check_mode = .false.
-  namelist /STDOUT_DIAG_SETTINGS/ code_check_mode
-  public :: diag, read_nml_stdout_diag
+  public :: diag
 
 contains
 
@@ -23,33 +21,6 @@ contains
 ! and, finally, MPI reduction to compute global integrals.
 
 
-
-
-  subroutine read_nml_stdout_diag
-    use, intrinsic :: iso_fortran_env, only: iostat_end
-    use error_handling_mod, only: error_log
-    use namelist_open_mod, only: open_namelist_file
-!     Read the "STDOUT_DIAG_SETTINGS" section of the namelist file
-    integer(kind=4) ::  namelist_unit, ios
-    character(len=20) :: sr_name = "read_nml_stdout_diag"
-    character(len=512) :: msg = ""
-    ! Read namelist
-    call open_namelist_file(namelist_unit)
-    rewind(namelist_unit)
-
-    read (unit=namelist_unit, nml=STDOUT_DIAG_SETTINGS, iostat=ios, iomsg=msg)
-
-    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
-      call error_log%raise_global(&
-      &context = module_name//'/'//sr_name,&
-      &info='could not read STDOUT_DIAG_SETTINGS'&
-      &//' section of namelist file: '&
-      &//trim(msg)&
-      &)
-    end if
-    close(namelist_unit)
-
-  end subroutine read_nml_stdout_diag
 
 
   subroutine diag
@@ -95,7 +66,7 @@ contains
     &mynode, nsub_e, nsub_x, ocean_grid_comm
     use scalars, only:&
     &diag_sync, dt, g, iic, nz, nstp,&
-    &rho0, tdays
+    &rho0, tdays, code_check_mode
     use mpi_f08, only: mpi_real8, mpi_status_size, mpi_wtime
     use timers, only: tstart
     use error_handling_mod, only: error_log

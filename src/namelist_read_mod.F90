@@ -55,14 +55,13 @@ contains
     use zslice_output, only: read_nml_zslice      !ZSLICE_SETTINGS
     use eos_vars, only: read_nml_eos              !EOS_SETTINGS (required)
     use roms_read_write, only: read_nml_roms_read_write  ! SIMULATION_NAME_SETTINGS,
-                                                         ! INITIAL_CONDITIONS
+                                                         ! INITIAL_CONDITIONS, FORCING_FILES
     use marbl_driver, only: read_nml_marbl         !MARBL_BIOGEOCHEMISTRY_SETTINGS (use_marbl)
-    use scalars, only: read_nml_scalars, check_ndtfast !GAMMA2_SETTINGS, TRACER_DIFF2, BOTTOM_DRAG_SETTINGS,
-    !                                                  VERTICAL_MIXING_SETTINGS, LATERAL_VISC_SETTINGS,
-    !                                                  TIME_STEPPING, V_SPONGE_SETTINGS
+    use scalars, only: read_nml_scalars, check_ndtfast !HORIZONTAL_MIXING_SETTINGS, BOTTOM_DRAG_SETTINGS,
+    !                                                  VERTICAL_MIXING_SETTINGS, TIME_STEPPING,
+    !                                                  V_SPONGE_SETTINGS
     use scoord, only: read_nml_scoord !SCOORD_SETTINGS
     use pio_roms, only: read_nml_pio              !PIO_SETTINGS (pio_stride, pio_direct_read)
-    use diag_mod, only: read_nml_stdout_diag
     use open_boundary_mod, only: read_nml_boundary  !BOUNDARY_SETTINGS (optional)
     use numerics_settings_mod, only: read_nml_numerics  !NUMERICS_SETTINGS (optional)
     use implicit_fs_mod, only: read_nml_implicit_fs, fs_on !IMPLICIT_FS (optional)
@@ -105,7 +104,6 @@ contains
     call read_nml_scalars
    call read_nml_scoord
    call read_nml_tracers
-   call read_nml_stdout_diag
    call read_nml_implicit_fs
    call check_ndtfast(fs_on)   ! TIME_STEPPING ndtfast: required with the split free surface
    call read_nml_nhmg

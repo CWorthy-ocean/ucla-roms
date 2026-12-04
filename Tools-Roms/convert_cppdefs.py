@@ -31,7 +31,9 @@ can be deleted.
 
 Besides the keys, release 0.17 moved and renamed namelist keys between groups (the boundary
 settings into BOUNDARY_SETTINGS, the surface restoring switches and rates into
-SURFACE_RESTORING_SETTINGS, the equation of state into EOS_SETTINGS, and so on; the table MOVES
+SURFACE_RESTORING_SETTINGS, the equation of state into EOS_SETTINGS, reference_date and
+code_check_mode into TIME_STEPPING, visc2, tnu2 and gamma2 into HORIZONTAL_MIXING_SETTINGS, and
+so on; the table MOVES
 below has every one), and replaced some keys by one value (cdr_forcing_type, vmix_scheme,
 v_sponge = 0 for use_boundary_sponge = .false.). The conversion applies that migration to the
 namelist after the cpp keys. It goes by what is in the namelist, not by the version it came
@@ -453,6 +455,11 @@ MOVES = (
     + _rows("upscale_settings", "upscale_settings",
             [("output_period_uscl", "output_period_upscale"), ("nrpf_uscl", "nrpf_upscale")])
     + _rows("sponge_tune_settings", "sponge_tune_settings", [("ub_tune", "apply_sponge_tune")])
+    + _rows("reference_date_settings", "time_stepping", ["reference_date"])
+    + _rows("stdout_diag_settings", "time_stepping", ["code_check_mode"])
+    + _rows("lateral_visc_settings", "horizontal_mixing_settings", ["visc2"])
+    + _rows("tracer_diff2", "horizontal_mixing_settings", ["tnu2"])
+    + _rows("gamma2_settings", "horizontal_mixing_settings", ["gamma2"])
 )
 
 # A group that took a new name whole: every key of it moves, whatever it is called
@@ -461,7 +468,8 @@ GROUP_RENAMES = {"tides_settings": "tidal_frc_settings"}   # TIDES_SETTINGS is r
 # The groups that are gone: one that a migration left without a setting is deleted
 RETIRED_GROUPS = {"periodic_settings", "open_boundary_settings", "ubind_settings", "sss_correction",
                   "sst_correction", "dic_alk_correction", "rho0_settings", "lin_rho_eos_settings",
-                  "tides_settings"}
+                  "tides_settings", "reference_date_settings", "stdout_diag_settings",
+                  "lateral_visc_settings", "tracer_diff2", "gamma2_settings"}
 
 # Settings that became one value (see _migrate_value_maps): the old keys, which ROMS stops on
 VALUE_MAP_KEYS = (
@@ -818,22 +826,22 @@ def convert(defined, nml, since=None):
     if "UV_VIS2" not in active:
         pass
     elif "UV_VIS2" not in keys:
-        r.set("lateral_visc_settings", "visc2", 0.0)
-        say("UV_VIS2", "not defined: LATERAL_VISC_SETTINGS visc2 = 0.0")
+        r.set("horizontal_mixing_settings", "visc2", 0.0)
+        say("UV_VIS2", "not defined: HORIZONTAL_MIXING_SETTINGS visc2 = 0.0")
     else:
-        say("UV_VIS2", "defined: LATERAL_VISC_SETTINGS visc2 as the namelist has it")
+        say("UV_VIS2", "defined: HORIZONTAL_MIXING_SETTINGS visc2 as the namelist has it")
     if "TS_DIF2" not in active:
         pass
     elif "TS_DIF2" not in keys:
-        tnu2 = _nml_get(nml, "tracer_diff2", "tnu2")
+        tnu2 = _nml_get(nml, "horizontal_mixing_settings", "tnu2")
         if tnu2 is None:
             say("TS_DIF2", "not defined: the namelist sets no tnu2, whose default is 0")
         else:
             n = len(tnu2) if isinstance(tnu2, list) else 1
-            r.set("tracer_diff2", "tnu2", [0.0] * n if n > 1 else 0.0)
-            say("TS_DIF2", "not defined: TRACER_DIFF2 tnu2 = 0 for every tracer")
+            r.set("horizontal_mixing_settings", "tnu2", [0.0] * n if n > 1 else 0.0)
+            say("TS_DIF2", "not defined: HORIZONTAL_MIXING_SETTINGS tnu2 = 0 for every tracer")
     else:
-        say("TS_DIF2", "defined: TRACER_DIFF2 tnu2 as the namelist has it")
+        say("TS_DIF2", "defined: HORIZONTAL_MIXING_SETTINGS tnu2 as the namelist has it")
 
     # The boundary sponge: 0.16.0 added it to the viscosity only with UV_VIS2, and to the
     # tracer diffusivity only with TS_DIF2 (set_nudgcof_mod.F90); now it adds to both
@@ -896,7 +904,7 @@ def convert(defined, nml, since=None):
     # the BGC diagnostics switches were namelist keys at 0.16.0 already), or its cppdefs.opt
     # has none of the keys every case had then
     old_names = ({(p.group, n) for p in PARTNERS.values() for n in p.names}
-                 | {("lateral_visc_settings", "visc2"), ("tracer_diff2", "tnu2"),
+                 | {("horizontal_mixing_settings", "visc2"), ("horizontal_mixing_settings", "tnu2"),
                     ("v_sponge_settings", "v_sponge"), ("v_sponge_settings", "v_sponge_trc"),
                     ("param_settings", "nt_cdr_oae"), ("param_settings", "nt_cdr_dor"),
                     ("bgc_settings", "wrt_bgc_dia_his"), ("bgc_settings", "wrt_bgc_dia_avg")})
@@ -1185,14 +1193,15 @@ class Migration:
         return bool(self.report)
 
 
-def migrate(text, decided=()):
+def migrate(text, decided=(), only=None):
     """Bring the namelist `text` to the vocabulary of 0.17: each key of MOVES that is in the
     text goes to its new group under its new name, with its value and its comment; groups
     left empty are deleted; the settings that became one value are replaced (see
     _migrate_value_maps). Only what is present is touched. `decided` is the set of (group,
     key) that the cpp-key conversion sets already: the namelist's old key is dropped, the
     cppdefs.opt having decided. When the new place holds a value already, the new value is
-    kept and the old key dropped, with a warning, or an error if the two values differ."""
+    kept and the old key dropped, with a warning, or an error if the two values differ. With
+    `only` (a predicate on a Move), just the rows it accepts are applied."""
     try:
         import f90nml
     except ImportError:
@@ -1223,7 +1232,7 @@ def migrate(text, decided=()):
         found = _items(lines, old)
         if found is not None:
             todo += [Move(old, it["name"], new, it["name"]) for it in found[1]]
-    todo = [m for m in todo if present(m.old_group, m.old_key)]
+    todo = [m for m in todo if present(m.old_group, m.old_key) and (only is None or only(m))]
     todo.sort(key=lambda m: _group_lines(lines, m.old_group)[0])
     for m in todo:
         og, ok, ng, nk = m.old_group, m.old_key.lower(), m.new_group, m.new_key
@@ -1254,14 +1263,15 @@ def migrate(text, decided=()):
             _add_item(lines, ng, piece, after_group=og)
             mig.removed.append((og, ok))
             mig.report.append(where)
-    _migrate_value_maps(lines, before, decided, mig, touched)
+    if only is None:
+        _migrate_value_maps(lines, before, decided, mig, touched)
     for g in sorted(touched):
         found = _items(lines, g)
         if g in RETIRED_GROUPS and found is not None:
             if not found[1]:
                 _drop_empty_group(lines, g)
                 mig.report.append(f"{g.upper()} is empty now: deleted")
-            else:
+            elif only is None:
                 mig.warnings.append(f"{g.upper()} is gone, but still holds " + ", ".join(it["name"] for it in found[1])
                                     + ": ROMS does not know them")
     mig.text = "".join(lines)
@@ -1364,8 +1374,18 @@ def plan_conversion(src_text, result):
     """The namelist text to write, and the settings left for f90nml.patch, when the cpp
     conversion `result` (an empty Result for --namelist-only) and then the migration stage
     are applied to `src_text`. Returns (text, patch, migration)."""
-    text, patch = _edit_text(src_text, result)
+    # A setting the cpp keys decide, whose group is new in 0.17 and not in the text yet, is
+    # edited where the old key was: that key moves first, keeping its comment and layout
+    # (f90nml.patch would add the group at the end of the file, and write an array badly)
+    absent = {g for g in result.settings if _group_lines(src_text.splitlines(keepends=True), g) is None}
+    wanted = {(g, n.lower()) for g in absent for n in result.settings[g]}
+    pre = migrate(src_text, only=lambda m: (m.new_group, m.new_key.lower()) in wanted)
+    text, patch = _edit_text(pre.text, result)
     mig = migrate(text, {(g, n) for g, vals in result.settings.items() for n in vals})
+    mig.report = pre.report + mig.report
+    mig.removed = pre.removed + mig.removed
+    mig.warnings = pre.warnings + mig.warnings
+    mig.errors = pre.errors + mig.errors
     for group, values in mig.settings.items():
         patch.setdefault(group, {}).update(values)
     return mig.text, patch, mig
