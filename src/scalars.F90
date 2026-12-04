@@ -72,10 +72,10 @@ module scalars
   real(kind=8) start_time, dtfast, time_avg
   real(kind=8) :: dt = nml_unset                          ! TIME_STEPPING (required)
   real(kind=8) :: rdrg = nml_unset, rdrg2 = nml_unset, Zob = nml_unset   ! BOTTOM_DRAG_SETTINGS (required)
-  ! Wall slipperiness (GAMMA2_SETTINGS): +1 free slip, -1 no slip. Used
+  ! Wall slipperiness (HORIZONTAL_MIXING_SETTINGS): +1 free slip, -1 no slip. Used
   ! unless both directions are periodic; the default applies without the group.
   real(kind=8) :: gamma2 = 1._8
-  real(kind=8) :: visc2 = 0._8
+  real(kind=8) :: visc2 = 0._8   ! HORIZONTAL_MIXING_SETTINGS
 !     real :: xl,el
 
   real(kind=8) rho0   ! Boussinesq reference density [kg/m^3]; EOS_SETTINGS, read in eos_vars
@@ -129,6 +129,10 @@ module scalars
   ! read_namelists) and ninfo (default 1)
   integer(kind=4) :: ntimes = nml_unset_int, ndtfast = nml_unset_int, ninfo = 1
   integer(kind=4) forw_start
+  ! TIME_STEPPING: year, month, day that time (in seconds) counts from
+  integer(kind=4), dimension(3) :: reference_date = (/2000,1,1/)
+  ! TIME_STEPPING: format the stdout diagnostics for code testing
+  logical :: code_check_mode = .false.
 
 ! Physical constants:  Earth radius [m]; Aceleration of gravity
 !--------- ----------  duration of the day in seconds; Specific
@@ -147,12 +151,10 @@ module scalars
 #endif
 
   real(kind=8) :: init = 0. !=1.0D+33          ! initialize all arrays. set to huge number to check for bugs.
-  namelist /GAMMA2_SETTINGS/ gamma2
   namelist /BOTTOM_DRAG_SETTINGS/ &
   &     zob, &
   & rdrg, rdrg2, linear_drag
-  namelist /LATERAL_VISC_SETTINGS/ visc2
-  namelist /TIME_STEPPING/ dt, ndtfast, ntimes, ninfo
+  namelist /TIME_STEPPING/ dt, ndtfast, ntimes, ninfo, reference_date, code_check_mode
   namelist /V_SPONGE_SETTINGS/ v_sponge, v_sponge_trc, sponge_profile
   ! tnu2 and akt_bak lists may hold values for this many tracers, as in the GPU code
   integer(kind=4), parameter :: max_nml_tracers = 512
@@ -174,35 +176,21 @@ contains
     call open_namelist_file(namelist_unit)
 
 !================================================================================
-! set `gamma2` (optional group; read whenever present, used unless the grid is doubly periodic)
-    rewind(namelist_unit)
-    read (unit=namelist_unit, nml=GAMMA2_SETTINGS, iostat=ios, iomsg=msg)
-    if (ios /= 0 .and. ios /= iostat_end) then
-      call error_log%raise_global( &
-      &   context = module_name//'/'//sr_name, &
-      &   info='could not read GAMMA2_SETTINGS' &
-      &        //' section of namelist file: ' &
-      &        //trim(msg) &
-      &      )
-    end if
-    if (.not. (ew_periodic .and. ns_periodic)) then
-      mpi_master_only write(*,'(5x,A,ES10.3,2x,2A)') &
-      &    'gamma2 =', gamma2, &
-      &    'slipperiness parameter: ',&
-      &    'free-slip = +1, or no-slip = -1.'
-    end if
-!================================================================================
-!     set `tnu2`
+! set `visc2`, `tnu2` and `gamma2` (optional group HORIZONTAL_MIXING_SETTINGS; gamma2 is used
+! unless the grid is doubly periodic)
     allocate(tnu2(NT))
-    call read_tracer_diff2(namelist_unit, tnu2, ios, msg)
+    call read_horizontal_mixing(namelist_unit, tnu2, ios, msg)
     if (ios /= 0 .and. ios /= iostat_end) then
       call error_log%raise_global( &
       &   context = module_name//'/'//sr_name, &
-      &   info='could not read TRACER_DIFF2' &
+      &   info='could not read HORIZONTAL_MIXING_SETTINGS' &
       &        //' section of namelist file: ' &
       &        //trim(msg) &
       &      )
     end if
+    mpi_master_only write(*,'(6x,A,ES10.3,2x,A)') &
+    &    'visc2 =', visc2, &
+    &    'horizontal Laplacian kinematic viscosity [m^2/s]'
     do itrc = 1, NT
       if (itrc == itemp) then
         mpi_master_only write(*, &
@@ -218,7 +206,12 @@ contains
         &    'diffusion for tracer ', itrc, ', [m^2/s]'
       end if
     end do
-
+    if (.not. (ew_periodic .and. ns_periodic)) then
+      mpi_master_only write(*,'(5x,A,ES10.3,2x,2A)') &
+      &    'gamma2 =', gamma2, &
+      &    'slipperiness parameter: ',&
+      &    'free-slip = +1, or no-slip = -1.'
+    end if
 !================================================================================
 ! set rdrg, rdrg2
     rewind(namelist_unit)
@@ -308,22 +301,6 @@ contains
       &       mixing_type,' vertical mixing [m^2/s] for tracer #', &
       &       itrc
     end do
-!===============================================================================
-!visc2 (optional group: 0, no viscosity)
-    rewind(namelist_unit)
-    read (unit=namelist_unit, nml=LATERAL_VISC_SETTINGS, iostat=ios, iomsg=msg)
-
-    if (ios /= 0 .and. ios /= iostat_end) then
-      call error_log%raise_global( &
-      &   context = module_name//'/'//sr_name, &
-      &   info='could not read LATERAL_VISC_SETTINGS' &
-      &        //' section of namelist file: ' &
-      &        //trim(msg) &
-      &      )
-    end if
-    mpi_master_only write(*,'(6x,A,ES10.3,2x,A)') &
-    &    'visc2 =', visc2, &
-    &    'horizontal Laplacian kinematic viscosity [m^2/s]'
 !===============================================================================
 !dt, dtfast, ndtfast, ntimes ninfo
     rewind(namelist_unit)
@@ -415,24 +392,25 @@ contains
     &   context = context, info=group//' '//key//' is required (no default)')
   end subroutine require_real
 
-  subroutine read_tracer_diff2(namelist_unit, tnu2_nt, ios, msg)
-!     Read tnu2 from the optional TRACER_DIFF2 group (absent: 0). The list
-!     may be longer than the run's number of tracers (up to max_nml_tracers);
-!     the extra values are ignored, as in the GPU code.
+  subroutine read_horizontal_mixing(namelist_unit, tnu2_nt, ios, msg)
+!     Read visc2, tnu2 and gamma2 from the optional HORIZONTAL_MIXING_SETTINGS group
+!     (absent: visc2 = 0, tnu2 = 0, gamma2 = 1). The tnu2 list may be longer than
+!     the run's number of tracers (up to max_nml_tracers); the extra values are
+!     ignored, as in the GPU code.
     implicit none
     integer(kind=4), intent(in) :: namelist_unit
     real(kind=8), intent(out) :: tnu2_nt(:)
     integer(kind=4), intent(out) :: ios
     character(len=*), intent(inout) :: msg
     real(kind=8), allocatable :: tnu2(:)
-    namelist /TRACER_DIFF2/ tnu2
+    namelist /HORIZONTAL_MIXING_SETTINGS/ visc2, tnu2, gamma2
 
     allocate(tnu2(max(max_nml_tracers, size(tnu2_nt))))
     tnu2 = 0._8
     rewind(namelist_unit)
-    read (unit=namelist_unit, nml=TRACER_DIFF2, iostat=ios, iomsg=msg)
+    read (unit=namelist_unit, nml=HORIZONTAL_MIXING_SETTINGS, iostat=ios, iomsg=msg)
     tnu2_nt = tnu2(1:size(tnu2_nt))
-  end subroutine read_tracer_diff2
+  end subroutine read_horizontal_mixing
 
   subroutine read_vertical_mixing(namelist_unit, akv, akt, ios, msg)
 !     Read akv_bak, akt_bak, vmix_scheme and the module's lmd_* settings from

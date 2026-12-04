@@ -16,6 +16,7 @@ ntimes = 8064             ! Number of time steps in this run
 dt = 300                  ! Time step (seconds)
 ndtfast = 30              ! Number of fast time-steps per slow timestep
 ninfo = 1                 ! Number of steps between runtime diagnostics (STDOUT)
+code_check_mode = .false.   ! diagnostics in stdout formatted for code testing
 /
 
 !================================================================================
@@ -48,7 +49,6 @@ nt_bgc = 32                   ! Number of BGC tracers
 salinity = .true.              ! Carry salinity
 mpi_masking = .false.          ! Tiling from the land mask (needs a build with make PIO=yes)
 /
-
 
 &INITIAL_CONDITIONS                                            !roms_read_write.F
 !---------------------------
@@ -336,18 +336,6 @@ S0 = 1.0         ! Reference salinity               (psu)
 rho0 = 1027.5    ! Boussinesq reference density (kg/m3)
 /
 
-&GAMMA2_SETTINGS                                                       !scalars.F
-!---------------
-gamma2 = 1.0 ! Slipperiness parameter (free-slip = +1, no-slip = -1)
-/
-
-&TRACER_DIFF2                                                          !scalars.F
-!------------
-! Optional group; values beyond the number of tracers are ignored
-!------------
-tnu2=0.0 0.0 ! Horizontal Laplacian diffusion (m2/s) for each tracer
-/
-
 &BOTTOM_DRAG_SETTINGS                                                  !scalars.F
 !--------------------
 rdrg = 0.e-4   ! Linear bottom drag co-efficient (m/s)
@@ -368,11 +356,11 @@ lmd_convec = .false.   ! T: with lmd_rimix, convective adjustment where the Rich
 vmix_scheme = 'lmd'
 /
 
-&LATERAL_VISC_SETTINGS                                                 !scalars.F
-!---------------------
-! Optional group
-!---------------------
-visc2 = 0. ! Horizontal Laplacian kinematic viscosity (m2/s)
+&HORIZONTAL_MIXING_SETTINGS                                            !scalars.F
+!--------------------------
+visc2 = 0.     ! Horizontal Laplacian kinematic viscosity (m2/s)
+tnu2 = 0.0 0.0 ! Horizontal Laplacian diffusion (m2/s) for each tracer; values beyond the number of tracers are ignored
+gamma2 = 1.0   ! Slipperiness parameter (free-slip = +1, no-slip = -1)
 /
 
 &BOUNDARY_SETTINGS                                        !open_boundary_mod.F90
@@ -412,12 +400,6 @@ diag_trc = .false.         ! Output tracer diagnostics
 output_period_diag = 3600       ! Output frequency (s)
 nrpf_diag = 4                   ! Number of records per output file
 /
-
-&STDOUT_DIAG_SETTINGS
-!-----------------------------
-code_check_mode = .false.   ! diagnostics in stdout formatted for code testing
-/
-
 
 &RANDOM_OUTPUT_SETTINGS
 !----------------------

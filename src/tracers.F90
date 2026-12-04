@@ -90,8 +90,8 @@ module tracers
   integer(kind=4),dimension(:),public, allocatable :: NT_2_t_avg                     ! convert index from t(itrc) to
   integer(kind=4),public        :: n_t_avg                               ! number of tracer averages to output <= NT
 
-  logical, public :: wrt_temp = .false., wrt_salt = .false., wrt_temp_dia = .false., wrt_salt_dia = .false.
-  logical, public :: wrt_avg_temp = .false., wrt_avg_salt = .false.  ! .false. if absent from namelist
+  logical, public :: wrt_temp = .true., wrt_salt = .true., wrt_temp_dia = .false., wrt_salt_dia = .false.
+  logical, public :: wrt_avg_temp = .true., wrt_avg_salt = .true.
   logical, public :: wrt_passive = .true.  ! passive and CDR_LITE tracers in history files
   namelist /TS_OUTPUT_SETTINGS/ wrt_temp, wrt_salt, wrt_avg_temp, wrt_avg_salt,&
   &wrt_temp_dia, wrt_salt_dia, wrt_passive

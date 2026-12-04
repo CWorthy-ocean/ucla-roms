@@ -13,10 +13,10 @@ With the standard tiling (no tiles skipped over land, as `mpi_masking` does), th
 Start from `$ROMS_ROOT/src/namelist.nml`, which contains the groups below. Every setting has a default in the code, listed with it below (a few settings of the required groups, such as `dt`, have none: ROMS stops with a message naming one that is left out), so a namelist needs only what differs from the defaults. Most `IMPLICIT_FS` solver settings are described below but left out of the template, so their defaults apply.
 
 - **Required groups:** `PARAM_SETTINGS`, `GRID_SETTINGS`, `S_COORD`, `TIME_STEPPING`, `INITIAL_CONDITIONS`, `SIMULATION_NAME_SETTINGS`, `EOS_SETTINGS` and `BOTTOM_DRAG_SETTINGS`. ROMS stops at start-up when one is missing.
-- **Every other group is optional.** A group that is left out (or a setting left out of a group) has its defaults. Without `SURF_FRC_SETTINGS` there is no surface forcing (`surf_frc_type = 'none'`; with the group present the default is `'bulk'`), and without `FORCING_FILES` there are no forcing files. A group that ROMS used to read only under some condition (`GAMMA2_SETTINGS`, the restoring settings, the linear equation of state, `BGC_SETTINGS`) is read whenever it is present, and its settings are used where they apply.
+- **Every other group is optional.** A group that is left out (or a setting left out of a group) has its defaults. Without `SURF_FRC_SETTINGS` there is no surface forcing (`surf_frc_type = 'none'`; with the group present the default is `'bulk'`), and without `FORCING_FILES` there are no forcing files. A group that ROMS used to read only under some condition (the wall slipperiness `gamma2`, the restoring settings, the linear equation of state, `BGC_SETTINGS`) is read whenever it is present, and its settings are used where they apply.
 - **Start-up check.** Before it reads the groups, ROMS scans the namelist file for names it does not know. It stops on a group or setting that a release retired, with a message that names the replacement and points to the converter `Tools-Roms/convert_cppdefs.py` (see [compile-time settings](compile_time_settings.md#converting-a-case-that-has-a-cppdefsopt)), and on a group name that no part of ROMS reads, which is a misspelling that would otherwise be skipped without a word. `TILE_SETTINGS` and `PASSIVE_TRACERS` (read by the GPU model only) and `ERROR_HANDLING_SETTINGS` are accepted. A misspelled setting inside a known group stops ROMS when the group is read.
 
-The sections follow the order of the template: the run (`SIMULATION_NAME_SETTINGS`, `TIME_STEPPING`, `REFERENCE_DATE_SETTINGS`), the domain (`PARAM_SETTINGS`, `GRID_SETTINGS`, `S_COORD`, `BOUNDARY_SETTINGS`), the files (`INITIAL_CONDITIONS`, `FORCING_FILES`, `PIO_SETTINGS`), the forcing (`SURF_FRC_SETTINGS`, `SURFACE_RESTORING_SETTINGS`, `RIVER_FRC_SETTINGS`, `TIDAL_FRC_SETTINGS`, `PIPE_FRC_SETTINGS`), the physics (`EOS_SETTINGS` to `NHMG_SETTINGS`), the biogeochemistry and CDR (`MARBL_BIOGEOCHEMISTRY_SETTINGS`, `CDR_FRC_SETTINGS`, `CDR_LITE_SETTINGS`), nesting (`EXTRACT_DATA_SETTINGS`, `UPSCALE_SETTINGS`) and the output settings.
+The sections follow the order of the template: the run (`SIMULATION_NAME_SETTINGS`, `TIME_STEPPING`), the domain (`PARAM_SETTINGS`, `GRID_SETTINGS`, `S_COORD`, `BOUNDARY_SETTINGS`), the files (`INITIAL_CONDITIONS`, `FORCING_FILES`, `PIO_SETTINGS`), the forcing (`SURF_FRC_SETTINGS`, `SURFACE_RESTORING_SETTINGS`, `RIVER_FRC_SETTINGS`, `TIDAL_FRC_SETTINGS`, `PIPE_FRC_SETTINGS`), the physics (`EOS_SETTINGS` to `NHMG_SETTINGS`), the biogeochemistry and CDR (`MARBL_BIOGEOCHEMISTRY_SETTINGS`, `CDR_FRC_SETTINGS`, `CDR_LITE_SETTINGS`), nesting (`EXTRACT_DATA_SETTINGS`, `UPSCALE_SETTINGS`) and the output settings.
 
 ### `SIMULATION_NAME_SETTINGS`
 (read by module `roms_read_write.F90`)
@@ -39,15 +39,8 @@ Required.
 | `dt` | Time step (seconds) (required: the run stops without it) |
 | `ndtfast` | Mode-splitting ratio. Number of "fast" time-steps (for 2D equations) per "slow" timestep (`dt`). Not used with `fs_mode = 'implicit'` (`IMPLICIT_FS`), where it may be left out; required with the split free surface: the run stops without it |
 | `ninfo` | Number of steps between runtime diagnostics printed to standard output (default 1) |
-
-### `REFERENCE_DATE_SETTINGS`
-(read by module `roms_read_write.F90`)
-
-Optional: if the group is missing, the reference date is 2000-01-01. ROMS stops if the group is there but cannot be read (a misspelled key, for example).
-
-| Setting | Description |
-|--------|-------------|
-| `reference_date` | Calendar date (year, month, day) of model time zero, e.g. `2000, 1, 1`. It sets the dates in output file names and the reference date in the description (`long_name`) of the output time variable. Use the reference date the input files were made with (roms-tools' `model_reference_date`, by default 2000-01-01). |
+| `code_check_mode` | Format the runtime diagnostics in standard output for code testing (default `.false.`) |
+| `reference_date` | Calendar date (year, month, day) of model time zero (default `2000, 1, 1`). It sets the dates in output file names and the reference date in the description (`long_name`) of the output time variable. Use the reference date the input files were made with (roms-tools' `model_reference_date`, by default 2000-01-01) |
 
 ### `PARAM_SETTINGS`
 (read by module `param.F90`)
@@ -267,32 +260,16 @@ Optional: without the group the defaults apply (the vertical mixing of Large, Mc
 
 ROMS prints the settings at start-up, with a line naming those not used. A case built without one of the former cpp keys `LMD_KPP`, `LMD_BKPP`, `LMD_NONLOCAL` or `LMD_RIMIX` must set the matching setting to `.false.`, and one built without `LMD_MIXING` must set `vmix_scheme = 'background'`, since the defaults are on; the `hbls` and `hbbl` output and restart variables exist only with `lmd_kpp` and `lmd_bkpp`.
 
-### `LATERAL_VISC_SETTINGS`
+### `HORIZONTAL_MIXING_SETTINGS`
 (read by module `scalars.F90`)
 
-Optional: without the group `visc2` is 0.
+Optional: without the group every setting has its default.
 
 | Setting | Description |
 |--------|-------------|
 | `visc2` | Horizontal Laplacian kinematic viscosity (m2/s; `0` for none) (default `0`) |
-
-### `TRACER_DIFF2`
-(read by module `scalars.F90`)
-
-Optional: without the group `tnu2` is 0.
-
-| Setting | Description |
-|--------|-------------|
 | `tnu2` | List of horizontal Laplacian diffusion (m2/s) for each tracer (`0` for none). Values beyond the number of tracers are ignored (default `0` for every tracer) |
-
-### `GAMMA2_SETTINGS`
-(read by module `scalars.F90`)
-
-Optional: without the group `gamma2` is `1`. It is not used when the domain is periodic in both directions ([`BOUNDARY_SETTINGS`](#boundary_settings)).
-
-| Setting | Description |
-|--------|-------------|
-| `gamma2` | Sliperiness parameter (free-slip = +1, no-slip = -1) (default `1`) |
+| `gamma2` | Wall slipperiness (free slip = +1, no slip = -1) (default `1`). Not used when the domain is periodic in both directions ([`BOUNDARY_SETTINGS`](#boundary_settings)) |
 
 ### `V_SPONGE_SETTINGS`
 (read by module `scalars.F90`)
@@ -516,10 +493,10 @@ Each record of the `_avg` files averages the model state at the end of every ste
 
 | Setting | Description |
 |--------|-------------|
-| `wrt_temp` | Include `temp` in history files if `.true.` (default `.false.`) |
-| `wrt_salt` | Include `salt` in history files if `.true.` (default `.false.`) |
-| `wrt_avg_temp` | Include `temp` in averages files if `.true.` (needs `wrt_file_avg`) (default `.false.`) |
-| `wrt_avg_salt` | Include `salt` in averages files if `.true.` (needs `wrt_file_avg`) (default `.false.`) |
+| `wrt_temp` | Include `temp` in history files if `.true.` (default `.true.`) |
+| `wrt_salt` | Include `salt` in history files if `.true.` (default `.true.`) |
+| `wrt_avg_temp` | Include `temp` in averages files if `.true.` (needs `wrt_file_avg`) (default `.true.`) |
+| `wrt_avg_salt` | Include `salt` in averages files if `.true.` (needs `wrt_file_avg`) (default `.true.`) |
 | `wrt_temp_dia` | Include the temperature terms in the diagnostics file if `.true.` (needs `diag_trc`) (default `.false.`) |
 | `wrt_salt_dia` | Include the salinity terms in the diagnostics file if `.true.` (needs `diag_trc`) (default `.false.`) |
 | `wrt_passive` | Include the passive and `CDR_LITE` tracers in history files if `.true.` (default), whatever `marbl_tracers_to_write` names. The averages (`_avg`) have them only with MARBL, when that list is empty or names them |
@@ -565,15 +542,6 @@ Controls output of diagnostics concerning the physical ocean state.
 | `diag_trc` | Output tracer diagnostics (default `.false.`) |
 | `output_period_diag` | Output period (s) (default `0`) |
 | `nrpf_diag` | Number of records per output file (default `0`) |
-
-### `STDOUT_DIAG_SETTINGS`
-(read by module `diag_mod.F90`)
-
-Controls output of diagnostics in model STDOUT
-
-| Setting | Description |
-|--------|-------------|
-| `code_check_mode` | Format standard output diagnostics for code testing (default `.false.`) |
 
 ### `RANDOM_OUTPUT_SETTINGS`
 (read by module `random_output.F90`)

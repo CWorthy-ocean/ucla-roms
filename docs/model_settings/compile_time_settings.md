@@ -93,8 +93,8 @@ These keys are namelist settings now (or build options). The converter writes ea
 | Switch | Namelist setting |
 |--------|------------------|
 | `SFLX_CORR`, `QCORRECTION`, `CFLX_CORR` | `restore_sss`, `restore_sst`, `restore_dic_alk` in [`SURFACE_RESTORING_SETTINGS`](runtime_settings.md#surface_restoring_settings) (default `.false.`), with the rates `dSSSdt`, `dSSTdt` and `dCdt` in the same group |
-| `UV_VIS2` | `visc2` in [`LATERAL_VISC_SETTINGS`](runtime_settings.md#lateral_visc_settings) (`0` for none), and the boundary sponge |
-| `TS_DIF2` | `tnu2` in [`TRACER_DIFF2`](runtime_settings.md#tracer_diff2) (`0` for none), and the boundary sponge |
+| `UV_VIS2` | `visc2` in [`HORIZONTAL_MIXING_SETTINGS`](runtime_settings.md#horizontal_mixing_settings) (`0` for none), and the boundary sponge |
+| `TS_DIF2` | `tnu2` in [`HORIZONTAL_MIXING_SETTINGS`](runtime_settings.md#horizontal_mixing_settings) (`0` for none), and the boundary sponge |
 | `SPONGE` | `v_sponge` and `v_sponge_trc` in [`V_SPONGE_SETTINGS`](runtime_settings.md#v_sponge_settings); no sponge is `v_sponge = 0` and `v_sponge_trc = 0`, which a case without the key must set. The sponge now acts on both the momentum and the tracers; the old build added it to the viscosity only with `UV_VIS2` and to the diffusivity only with `TS_DIF2`, so a case without one of those sets `v_sponge = 0` or `v_sponge_trc = 0` |
 | `SPONGE_TUNE` | `apply_sponge_tune` in [`SPONGE_TUNE_SETTINGS`](runtime_settings.md#sponge_tune_settings) (default `.false.`) |
 | `DIAGNOSTICS` | `diag_uv` and `diag_trc` in [`DIAGNOSTICS_SETTINGS`](runtime_settings.md#diagnostics_settings) (default `.false.`) |

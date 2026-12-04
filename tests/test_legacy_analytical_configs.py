@@ -94,7 +94,7 @@ def test_rivers_ana_no_slip(rivers_ana_conf, input_dir, tmp_path):
         run_dir = tmp_path / f"gamma2_{gamma2:+.0f}"
         run_dir.mkdir()
         nml = rivers_ana_namelist(input_dir)
-        nml["GAMMA2_SETTINGS"]["gamma2"] = gamma2
+        nml["HORIZONTAL_MIXING_SETTINGS"]["gamma2"] = gamma2
         rivers_ana_conf.run(nml, cwd=run_dir)
         with xr.open_dataset(join_output(run_dir, "roms_his.20000101000000")) as ds:
             assert float(np.squeeze(ds.attrs["gamma2"])) == gamma2
@@ -133,7 +133,7 @@ def test_filament(tmp_path, input_dir, reference_results):
     )
     # no LMD mixing: Akv and Akt from ana_vmix.h
     nml["VERTICAL_MIXING_SETTINGS"] = {"akv_bak": 0., "akt_bak": 0., "vmix_scheme": "analytical"}
-    nml["TRACER_DIFF2"] = {"tnu2": 0.}  # one tracer (no salinity), like akt_bak
+    nml["HORIZONTAL_MIXING_SETTINGS"]["tnu2"] = 0.  # one tracer (no salinity), like akt_bak
     # linear equation of state: no Scoef and S0 without salinity
     nml["EOS_SETTINGS"] = {"eos": "linear", "rho0": 1000, "Tcoef": 0.2, "T0": 1.0}
     nml["S_COORD"]["theta_b"] = 2.0

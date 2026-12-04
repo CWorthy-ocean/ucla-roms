@@ -42,6 +42,7 @@ _PRE_017_TEMPLATE_VALUES = {
     "PIPE_FRC_SETTINGS": {"npip": 1},
     "EOS_SETTINGS": {"Tcoef": 0.2, "T0": 1.0, "Scoef": 0.822, "S0": 1.0},
     "V_SPONGE_SETTINGS": {"v_sponge": 1.0},
+    "TS_OUTPUT_SETTINGS": {"wrt_temp": False, "wrt_salt": False, "wrt_avg_temp": False, "wrt_avg_salt": False},
     "SPONGE_TUNE_SETTINGS": {"wrt_sponge": True},
     "EXTRACT_DATA_SETTINGS": {
         "output_period_extract": 1800.0, "nrpf_extract": 48, "N_chd": 90,
@@ -113,7 +114,7 @@ def create_test_namelist_dict(input_dir: Path) -> dict:
     this_nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["interp_bgc_frc"] = True
     this_nml["BGC_SETTINGS"]["output_period_bgc_his"] = 400
 
-    this_nml["STDOUT_DIAG_SETTINGS"]["code_check_mode"] = True
+    this_nml["TIME_STEPPING"]["code_check_mode"] = True
 
     # MARBL with its default settings. The template names a "marbl_in" the
     # tests don't provide; ROMS used to create it empty and run on the

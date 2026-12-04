@@ -13,7 +13,7 @@ module roms_read_write
   &nf90_inq_varid, nf90_get_att, nf90_close, nf90_create,&
   &nf90_put_att, nf90_inquire_variable, nf90_inquire_dimension,&
   &nf90_get_var, nf90_clobber, nf90_64bit_data, nf90_max_name, nf90_inquire
-  use scalars, only: time, dt, sec2day, tdays, akt_bak, akv_bak
+  use scalars, only: time, dt, sec2day, tdays, akt_bak, akv_bak, reference_date
   use nc_read_write, only: nccreate, ncread
   use open_boundary_mod, only: ubind_used, ubind
   use dimensions, only:&
@@ -33,7 +33,7 @@ module roms_read_write
   use pio, only : PIO_closefile
 #endif
   use error_handling_mod, only: error_log ! Note, abort_check should be called by caller of set_frc_data
-  use instant_output, only: wrt_instant, instant_root_name, instant_reference_date
+  use instant_output, only: wrt_instant, instant_root_name
   implicit none
   character(len=15) :: module_name="roms_read_write"
 
@@ -43,7 +43,6 @@ module roms_read_write
   ! Time is in seconds relative to a reference date
 
   ! ---- user input begins
-  integer(kind=4),dimension(3) :: reference_date = (/2000,1,1/)  ! year, month, day
   integer(kind=4),parameter :: dt_format = 0
   integer(kind=4) :: cbf = 5  ! buffer size for coarse data array
   character(len=7),public :: frc_time
@@ -284,7 +283,6 @@ module roms_read_write
   namelist /SIMULATION_NAME_SETTINGS/ output_root_name, title
   namelist /INITIAL_CONDITIONS/ inifile, ana_initial
   namelist /FORCING_FILES/ frcfiles
-  namelist /REFERENCE_DATE_SETTINGS/ reference_date
 
   ! barotropic scheme of the run (namelist IMPLICIT_FS) for the global attributes of the output files; set
   ! by read_nml_implicit_fs through set_fs_global_atts (implicit_fs_mod uses this module, so it cannot be
@@ -356,21 +354,8 @@ contains
       &context = module_name//'/'//sr_name,&
       &info=error_info)
     end if
-!     Read in `reference_date` from the "REFERENCE_DATE_SETTINGS" section of the namelist file
-    ! Optional group: if it is absent (end of file) keep the default
-    rewind(namelist_unit)
-    read(unit=namelist_unit, nml=REFERENCE_DATE_SETTINGS, iostat=ios, iomsg=msg)
-    if (ios /= 0 .and. .not. is_iostat_end(ios)) then
-      call error_log%raise_global(&
-      &context = module_name//'/'//sr_name,&
-      &info='could not read REFERENCE_DATE_SETTINGS'&
-      &//' section of namelist file: '&
-      &//trim(msg)&
-      &)
-    end if
     output_root_name=trim(output_root_name)
     instant_root_name = output_root_name
-    instant_reference_date = reference_date
     mpi_master_only write(*,'(/1x,A)') trim(title)
 !==========================================================================================
     rewind(namelist_unit)
