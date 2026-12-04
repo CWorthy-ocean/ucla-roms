@@ -296,11 +296,13 @@ def test_retired_key_followed_by_tab_is_caught(physics_conf, input_dir, tmp_path
             f"mpirun -n {ncpu} {binary} namelist.nml", cwd=tmp_path, shell=True, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
+        print(proc.stdout)  # as ROMSConfiguration.run does, so a failure shows what ROMS said
         assert proc.returncode != 0
         assert squeezed(AFTER_NAMELISTS) not in squeezed(proc.stdout)
         if expected in squeezed(proc.stdout):
             return
-    pytest.fail(f"no run of {ABORT_ATTEMPTS} named the tab-separated retired key")
+    pytest.fail(f"no run of {ABORT_ATTEMPTS} named the tab-separated retired key; the last printed:\n"
+                f"{proc.stdout[-3000:]}")
 
 
 def test_cdr_source_without_forcing_type(physics_conf, input_dir, tmp_path):
