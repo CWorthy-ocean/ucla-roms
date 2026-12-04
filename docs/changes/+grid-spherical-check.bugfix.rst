@@ -1,1 +1,0 @@
-ROMS stops at start-up when a Cartesian grid file (``spherical = 'F'``) is read with ``spherical = .true.`` in ``GRID_SETTINGS``, the default; before, only the opposite mismatch stopped. Both checks now also run in ``make PIO=yes`` builds, which skipped them, and those builds now read the domain size ``xl`` and ``el`` of a Cartesian grid file.

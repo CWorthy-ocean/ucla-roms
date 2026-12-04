@@ -1,1 +1,0 @@
-A run continued from a monthly restart written by an earlier release starts one step before the month start: count its ``ntimes`` from there, or it stops one step short of the next month and writes a one-record restart that ROMS cannot start from.

@@ -1,1 +1,0 @@
-Five unused CPP keys are retired and their code removed: ``AKIMA`` (Akima horizontal tracer advection in the predictor step), ``LMD_DDMIX`` (double-diffusive mixing), ``MERGE_OVERLAP`` (merging overlapping KPP surface and bottom boundary layers), and the unfinished NHMG diagnostics ``DIAGNOSTICS_NHMG`` and ``NHMGDIAG``, which stopped every run.

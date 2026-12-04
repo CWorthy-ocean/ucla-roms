@@ -1,2 +1,0 @@
-The global attribute ``settings`` of the output files records ``restore_sss``, ``restore_sst`` and ``restore_dic_alk`` (``SURFACE_RESTORING_SETTINGS``) and the string ``vmix_scheme`` (``'lmd'``, ``'background'`` or ``'analytical'``), so it states the surface restoring and the vertical mixing scheme of a run.
-- The attributes ``v_sponge`` and ``v_sponge_trc`` are written only when the sponge is on (``v_sponge`` or ``v_sponge_trc`` is not 0), and ``v_sponge_trc`` is the value in effect (a negative setting is the value of ``v_sponge``).

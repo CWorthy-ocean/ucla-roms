@@ -1,1 +1,0 @@
-ROMS and the Tools-Roms programs now build on machines without ``/usr/bin/cpp``, such as compute nodes where only a compiler module provides ``cpp``: the build then uses the ``cpp`` on ``PATH``. Where ``/usr/bin/cpp`` exists, it is still used.

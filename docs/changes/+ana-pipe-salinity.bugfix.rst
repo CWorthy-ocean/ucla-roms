@@ -1,1 +1,0 @@
-The analytical pipe forcing (``ana_pipe_frc.h``) sets the salt of the pipe water only with ``salinity = .true.``, like the river forcing. Before, a temperature-only case wrote past the end of the pipe tracer array, or set passive tracer 1 to 1. A case with its own ``ana_pipe_frc.h`` needs the same ``if (salinity)``.

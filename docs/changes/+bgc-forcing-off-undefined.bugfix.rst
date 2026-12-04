@@ -1,1 +1,0 @@
-MARBL no longer receives uninitialized NOx or NHy deposition when they are not read from the forcing files: it is 0. ``wrt_bgc_his``, ``wrt_bgc_avg``, ``wrt_bgc_dia_his`` and ``wrt_bgc_dia_avg`` (``BGC_SETTINGS``) and ``interp_bgc_frc`` (``MARBL_BIOGEOCHEMISTRY_SETTINGS``) are ``.false.`` when left out; before, they were undefined.
