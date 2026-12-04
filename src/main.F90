@@ -118,6 +118,7 @@ contains
     use cdr_frc, only: cdr_source
     use upscale_output, only: do_upscale
     use pio_roms, only: parallel_io
+    use tracer_adv_mod, only: record_tracer_adv_settings
 #ifdef MARBL
     use bgc_forces, only: use_xco2air_forcing, use_nox_forcing, use_nhy_forcing
     use bgc_shared_vars, only: wrt_bgc_dia_his, wrt_bgc_dia_avg
@@ -193,6 +194,7 @@ contains
     call add_setting('diag_trc', diag_trc)
     call add_setting('cdr_source', cdr_source)                      ! CDR_FRC_SETTINGS
     call add_setting('do_upscale', do_upscale)                      ! UPSCALE_SETTINGS
+    call record_tracer_adv_settings                                 ! TRACER_ADVECTION_SETTINGS
     call add_setting('nhmg', nhmg_on)                               ! NHMG_SETTINGS
 #ifdef MARBL
     if (use_marbl) then   ! these are used only with use_marbl

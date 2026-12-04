@@ -8,7 +8,20 @@
 ! concentration of tracer "itrc" taken at time corresponding to "nstp"
 ! and already MULTIPLIED by Hz(:,:,:) at "nstp" in "pre_step3d_tile".
 
+      if (scheme(itrc) == SCHEME_DEFAULT) then
 # include "compute_horiz_tracer_fluxes.h"
+      else
+        ! HSIMT or MPDATA (tracer_adv_schemes_mod): fluxes of t(nstp) with the
+        ! corrector transports, river faces as for the default scheme. For
+        ! MPDATA these are the first-order upstream fluxes, corrected in pass B.
+        ! Not reached with adv_isoneutral (init_tracer_adv stops on that).
+        if (scheme(itrc) == SCHEME_HSIMT) then
+          call hsimt_hflux(k, itrc, FX, FE)
+        else
+          call upstream_hflux(k, itrc, FX, FE)
+        endif
+# include "compute_horiz_river_fluxes.h"
+      endif
 
 #ifdef UPSTREAM_TS
       if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
@@ -16,6 +29,20 @@
       endif
 #endif
 
+      if (split_flux(itrc)) then
+        ! Split-flux tracer: keep the final horizontal fluxes of this level in
+        ! the tracer's batch slot for the 3-D update (step3d_t_mod)
+        do j=jstr,jend
+          do i=istr,iend+1
+            fx3(i,j,k,split_slot(itrc))=FX(i,j)
+          enddo
+        enddo
+        do j=jstr,jend+1
+          do i=istr,iend
+            fe3(i,j,k,split_slot(itrc))=FE(i,j)
+          enddo
+        enddo
+      else
       do j=jstr,jend
         do i=istr,iend
           t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc) -dt*pm(i,j)&
@@ -24,6 +51,7 @@
           &)
         enddo
       enddo                 !-->  discard FX,FE
+      endif
       if (do_upscale) then
         call calc_forcing_rates(itrc,k,FX,FE,istr,iend,jstr,jend)
       endif

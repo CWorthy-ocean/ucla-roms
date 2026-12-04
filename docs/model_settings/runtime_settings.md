@@ -230,6 +230,23 @@ Optional: without the group (or a key) every setting keeps its default. By defau
 | `uv_adv` | Advection of momentum, horizontal and vertical, in the 3-D momentum equations (and in the `w` equation with `nhmg`); with `curvgrid` ([`GRID_SETTINGS`](#grid_settings)) also the curvilinear metric terms (default `.true.`). Replaces the cpp key `UV_ADV`: a case built without it must set `uv_adv = .false.` |
 | `uv_cor` | The Coriolis force in the 3-D momentum equations (default `.true.`). Replaces the cpp key `UV_COR`: a case built without it must set `uv_cor = .false.` |
 
+### `TRACER_ADVECTION_SETTINGS`
+(read by module `tracer_adv_mod.F90`)
+
+Optional: without the group, or with its lists empty, every tracer keeps the default advection of [`NUMERICS_SETTINGS`](#numerics_settings) and no limiter, bit for bit, and unlisted tracers are advected exactly as without the group. The settings choose, per tracer, another advection scheme for the corrector step, or a limiter that keeps the tracer non-negative. Tracers are named as in the output files (any case); `ALL_BGC` stands for every tracer after temperature and salinity. Each listed tracer adds work per time step: on a realistic MARBL domain (CCS 16 km, 32 tracers), the limiter on every BGC tracer made the tracer time step about 10% slower, HSIMT about 7% slower, and MPDATA about twice as slow, which doubled the run time.
+
+ROMS stops at start-up on a name that is not a tracer, on a tracer in both `mpdata_tracers` and `hsimt_tracers`, on `mpdata_iters` below 1, and on a listed tracer together with `adv_isoneutral` ([`NUMERICS_SETTINGS`](#numerics_settings)), `diag_trc` ([`DIAGNOSTICS_SETTINGS`](#diagnostics_settings)) or `do_upscale` ([`UPSCALE_SETTINGS`](#upscale_settings)), whose code paths the listed tracers do not take. ROMS prints the listed tracers and their settings at start-up.
+
+| Setting | Description |
+|--------|-------------|
+| `hsimt_tracers` | Tracers advected with HSIMT (Wu and Zhu 2010), horizontally and vertically together: third order and monotone (TVD), so it trims extrema (default: none) |
+| `mpdata_tracers` | Tracers advected with MPDATA (Smolarkiewicz), horizontally and vertically together: positive definite, with third-order terms and a non-oscillatory (beta-ratio) limiter on the antidiffusive passes; the most diffusive and most expensive option (default: none) |
+| `posdef_limit_tracers` | Tracers whose fluxes are limited so that no cell goes below zero (Skamarock 2006): each cell's outgoing advection and lateral diffusion fluxes (`tnu2` in `HORIZONTAL_MIXING_SETTINGS`, and the sponge) are scaled by the share of its content they may remove. Exactly conservative, and not monotone (it does not bound the tracer from above). Works with the default scheme, HSIMT or MPDATA. It does not stop the biogeochemistry (MARBL) from making a tracer negative (default: none) |
+| `mpdata_iters` | Antidiffusive passes of MPDATA, at least 1 (default `1`) |
+| `mpdata_plain` | `.true.`: MPDATA without the third-order terms and the beta-ratio limiter, which is cheaper and still positive definite, but not monotone (default `.false.`) |
+
+HSIMT and MPDATA use the explicit vertical velocity only; the implicit part (adaptive implicit vertical advection) is solved together with vertical mixing, as for every other tracer. `upstream_ts_land_curv` applies only to the default scheme; `parabolic_splines` applies to the vertical fluxes of tracers that are only limited.
+
 ### `BOTTOM_DRAG_SETTINGS`
 (read by module `scalars.F90`)
 

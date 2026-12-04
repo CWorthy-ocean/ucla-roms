@@ -209,6 +209,28 @@ uv_adv = .true.                 ! T: advection of momentum (with curvgrid in GRI
 uv_cor = .true.                 ! T: Coriolis force in the momentum equations
 /
 
+&TRACER_ADVECTION_SETTINGS                                     !tracer_adv_mod.F90
+!-------------------------
+! Per-tracer advection scheme and positivity limiter. Without this group every
+! tracer keeps the default scheme and no limiter. Tracers are named as in t_vname
+! (any case); ALL_BGC selects every tracer after temperature and salinity. An
+! unknown name, or a tracer in both scheme lists, stops the run at start, as does
+! a listed tracer with adv_isoneutral, diag_trc or do_upscale. Each listed tracer
+! adds work per step.
+! HSIMT (Wu and Zhu 2010): third order, monotone (TVD), horizontal and vertical.
+! MPDATA (Smolarkiewicz): positive definite, horizontal and vertical, the most
+!   diffusive and expensive option.
+! posdef_limit_tracers: scales the outgoing fluxes of each cell (advection and
+!   lateral diffusion, including the sponge) so it stays non-negative; exactly
+!   conservative, not monotone (Skamarock 2006). Works with any of the schemes.
+!-------------------------
+mpdata_tracers = ' '            ! Tracers advected with MPDATA
+hsimt_tracers = ' '             ! Tracers advected with HSIMT
+posdef_limit_tracers = ' '      ! Tracers with the positivity-only flux limiter
+mpdata_iters = 1                ! Antidiffusive passes of MPDATA (>= 1)
+mpdata_plain = .false.          ! T: MPDATA without third-order terms and beta-ratio limiter (cheaper)
+/
+
 &BOTTOM_DRAG_SETTINGS                                                !scalars.F90
 !--------------------
 rdrg = 0.e-4   ! (required) Linear bottom drag coefficient (m/s)
