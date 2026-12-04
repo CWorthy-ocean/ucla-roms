@@ -1,0 +1,270 @@
+.. _0.17.0:
+
+0.17.0
+------
+
+Upgrading
+~~~~~~~~~
+
+- ROMS has no CPP keys and no ``cppdefs.opt`` now: every former key is a namelist setting, a build option or retired. **Convert each case before you build it:** run ``$ROMS_ROOT/Tools-Roms/convert_cppdefs.py cppdefs.opt namelist.nml`` in the case directory, use the new namelist it writes (``namelist_converted.nml``), build with the options it prints, and delete ``cppdefs.opt``. ``make`` stops while the case directory still has a ``cppdefs.opt``. The compile-time settings page of the documentation lists what replaced each key. (`#544 <https://github.com/CWorthy-ocean/ucla-roms/pull/544>`_)
+
+  - **Don't delete** ``cppdefs.opt`` **without converting it.** Several settings are on by default, as the template ``cppdefs.opt`` had the keys, so a case that did not define a key would run with its feature on, and nothing would stop it. The converter writes every such setting: ``eos = 'linear'`` (without ``NONLIN_EOS``); ``vmix_scheme = 'background'`` or ``'analytical'`` (without ``LMD_MIXING``); ``.false.`` for ``lmd_kpp``, ``lmd_bkpp``, ``lmd_nonlocal``, ``lmd_rimix``, ``uv_adv``, ``uv_cor``, ``spherical``, ``curvgrid``, ``salinity``, ``obc_west``, ``obc_east``, ``obc_south``, ``obc_north``, ``use_m3_boundary_data`` and ``use_t_boundary_data`` (without the key that each replaced), and for ``use_xco2air_forcing``, ``use_nox_forcing`` and ``use_nhy_forcing`` in a MARBL case; ``'gradient'`` for ``obc_m2``, ``obc_m3`` and ``obc_t``; ``surf_frc_type = 'flux'`` or ``'none'`` (without ``BULK_FRC``); and ``v_sponge = 0`` and ``v_sponge_trc = 0`` (without ``SPONGE``, so a template's ``v_sponge`` does not switch a sponge on). The switches that are off by default, such as the surface restoring (``restore_sss``, ``restore_sst``, ``restore_dic_alk``), are written too.
+  - A case without a ``cppdefs.opt`` (set up after pull request #521) may still have a namelist of release 0.16.0 or of a development version, with settings that moved or were renamed in this release; ROMS stops on them. Convert its namelist with ``$ROMS_ROOT/Tools-Roms/convert_cppdefs.py --namelist-only namelist.nml``, which writes ``namelist_converted.nml`` and prints each move. The converter does the same for the namelist of a case that has a ``cppdefs.opt``.
+  - Build options: ``make MARBL=yes`` with ``use_marbl = .true.`` replaces ``MARBL``, and ``make PIO=yes`` replaces ``PARALLEL_IO`` (no namelist setting: the build decides).
+  - A key whose feature was retired stops the conversion: such a case cannot be reproduced.
+  - ``make`` also stops while the case's own ``*.h``, ``*.F`` or ``*.F90`` files test a former key (``#ifdef MASKING``, ``#ifdef SALINITY``, ...), and says what to write instead.
+  - A case set up on a development version between 0.16.0 and #521 is converted with ``--since``.
+
+Breaking Changes
+~~~~~~~~~~~~~~~~
+
+- ROMS now stops at start-up, with a message naming the switch, when ``do_cdr_output`` or ``do_cdr_gas_exch_output`` is ``.true.`` without ``use_marbl = .true.``; before, a build without MARBL silently ignored the switch. (`#475 <https://github.com/CWorthy-ocean/ucla-roms/pull/475>`_)
+
+  - These groups are now read in every build: a missing group is still fine, but an unknown or misspelled key in one now stops the run.
+  - ROMS also stops when ``calc_pflx = .true.`` and ``pflx_timescale`` <= 0.
+
+- ``nbgc_flx`` is removed from ``BGC_SETTINGS``; it had no effect. Remove it from your namelist, or ROMS stops at start-up. (`#475 <https://github.com/CWorthy-ocean/ucla-roms/pull/475>`_)
+- Twenty-two unfinished or experimental CPP keys are retired and their code removed: most of them no longer compiled, and ``AKIMA_V`` and ``BBL`` had no effect. (`#478 <https://github.com/CWorthy-ocean/ucla-roms/pull/478>`_)
+
+  - ``TS_DIF4`` with ``EASTERN_WALL``, ``WESTERN_WALL``, ``NORTHERN_WALL`` and ``SOUTHERN_WALL``; ``MY25_MIXING``, with its namelist key ``akq_bak``; ``NON_TRADITIONAL``; ``DIURNAL_SRFLUX``; ``ALLOW_SINGLE_BLOCK_MODE``; ``PRINT_TILE_RANGES``; ``BIO_1ST_USTREAM_TEST``; ``AKIMA_V``; ``BBL``; ``ANA_BRY``; ``TAU_CORRECTION``.
+  - The boundary schemes ``OBC_M2ORLANSKI`` (use ``obc_m2`` in ``BOUNDARY_SETTINGS``), ``OBC_M3SPECIFIED`` (use ``obc_m3``), ``OBC_TSPECIFIED`` (use ``obc_t``), ``LEGACY_ORLANSKI`` and ``OBC_Z2ORLANSKI``, and the boundary data of the vertical velocity at the southern and northern sides (``W_FRC_BRY``, ``OBC_WSPECIFIED``).
+  - Keys that still compiled and changed the results: ``TR`` (experimental barotropic-coupling flux weights), ``ISWAKE_XXX`` (constant-flux inflow at the western boundary), and ``BULK_DIFFERENCE`` and ``INT_AT_W_POINTS`` (broken: they skipped the KPP bulk Richardson number integral). Without the key, such a configuration runs the default code.
+
+- The BEC2 biogeochemical model is retired; use ``MARBL``. (`#478 <https://github.com/CWorthy-ocean/ucla-roms/pull/478>`_)
+
+  - Retired keys: ``BIOLOGY_BEC2``, ``BEC2_DIAG``, ``DAILYPAR_BEC``, ``DAILYPAR_PHOTOINHIBITION``, ``NO3_RESTORE``, ``Ncycle_SY`` and ``TDEP_REMIN``.
+  - Its source files ``bec2_driver.F90``, ``bec2_params.F90``, ``bec2_vars.F90``, ``BEC_2Ddiagnostics.h``, ``BEC_3Ddiagnostics.h``, ``BEC_tracers.h`` and ``BEC_tracers_indx.h`` are removed.
+
+- The CPP key ``NHMG`` is now ``nhmg = .true.`` in the namelist group ``NHMG_SETTINGS``. (`#479 <https://github.com/CWorthy-ocean/ucla-roms/pull/479>`_)
+- The CPP keys ``SFLX_CORR``, ``QCORRECTION``, ``CFLX_CORR``, ``UV_VIS2``, ``TS_DIF2`` and ``SPONGE`` are now namelist settings. (`#484 <https://github.com/CWorthy-ocean/ucla-roms/pull/484>`_)
+
+  - Surface restoring: set ``restore_sss``, ``restore_sst`` or ``restore_dic_alk`` to ``.true.`` in the optional group ``SURFACE_RESTORING_SETTINGS`` (default ``.false.``), with its rate ``dSSSdt``, ``dSSTdt`` or ``dCdt`` in the same group. ROMS stops if the run cannot apply the term (``surf_frc_type`` other than ``'bulk'``, ``restore_sss`` without ``salinity``, or ``restore_dic_alk`` without ``use_marbl``), where it was silently ignored, or if a switch is on without its rate.
+  - Viscosity and diffusion: ``visc2`` and ``tnu2`` decide them, ``0`` for none.
+  - Boundary sponge: ``v_sponge`` and ``v_sponge_trc`` in ``V_SPONGE_SETTINGS`` decide it, and it is off when both are 0 (the default; there is no switch). A setup that was built without ``SPONGE``, has open boundaries and a nonzero ``v_sponge`` (the template's is 1 m2/s) must set ``v_sponge = 0`` and ``v_sponge_trc = 0`` to run as before. The sponge now acts on both the momentum and the tracers: a setup built with ``SPONGE`` but without ``UV_VIS2`` (or ``TS_DIF2``) sets ``v_sponge = 0`` (or ``v_sponge_trc = 0``) to run as before.
+  - ``HORIZONTAL_MIXING_SETTINGS`` and ``V_SPONGE_SETTINGS`` are read in every build (a missing group is fine, an unknown or misspelled key stops the run), and a negative ``v_sponge`` stops the run.
+
+- The CPP keys ``SPONGE_TUNE``, ``DIAGNOSTICS``, ``CDR_FORCING``, ``CDR_LITE`` and ``UPSCALING`` are now namelist settings: ``apply_sponge_tune``, ``diag_uv`` and ``diag_trc``, ``cdr_source``, ``nt_cdr_oae`` or ``nt_cdr_dor`` above 0, and ``do_upscale`` decide. (`#486 <https://github.com/CWorthy-ocean/ucla-roms/pull/486>`_)
+
+  - ``ub_tune`` (``SPONGE_TUNE_SETTINGS``) is renamed ``apply_sponge_tune``; a namelist with the old name stops the run. It also stops without ``calc_pflx`` and with a ``sponge_timescale`` that is not positive.
+  - The groups of these features are optional, and an unknown or misspelled key in one stops the run.
+
+- The CPP keys ``PCO2AIR_FORCING``, ``NOX_FORCING``, ``NHY_FORCING`` and ``MARBL_DIAGS`` are now namelist settings. (`#489 <https://github.com/CWorthy-ocean/ucla-roms/pull/489>`_)
+
+  - ``use_xco2air_forcing``, ``use_nox_forcing`` and ``use_nhy_forcing`` (``MARBL_BIOGEOCHEMISTRY_SETTINGS``) are ``.true.`` by default: a run whose build left a key undefined needs ``.false.``, or the variables in its forcing files. A missing variable stops the run with a message that names the switch.
+  - MARBL's diagnostics are kept when ``wrt_bgc_dia_his``, ``wrt_bgc_dia_avg`` or ``do_cdr_output`` is ``.true.``; there is no other switch. ``do_cdr_output`` needs only ``use_marbl = .true.``.
+  - A BGC output stream that is on stops the run if its period or its ``nrpf_*`` is 0 (the default).
+
+- The open-boundary CPP keys are now settings in the optional namelist group ``BOUNDARY_SETTINGS``. (`#495 <https://github.com/CWorthy-ocean/ucla-roms/pull/495>`_)
+
+  - ``OBC_WEST``, ``OBC_EAST``, ``OBC_SOUTH`` and ``OBC_NORTH`` are ``obc_west``, ``obc_east``, ``obc_south`` and ``obc_north``. They default to ``.true.``: a setup built without one of these keys must set it to ``.false.`` (not needed on a side in a periodic direction).
+  - ``OBC_M2FLATHER`` and ``OBC_M2SPECIFIED`` are ``obc_m2 = 'flather'`` (the default) and ``'specified'``; ``OBC_M3ORLANSKI`` and ``OBC_TORLANSKI`` are ``obc_m3 = 'orlanski'`` and ``obc_t = 'orlanski'`` (the defaults). A setup built without these keys uses ``'gradient'``.
+  - ``OBC_RAD_NORMAL`` and ``OBC_RAD_NPO`` are ``obc_rad = 'normal'`` and ``'npo'`` (default ``'oblique'``).
+  - ``M3_FRC_BRY`` and ``T_FRC_BRY`` are ``use_m3_boundary_data`` and ``use_t_boundary_data`` (default ``.true.``). ``M2_FRC_BRY`` and ``Z_FRC_BRY`` have no setting: ``obc_m2`` decides which data are read.
+  - ``fs_mode = 'implicit'`` with an open side and ``obc_m2 = 'gradient'`` stops the run; it used the Flather condition, with a note.
+  - ``ubind`` (also in ``BOUNDARY_SETTINGS``; default 0) is used only with an open side, ``obc_m3 = 'orlanski'`` and ``use_m3_boundary_data``.
+
+- The CPP keys ``EW_PERIODIC`` and ``NS_PERIODIC`` are now ``ew_periodic`` and ``ns_periodic`` in the optional namelist group ``BOUNDARY_SETTINGS`` (default ``.false.``). (`#497 <https://github.com/CWorthy-ocean/ucla-roms/pull/497>`_)
+- The CPP keys ``BULK_FRC``, ``ANA_SMFLUX``, ``ANA_STFLUX``, ``ANA_SSFLUX`` and ``ANA_SRFLUX`` are now the namelist setting ``surf_frc_type`` in ``SURF_FRC_SETTINGS``: ``'bulk'`` (the default), ``'flux'`` or ``'none'``. (`#499 <https://github.com/CWorthy-ocean/ucla-roms/pull/499>`_)
+
+  - A build without ``BULK_FRC`` (flux forcing) must set ``surf_frc_type = 'flux'``.
+  - ``'none'`` sets every surface flux to zero, as ``ANA_SMFLUX`` without ``BULK_FRC`` did. With ``BULK_FRC`` the ``ANA_`` keys had no effect. ``ANA_STFLUX``, or ``ANA_SRFLUX`` with ``LMD_KPP``, in a flux-forced build without ``ANA_SMFLUX`` set one flux read from the files to zero, which no setting does now.
+
+- The CPP keys of the analytical cases are now namelist settings, and the analytical routines are always compiled with the case's ``ana_grid.h``, ``ana_init.h`` and ``ana_vmix.h``. (`#501 <https://github.com/CWorthy-ocean/ucla-roms/pull/501>`_)
+
+  - ``ANA_GRID`` is ``ana_grid = .true.`` in ``GRID_SETTINGS`` (``grdname`` is then not used).
+  - ``ANA_INITIAL`` is ``ana_initial = .true.`` in ``INITIAL_CONDITIONS``. The group is now always read: with ``inifile`` empty the run starts from the analytical state, and a file named there is read over it, as before.
+  - ``ANA_VMIX`` is ``vmix_scheme = 'analytical'`` in ``VERTICAL_MIXING_SETTINGS``.
+  - ``PACIFIC`` is ``sponge_profile = 'cosine'`` in ``V_SPONGE_SETTINGS`` (default ``'linear'``).
+  - ``LINEAR_DRAG_ONLY`` is ``linear_drag = .true.`` in ``BOTTOM_DRAG_SETTINGS``.
+  - ``ANA_PIPES``, ``ANA_RIVER_USWC``, ``FILAMENT_IDEAL`` and ``CONST_TRACERS`` were retired: a case's ``ana_grid.h`` can always place pipes and use ``LLm`` and ``MMm``, ``FILAMENT_IDEAL`` declared the filament case's depth ``hd = 1000`` in ``analytical.F90``, which such a case's ``ana_init.h`` now declares itself, and ``CONST_TRACERS`` (tracers held constant in time) is gone.
+
+- The CPP keys ``SALINITY`` and ``MPI_MASKING`` are now namelist settings in ``PARAM_SETTINGS``. (`#503 <https://github.com/CWorthy-ocean/ucla-roms/pull/503>`_)
+
+  - ``SALINITY`` is ``salinity = .true.``, the default. A temperature-only case sets ``salinity = .false.``; it runs as a build without ``SALINITY`` did. A case's own ``ana_init.h``, ``ana_vmix.h`` or ``ana_frc_river.h`` that sets salinity under ``#ifdef SALINITY`` must use ``if (salinity)`` instead: the key is never defined now, so such a block would be skipped. ``Scoef`` and ``S0`` in ``EOS_SETTINGS`` are used, and needed, only with ``eos = 'linear'`` and salinity. ``salinity = .false.`` stops the run with ``restore_sss``, or in a ``MARBL`` build (MARBL and the CDR outputs read salinity). Without salinity, the forcing output (``wrt_frc``) has no ``ssflx``.
+  - ``MPI_MASKING`` is ``mpi_masking = .true.`` (default ``.false.``). It needs a build with PIO (``make PIO=yes``), and stops the run otherwise.
+
+- MARBL is now a build option and a namelist setting instead of the CPP key ``MARBL``. **Every MARBL case must change:** (`#505 <https://github.com/CWorthy-ocean/ucla-roms/pull/505>`_)
+
+  - Build with ``make MARBL=yes`` (the default is ``MARBL=no``, without MARBL). Changing ``MARBL`` recompiles everything.
+  - Set ``use_marbl = .true.`` in ``MARBL_BIOGEOCHEMISTRY_SETTINGS`` (default ``.false.``). ROMS now reads that group in every build; without it, ``use_marbl`` is ``.false.``.
+
+  ROMS stops when ``use_marbl = .true.`` in a build without MARBL, when ``nt_bgc`` is not MARBL's tracer count with ``use_marbl = .true.``, and when ``nt_bgc > 0`` with ``use_marbl = .false.``. A build with ``MARBL=yes`` and ``use_marbl = .false.`` runs as a build without MARBL. ``BGC_SETTINGS`` is used only with ``use_marbl = .true.``. ``do_cdr_output``, ``do_cdr_gas_exch_output``, ``restore_dic_alk``, ``cdr_forcing_type = '3d'``, BGC extraction and the online carbonate sensitivity now need ``use_marbl = .true.``, and the stops name it.
+
+- Parallel I/O is now the build option ``make PIO=yes`` (the default is ``PIO=no``) instead of the CPP key ``PARALLEL_IO``. A build with PIO reads and writes joined files; a build without it, one file per rank. The namelist has no setting for it: the build decides. (`#509 <https://github.com/CWorthy-ocean/ucla-roms/pull/509>`_)
+
+  - ``mpi_masking = .true.`` needs a build with PIO (``make PIO=yes``).
+
+- The CPP keys ``ADV_ISONEUTRAL``, ``UPSTREAM_TS_LAND_CURV`` and ``PARABOLIC_SPLINES`` are now ``adv_isoneutral``, ``upstream_ts_land_curv`` and ``parabolic_splines`` in the new optional namelist group ``NUMERICS_SETTINGS`` (default ``.false.``, the schemes of a build without the keys). (`#511 <https://github.com/CWorthy-ocean/ucla-roms/pull/511>`_)
+
+  - ROMS prints the three settings at start-up.
+
+- Five unused CPP keys are retired and their code removed: ``AKIMA`` (Akima horizontal tracer advection in the predictor step), ``LMD_DDMIX`` (double-diffusive mixing), ``MERGE_OVERLAP`` (merging overlapping KPP surface and bottom boundary layers), and the unfinished NHMG diagnostics ``DIAGNOSTICS_NHMG`` and ``NHMGDIAG``, which stopped every run. (`#511 <https://github.com/CWorthy-ocean/ucla-roms/pull/511>`_)
+- The equation of state is now ``eos`` in the namelist group ``EOS_SETTINGS``, in place of the CPP keys ``NONLIN_EOS`` and ``SPLIT_EOS``: ``eos = 'nonlinear'`` (the default) is the nonlinear equation of state of a build with ``NONLIN_EOS``, always in its split form as before, and ``eos = 'linear'`` is the linear one of a build without it, with the coefficients ``Tcoef``, ``T0``, ``Scoef`` and ``S0`` of the same group. Any other value stops the run. (`#513 <https://github.com/CWorthy-ocean/ucla-roms/pull/513>`_)
+
+  - **A case built without** ``NONLIN_EOS`` **(linear equation of state) must now set** ``eos = 'linear'``: with the default it runs with the nonlinear equation of state, and nothing stops it.
+  - ``EOS_SETTINGS`` is required. ``Tcoef`` and ``T0`` are needed with ``eos = 'linear'``, and ``Scoef`` and ``S0`` also with ``salinity``; a missing one stops the run.
+  - ROMS prints ``eos`` at start-up.
+
+- The vertical mixing is now set in the namelist group ``VERTICAL_MIXING_SETTINGS``, in place of seven CPP keys: ``vmix_scheme`` replaces ``LMD_MIXING`` and ``ANA_VMIX``, ``lmd_kpp``, ``lmd_bkpp``, ``lmd_nonlocal`` and ``lmd_rimix`` (default ``.true.``, as in the template ``cppdefs.opt``) replace ``LMD_KPP``, ``LMD_BKPP``, ``LMD_NONLOCAL`` and ``LMD_RIMIX``, and ``lmd_convec`` (default ``.false.``) replaces ``LMD_CONVEC``. (`#515 <https://github.com/CWorthy-ocean/ucla-roms/pull/515>`_)
+
+  - ``vmix_scheme`` is ``'lmd'`` (the default; the mixing of Large, McWilliams and Doney (1994)), ``'background'`` (``Akv`` and ``Akt`` are ``akv_bak`` and ``akt_bak``) or ``'analytical'`` (from the case's ``ana_vmix.h``, as ``ANA_VMIX`` did); any other value stops the run.
+  - **A case built without** ``LMD_MIXING`` **must now set** ``vmix_scheme = 'background'`` (or ``'analytical'``), **and one built without one of the other keys must set the matching setting to** ``.false.``: with the defaults it runs with that mixing, and nothing stops it.
+  - ``lmd_convec = .true.`` needs ``vmix_scheme = 'lmd'`` and ``lmd_rimix``: the run stops otherwise (before, ``LMD_CONVEC`` without ``LMD_RIMIX`` read a Richardson number that was never computed). With another scheme the ``lmd_*`` settings are not used, and ``lmd_nonlocal`` is not used without ``lmd_kpp`` (before, ``LMD_KPP``, ``LMD_BKPP``, ``LMD_NONLOCAL`` and ``LMD_RIMIX`` without ``LMD_MIXING``, and ``LMD_NONLOCAL`` without ``LMD_KPP``, did not change the solution); ROMS prints the settings at start-up, with a line naming those not used.
+  - The ``hbls`` and ``hbbl`` variables of the history, averages and restart files exist only with ``lmd_kpp`` and ``lmd_bkpp`` in effect, as with the keys.
+  - The never-defined CPP switch ``LIMIT_UNSTABLE_ONLY`` of the KPP velocity scales was removed.
+
+- The grid geometry and the momentum terms are now set in the namelist, in place of four CPP keys: ``spherical`` and ``curvgrid`` in ``GRID_SETTINGS`` replace ``SPHERICAL`` and ``CURVGRID``, and ``uv_adv`` and ``uv_cor`` in ``NUMERICS_SETTINGS`` replace ``UV_ADV`` and ``UV_COR``. All four default to ``.true.``, as in the template ``cppdefs.opt``. (`#517 <https://github.com/CWorthy-ocean/ucla-roms/pull/517>`_)
+
+  - **A case built without one of these keys must now set the matching setting to** ``.false.``: with the defaults it runs with that term or grid. Mismatches of ``spherical`` stop the run: a grid file whose variable ``spherical`` says otherwise (either way), and an analytical grid whose ``ana_grid.h`` does not set the coordinates ``spherical`` uses (``lonr`` and ``latr``, or ``xr`` and ``yr``). The analytical cases built without ``SPHERICAL`` and ``CURVGRID`` (an ``ana_grid.h`` that sets ``xr``, ``yr`` and ``f``) set ``spherical = .false.`` and ``curvgrid = .false.``.
+  - The grid variables of the output files follow the settings as they followed the keys: ``lon_rho`` and ``lat_rho`` with ``spherical``, otherwise ``x_rho``, ``y_rho``, ``xl`` and ``el``; ``angle`` with ``curvgrid``. The curvilinear metric terms of momentum advection need both ``curvgrid`` and ``uv_adv``, as before. The stops of CDR releases and upscaling output for a grid without ``SPHERICAL`` now name ``spherical``. ROMS prints the four settings at start-up.
+  - The never-defined CPP switch ``KEEP_CORIOLIS`` of the barotropic coupling was removed.
+
+- Land masking is always on, and the CPP key ``MASKING`` is retired. Every build now computes with the land masks of the grid, as a build with ``MASKING`` did; a grid without land has masks of ones. (`#519 <https://github.com/CWorthy-ocean/ucla-roms/pull/519>`_)
+
+  - **Cases built with** ``MASKING`` **(every case of the template** ``cppdefs.opt`` **) are unchanged**, bit for bit.
+  - **A case built without** ``MASKING`` now runs with masks. On a domain without land its results agree with those of a build without the key up to rounding: the vertical advection of ``u`` and ``v`` is computed with the masked form of its interpolation, which equals the unmasked form algebraically but rounds differently (about ``1e-11`` relative in the KPP fields and ``4e-13`` in ``u`` after 40 steps of a realistic case with all masks set to one). Builds without ``MASKING`` no longer compiled on recent versions in any case.
+  - An analytical grid's ``ana_grid.h`` may set ``rmask``, which starts as all ones, so one that sets no mask has no land. A case's own ``ana_*.h`` files must lose their ``#ifdef MASKING`` and ``#endif`` lines (keep the code between them): ``make`` stops otherwise.
+  - A grid file must have ``mask_rho``, as with ``MASKING`` before. The grid variables of the output files include ``mask_rho``, as with ``MASKING`` before.
+
+- ``cppdefs.opt`` is removed (see Upgrading): ``Tools-Roms/convert_cppdefs.py`` turns a case's ``cppdefs.opt`` into the namelist settings that reproduce its build. (`#521 <https://github.com/CWorthy-ocean/ucla-roms/pull/521>`_)
+
+  - ``make`` in a case directory stops when the directory still has a ``cppdefs.opt``, naming the converter, so a leftover file is never silently ignored.
+  - ``make`` also stops when the case's own ``*.h``, ``*.F`` or ``*.F90`` files use a former key in a preprocessor line (for example ``#ifdef MASKING``), include ``cppdefs.opt``, or the case's own ``Makedefs.inc`` passes one with ``-D`` (or still reads ``cppdefs.opt``, as one copied from an older ROMS does): the key is never defined now, so the code it guards would silently drop out. ROMS no longer defines ``MASKING`` for such files; remove the ``#ifdef MASKING`` and ``#endif`` lines and keep the code between them.
+  - ``ci/compile_only.sh`` takes the build options ``MARBL`` and ``PARALLEL_IO`` only.
+  - ``NEUMANN_UV`` is retired: its Neumann surface and bottom conditions for the spline vertical advection of ``u`` and ``v`` were never in the template ``cppdefs.opt``, and nothing defined the key. Results are unchanged.
+
+- A run continued from a monthly restart written by an earlier release starts one step before the month start: count its ``ntimes`` from there, or it stops one step short of the next month and writes a one-record restart that ROMS cannot start from. (`#533 <https://github.com/CWorthy-ocean/ucla-roms/pull/533>`_)
+- Namelist settings of release 0.16.0 moved to other groups or were renamed. ROMS stops at start-up on an old group or setting, with a message that names the replacement, and ``Tools-Roms/convert_cppdefs.py`` converts a namelist (see Upgrading). (`#558 <https://github.com/CWorthy-ocean/ucla-roms/pull/558>`_)
+
+  - ``dSSSdt`` (``SSS_CORRECTION``), ``dSSTdt`` (``SST_CORRECTION``) and ``dCdt`` (``DIC_ALK_CORRECTION``) are in the new group ``SURFACE_RESTORING_SETTINGS``, with the switches ``restore_sss``, ``restore_sst`` and ``restore_dic_alk`` that replace the CPP keys ``SFLX_CORR``, ``QCORRECTION`` and ``CFLX_CORR``.
+  - ``rho0`` (``RHO0_SETTINGS``) and ``Tcoef``, ``T0``, ``Scoef`` and ``S0`` (``LIN_RHO_EOS_SETTINGS``) are in the new, required group ``EOS_SETTINGS``, which also holds ``eos``. ``rho0`` has no default, and the coefficients are needed with ``eos = 'linear'``.
+  - ``ubind`` (``UBIND_SETTINGS``) is in the new group ``BOUNDARY_SETTINGS``, with the settings that replace the periodic and open-boundary CPP keys.
+  - ``interp_bgc_frc`` and ``xco2air_default`` (``BGC_SETTINGS``) are in ``MARBL_BIOGEOCHEMISTRY_SETTINGS``, with ``use_xco2air_forcing``, ``use_nox_forcing`` and ``use_nhy_forcing``. ``BGC_SETTINGS`` holds output settings only.
+  - ``cdr_forcing_parameterized``, ``cdr_forcing_depth_profiles`` and ``cdr_forcing_3d`` (``CDR_FRC_SETTINGS``) are one setting, ``cdr_forcing_type = 'parameterized'``, ``'depth_profiles'`` or ``'3d'``. It has no default, and ``cdr_source = .true.`` requires it.
+  - ``output_period_bgc_his_dia``, ``nrpf_bgc_his_dia``, ``output_period_bgc_avg_dia`` and ``nrpf_bgc_avg_dia`` (``BGC_SETTINGS``) are ``output_period_bgc_dia_his``, ``nrpf_bgc_dia_his``, ``output_period_bgc_dia_avg`` and ``nrpf_bgc_dia_avg``, and ``output_period_uscl`` and ``nrpf_uscl`` (``UPSCALE_SETTINGS``) are ``output_period_upscale`` and ``nrpf_upscale``.
+  - ``reference_date`` (``REFERENCE_DATE_SETTINGS``) and ``code_check_mode`` (``STDOUT_DIAG_SETTINGS``) are in ``TIME_STEPPING``.
+  - ``visc2`` (``LATERAL_VISC_SETTINGS``), ``tnu2`` (``TRACER_DIFF2``) and ``gamma2`` (``GAMMA2_SETTINGS``) are in the new group ``HORIZONTAL_MIXING_SETTINGS``.
+
+Changes to Output
+~~~~~~~~~~~~~~~~~
+
+- Runs with ``calc_pflx = .true.`` that were built without ``DIAGNOSTICS`` (now ``diag_uv`` and ``diag_trc``) now write non-zero pressure fluxes ``up`` and ``vp`` to extracted child boundary files and evolving slow fields to restart files (see Bug Fixes). (`#475 <https://github.com/CWorthy-ocean/ucla-roms/pull/475>`_)
+
+  - Runs with sponge tuning (``ub_tune``, now ``apply_sponge_tune``) but without ``DIAGNOSTICS`` change: the tuning now uses the real fluxes instead of zeros. Other runs' own results are unchanged.
+  - A run restarted from a file written before this change starts from those stale slow fields, so its ``up`` and ``vp`` carry a spin-up transient of about ``pflx_timescale`` (one day by default); for nested runs, allow for that period in the child boundary data.
+
+- On tiles taller than wide, the ``*_advx`` and ``*_mixx`` tracer diagnostics change at an open western or eastern boundary, where some rows of the edge were wrong. (`#476 <https://github.com/CWorthy-ocean/ucla-roms/pull/476>`_)
+- Results change in a setup whose ``cppdefs.opt`` did not define ``UV_VIS2``, ``TS_DIF2`` or ``SPONGE`` but whose namelist sets a nonzero ``visc2``, ``tnu2``, or ``v_sponge`` with open boundaries: these values were ignored and now apply. (`#484 <https://github.com/CWorthy-ocean/ucla-roms/pull/484>`_)
+
+  - Output files always carry the attributes ``visc2``, ``gamma2`` and ``tnu2``, and ``v_sponge`` and ``v_sponge_trc`` when the sponge is on (``v_sponge`` or ``v_sponge_trc`` is not 0).
+
+- ``wrt_sponge = .true.`` stops a run whose ``_spn`` period does not divide the restart period only if ``apply_sponge_tune`` is on; before, also when no ``_spn`` file was written. (`#486 <https://github.com/CWorthy-ocean/ucla-roms/pull/486>`_)
+
+  - Without ``CDR_LITE`` tracers, ``ddic_dco2`` and ``ddic_dalk`` are no longer read from the forcing files.
+
+- History files (``_his``) hold the passive tracers (``passive_tracer<n>``) and the ``CDR_LITE`` tracers (``CDR_OAE_ALK<n>``, ``CDR_OAE_DIC<n>``, ``CDR_DOR_DIC<n>``), unless the new key ``wrt_passive`` (``TS_OUTPUT_SETTINGS``, default ``.true.``) is ``.false.``. Before, they were there only with MARBL, when ``marbl_tracers_to_write`` was empty or named them; that list no longer affects them in history files. The averages are unchanged. (`#488 <https://github.com/CWorthy-ocean/ucla-roms/pull/488>`_)
+- The attribute ``ubind`` of output files is written only if ``ubind`` is used. (`#495 <https://github.com/CWorthy-ocean/ucla-roms/pull/495>`_)
+- Runs that set ``gamma2 = -1`` now have no-slip closed walls and give different results; their output files' ``gamma2`` attribute is now -1 instead of 1 (see Bug Fixes). Runs with ``gamma2 = 1``, the template value, and runs without closed walls are unchanged. (`#531 <https://github.com/CWorthy-ocean/ucla-roms/pull/531>`_)
+- Each record of ``cdr_monthly_averages``, ``cdr_lite_monthly_averages`` and ``cdr_gas_monthly_averages`` now averages its calendar month, ending at the month start instead of one step earlier, so a run continued from a monthly restart averages the next month from its first step. (`#533 <https://github.com/CWorthy-ocean/ucla-roms/pull/533>`_)
+
+  - A record's ``ocean_time`` is now the start of the next month and its ``avg_begin_time`` the start of its own month; to label a record by its month, use ``avg_begin_time``.
+
+- Monthly restart files (``monthly_restarts``) now hold the last step of the month and the month start and are named by the month start, where a run continued from one begins (see Bug Fixes). (`#533 <https://github.com/CWorthy-ocean/ucla-roms/pull/533>`_)
+- Output files carry the global attribute ``settings`` in place of ``CPPS`` and ``SRCS``, which listed the CPP keys: the build options and the namelist settings that replaced the CPP keys, as blank-separated ``key=value`` pairs (``MARBL=yes PIO=no salinity=.true. ... eos='nonlinear' ...``). ROMS prints the same line at start-up (``Settings: ...``) in place of the list of activated CPP switches, and ``Tools-Roms/parse_log.py`` reads it (``settings``) in place of ``cppdefs``. ``SRCS`` was always empty. (`#544 <https://github.com/CWorthy-ocean/ucla-roms/pull/544>`_)
+- Restart files have a new variable, ``frc_slots``, holding for each record the pair of forcing records every time-interpolated forcing variable was using when the record was written. (`#552 <https://github.com/CWorthy-ocean/ucla-roms/pull/552>`_)
+- The global attribute ``settings`` of the output files records ``restore_sss``, ``restore_sst`` and ``restore_dic_alk`` (``SURFACE_RESTORING_SETTINGS``) and the string ``vmix_scheme`` (``'lmd'``, ``'background'`` or ``'analytical'``), so it states the surface restoring and the vertical mixing scheme of a run. (`#558 <https://github.com/CWorthy-ocean/ucla-roms/pull/558>`_)
+
+  - The attributes ``v_sponge`` and ``v_sponge_trc`` are written only when the sponge is on (``v_sponge`` or ``v_sponge_trc`` is not 0), and ``v_sponge_trc`` is the value in effect (a negative setting is the value of ``v_sponge``).
+
+- History files now hold ``temp`` and ``salt``, and averages files (with ``wrt_file_avg``) too: ``wrt_temp``, ``wrt_salt``, ``wrt_avg_temp`` and ``wrt_avg_salt`` (``TS_OUTPUT_SETTINGS``) default to ``.true.``; set them to ``.false.`` to leave them out. (`#560 <https://github.com/CWorthy-ocean/ucla-roms/pull/560>`_)
+
+New Features
+~~~~~~~~~~~~
+
+- The non-hydrostatic solver (NHMG) is now switched on at run time, with ``nhmg = .true.`` in the new optional namelist group ``NHMG_SETTINGS``; without the group, or with ``nhmg = .false.``, it is off and the model runs as before. (`#479 <https://github.com/CWorthy-ocean/ucla-roms/pull/479>`_)
+
+  - It is untested and unmaintained: it starts and steps, but its results are not checked.
+  - Its solver settings still come from the optional file ``nhmg_namelist`` in the run directory.
+  - ROMS stops at startup if ``nhmg = .true.`` is combined with ``fs_mode = 'implicit'`` (``IMPLICIT_FS``) or ``mpi_masking = .true.``.
+
+- ``do_upscale`` works without MARBL in runs with ``CDR_LITE`` tracers: the ``_uscl`` files then hold the boundary fluxes of those tracers only. ``Tools-Roms/uscl_to_cdr.py`` converts such files. (`#486 <https://github.com/CWorthy-ocean/ucla-roms/pull/486>`_)
+- ``Tools-Roms/convert_cppdefs.py`` converts cases set up on a development version of ROMS between 0.16.0 and #521 with ``--since``: give the number of the last ucla-roms pull request the case's ROMS included (``--since 513``) or its commit, and only the keys converted after it are converted. The converter holds the list of pull requests since 0.16.0 and the keys each converted or retired, and places a later commit of ``main`` by its git history in a ucla-roms checkout; a commit from a pull request's branch is refused, and a pull request number asked for. (`#522 <https://github.com/CWorthy-ocean/ucla-roms/pull/522>`_)
+
+  - Without ``--since``, a namelist that already holds settings that replaced keys now stops the conversion and asks for ``--since``. Before, the converter advised deleting ``cppdefs.opt``, which switched on the features of the keys such a case still lacked (on those versions a missing key meant "off").
+  - With ``--since``, a key that ROMS already refused on that version stops the conversion, and when nothing is left to convert the converter says that ``cppdefs.opt`` can be deleted.
+
+- Every namelist setting has a default in the code, and only ``PARAM_SETTINGS``, ``GRID_SETTINGS``, ``S_COORD``, ``TIME_STEPPING``, ``INITIAL_CONDITIONS``, ``SIMULATION_NAME_SETTINGS``, ``EOS_SETTINGS`` and ``BOTTOM_DRAG_SETTINGS`` are required: any other group may be left out. A missing required group, or a required setting left out (``dt``, ``ntimes``, ``LLm``, ``rho0``, ``rdrg`` and the like, which have no default), stops ROMS with a message that names it. (`#558 <https://github.com/CWorthy-ocean/ucla-roms/pull/558>`_)
+
+  - Without ``SURF_FRC_SETTINGS`` there is no surface forcing (``surf_frc_type = 'none'``), and without ``FORCING_FILES`` there are no forcing files.
+  - The wall slipperiness ``gamma2``, ``BGC_SETTINGS`` and the restoring and linear equation of state settings are read whenever present, where ROMS used to read them only under a condition.
+  - At start-up ROMS scans the namelist and stops on a group or setting that a release retired, with the replacement named, and on a group name that no part of ROMS reads (a misspelling, which was skipped without a word).
+  - ``Tools-Roms/convert_cppdefs.py --namelist-only namelist.nml`` converts a namelist without a ``cppdefs.opt`` to the groups and names of this release.
+
+Bug Fixes
+~~~~~~~~~
+
+- ``calc_pflx = .true.`` now computes the baroclinic pressure fluxes without the ``DIAGNOSTICS`` CPP key. Before, a build without ``DIAGNOSTICS`` (the default in C-Star Forge blueprints) never computed them: the ``up`` and ``vp`` fluxes extracted for child grids were zero, sponge tuning (``ub_tune``) tuned against zero fluxes, and restart files held a zero ``p_slow`` and ``u_slow``, ``v_slow`` frozen at the run's initial velocities. (`#475 <https://github.com/CWorthy-ocean/ucla-roms/pull/475>`_)
+- The tracer diagnostics (``diag_trc``) no longer write past the end of an array on tiles three or more cells wider than tall; the corrupted memory could crash a run, even in ``MPI_Finalize`` after it finished. (`#476 <https://github.com/CWorthy-ocean/ucla-roms/pull/476>`_)
+- MARBL no longer receives uninitialized NOx or NHy deposition when they are not read from the forcing files: it is 0. ``wrt_bgc_his``, ``wrt_bgc_avg``, ``wrt_bgc_dia_his`` and ``wrt_bgc_dia_avg`` (``BGC_SETTINGS``) and ``interp_bgc_frc`` (``MARBL_BIOGEOCHEMISTRY_SETTINGS``) are ``.false.`` when left out; before, they were undefined. (`#489 <https://github.com/CWorthy-ocean/ucla-roms/pull/489>`_)
+- Closed southern and northern walls set the boundary row of the vertical velocity in non-hydrostatic runs (``nhmg = .true.``). The loops used an undefined index along the wall, so the row was not set. (`#492 <https://github.com/CWorthy-ocean/ucla-roms/pull/492>`_)
+- With flux forcing (``surf_frc_type = 'flux'``), the forcing output (``wrt_frc``) now writes the surface freshwater flux ``swflx`` in m/s, as with bulk forcing. Before, it was always zero, with units ``psu m s-1``. Temperature-only flux-forced runs no longer write past the end of the surface tracer flux array. (`#503 <https://github.com/CWorthy-ocean/ucla-roms/pull/503>`_)
+- Running ``make`` again in a configuration directory that was already built now recompiles what changed. Before, it stopped with ``m2c: No such file or directory``: make applied its built-in Modula-2 rule to any object whose Fortran ``.mod`` file existed, so a rebuild needed ``make compile_clean`` first. (`#505 <https://github.com/CWorthy-ocean/ucla-roms/pull/505>`_)
+- In runs with tides, the ``forcing_info`` attribute of output files no longer holds leftover memory after ``TIDES:`` when the tide file has no ``data_source`` attribute: nothing is added then, as for the other forcing files. Before, that entry differed from run to run (seen with gnu). A tide file that has the attribute is named as before. (`#524 <https://github.com/CWorthy-ocean/ucla-roms/pull/524>`_)
+- In runs with tides, ROMS now closes the tide file after reading it, and closes each forcing file it opens while looking for the tide file. Before, all of them stayed open until the end of the run. Results do not change. (`#526 <https://github.com/CWorthy-ocean/ucla-roms/pull/526>`_)
+- With ``do_extract``, the child boundary velocities are now right where the parent grid angle crosses ±π near a child boundary: parent grids whose xi axis points close to due west, and polar grids. The parent angle at each boundary point was a linear average of the four parent angles around it, which across the wrap (179° and -179°, say) gives an angle up to 180° off, so the parent velocities were rotated into the child frame by the wrong angle and could be reversed. The four angles are now made consistent before averaging. Results where the parent angle does not wrap do not change. roms-tools 5.4.0 and earlier stored the angle of westward grids 180° off, which usually hid the problem. (`#528 <https://github.com/CWorthy-ocean/ucla-roms/pull/528>`_)
+- ``gamma2`` (wall slipperiness: +1 free slip, -1 no slip; now in ``HORIZONTAL_MIXING_SETTINGS``) now takes effect. ``init_scalars`` reset it to 1 after the namelist was read, so every run had free-slip walls, while the value echoed at start-up showed the namelist setting. (`#531 <https://github.com/CWorthy-ocean/ucla-roms/pull/531>`_)
+- ``monthly_restarts`` again writes its restart at the month start, as documented: since 0.2.0 the file held the two steps before it, so a run continued from it started one step early. (`#533 <https://github.com/CWorthy-ocean/ucla-roms/pull/533>`_)
+- Boundary data extraction no longer writes NaN for a nesting-file point that would be interpolated only from parent land; ROMS now stops when extraction starts, naming the object and the point. (`#534 <https://github.com/CWorthy-ocean/ucla-roms/pull/534>`_)
+
+  - This happened, for example, to ``u`` at a coastal point whose parent cells to the west are land, when the child has its own vertical grid. Move such points to nearby parent water.
+
+- ROMS and the Tools-Roms programs now build on machines without ``/usr/bin/cpp``, such as compute nodes where only a compiler module provides ``cpp``: the build then uses the ``cpp`` on ``PATH``. Where ``/usr/bin/cpp`` exists, it is still used. (`#536 <https://github.com/CWorthy-ocean/ucla-roms/pull/536>`_)
+- ``make PIO=yes`` now links against a static PnetCDF (only ``libpnetcdf.a``, which PnetCDF 1.13 and older build by default). Before, the link could fail with undefined references to ``ncmpi_*`` or ``nc_*`` functions. (`#536 <https://github.com/CWorthy-ocean/ucla-roms/pull/536>`_)
+- Child-grid extraction (``do_extract``) works with ``curvgrid = .false.``: it read the grid angle, which was allocated only with ``curvgrid``, and gfortran builds crashed. The angle of such a grid is 0. (`#544 <https://github.com/CWorthy-ocean/ucla-roms/pull/544>`_)
+- ROMS stops at start-up when a Cartesian grid file (``spherical = 'F'``) is read with ``spherical = .true.`` in ``GRID_SETTINGS``, the default; before, only the opposite mismatch stopped. Both checks now also run in ``make PIO=yes`` builds, which skipped them, and those builds now read the domain size ``xl`` and ``el`` of a Cartesian grid file. (`#544 <https://github.com/CWorthy-ocean/ucla-roms/pull/544>`_)
+- ``mpi_masking = .true.`` finds a tiling on grids that are nearly all ocean. The ocean fraction that sizes the search counted the boundary ring's ocean points over the interior's size, so on such grids it exceeded 1 and the run stopped with no candidate tiling. (`#544 <https://github.com/CWorthy-ocean/ucla-roms/pull/544>`_)
+- The analytical pipe forcing (``ana_pipe_frc.h``) sets the salt of the pipe water only with ``salinity = .true.``, like the river forcing. Before, a temperature-only case wrote past the end of the pipe tracer array, or set passive tracer 1 to 1. A case with its own ``ana_pipe_frc.h`` needs the same ``if (salinity)``. (`#544 <https://github.com/CWorthy-ocean/ucla-roms/pull/544>`_)
+- ROMS stops at start-up when ``ew_periodic`` or ``ns_periodic`` is combined with ``mpi_masking = .true.``. The tiling of ``mpi_masking`` does not wrap its neighbor ranks, so the periodic seam was never exchanged, and nothing said so. (`#544 <https://github.com/CWorthy-ocean/ucla-roms/pull/544>`_)
+- ``make`` again in a case directory built by 0.16.0 or earlier no longer stops on the BEC2 sources that its ``Compile/`` still holds (``bec2_*.F90``, ``transp_nodes.F``): they are removed, as the other files of the CPP key era were. (`#544 <https://github.com/CWorthy-ocean/ucla-roms/pull/544>`_)
+
+  - ``src/Make.depend`` and ``make depend`` now list the headers included with ``# include`` and the headers those include, so editing one of them, such as ``step3d_t_horiz_adv.h`` or the headers of ``lmd_kpp_tile.h``, rebuilds the module that uses it.
+
+- An exact restart now continues the run bit for bit when a time step's forcing or boundary lookup falls exactly on a record time, as with 3600 s steps and half-hourly boundary records. Before, the restarted run could interpolate from the neighbouring pair of records, so its results differed in the last bits from the continuous run's. (`#552 <https://github.com/CWorthy-ocean/ucla-roms/pull/552>`_)
+
+  - A restart file written before this change still works; it restarts by the old rule.
+
+- Namelist checks that missed settings ROMS cannot run with: (`#557 <https://github.com/CWorthy-ocean/ucla-roms/pull/557>`_)
+
+  - ``ZSLICE_SETTINGS`` now stops on ``ndep`` above 20, ``nt_zslice`` above 10, or a ``trc2zsc`` entry that is not a tracer index; before, they overran fixed-size arrays.
+  - With ``monthly_restarts``, the start-up check that each output's records per file times its period divides ``output_period_rst`` is skipped, since monthly restarts do not use ``output_period_rst``.
+  - ``rho0`` is printed at start-up again; the line only ran when its group could not be read.
+
+- With ``do_zslice``, ROMS stops at start-up when ``vecdep`` does not list exactly ``ndep`` depths, or ``trc2zsc`` exactly ``nt_zslice`` tracers, instead of dropping entries or adding slices at 0 m. (`#559 <https://github.com/CWorthy-ocean/ucla-roms/pull/559>`_)
+- Builds with ParallelIO (``make PIO=yes``) now stop at start-up when the grid or initial file does not match ``LLm``, ``MMm``, ``nz`` or ``hc``, as builds without it already did. (`#559 <https://github.com/CWorthy-ocean/ucla-roms/pull/559>`_)
+
+Improvements
+~~~~~~~~~~~~
+
+- Lateral viscosity and tracer diffusion are skipped when they are zero everywhere, which saves their cost in runs with ``visc2`` and ``tnu2`` of 0 and no boundary sponge. (`#484 <https://github.com/CWorthy-ocean/ucla-roms/pull/484>`_)
+
+  - ``tnu2`` (``HORIZONTAL_MIXING_SETTINGS``) and ``akt_bak`` (``VERTICAL_MIXING_SETTINGS``) values beyond the number of tracers are ignored, instead of stopping the run.
+
+- MARBL runs that write no diagnostics no longer allocate and fill them. With an empty ``marbl_diagnostics_to_write``, that was all 343 (179 2-D and 164 3-D) fields. (`#489 <https://github.com/CWorthy-ocean/ucla-roms/pull/489>`_)
+- A namelist error in ``PARAM_SETTINGS``, ``CALC_PFLX_SETTINGS``, ``RIVER_FRC_SETTINGS``, ``PIPE_FRC_SETTINGS`` or ``EXTRACT_DATA_SETTINGS`` now prints the compiler's message (a misspelled key, for example), as the other groups do. (`#557 <https://github.com/CWorthy-ocean/ucla-roms/pull/557>`_)
+
+Miscellaneous
+~~~~~~~~~~~~~
+
+- The template namelist now sets ``calc_pflx = .false.``: the pressure fluxes cost time every step and are needed only by a parent whose children extract ``up`` and ``vp``, and by sponge tuning (``apply_sponge_tune``). Both stop with a message when ``calc_pflx`` is off, so turn it on there. (`#475 <https://github.com/CWorthy-ocean/ucla-roms/pull/475>`_)
+- The ``ERROR_HANDLING_SETTINGS`` group, whose reader was never called, is removed; a namelist that still has it runs as before. The template's comments no longer say that tides and data extraction need the ``TIDES`` and ``EXTRACT_DATA`` CPP keys, which nothing reads. (`#475 <https://github.com/CWorthy-ocean/ucla-roms/pull/475>`_)
+- CPP keys that nothing defined, or that were always set one way, are removed from the source, with the code they switched off; results are unchanged. (`#478 <https://github.com/CWorthy-ocean/ucla-roms/pull/478>`_)
+
+  - Always on: ``SOLVE3D``, ``EXACT_RESTART``, ``CORR_COUPLED_MODE``, ``EXTRAP_BAR_FLUXES``, ``IMPLCT_NO_SLIP_BTTM_BC``, ``VAR_RHO_2D``, ``SEA_ICE_NOFLUX``, ``PARALLEL_FILES``, ``EXCHANGE`` and ``MPI_SILENT_MODE``, plus switches defined inside single source files. ``SOLVE3D`` and ``EXACT_RESTART`` stay defined for older analytical set-up files (``ana_*.h``) that test them.
+  - Never defined: ``M2NUDGING``, ``M3NUDGING``, ``TNUDGING``, ``ANA_SST``, ``NONTRAD_COR`` and about sixty more macros, and the unused files ``transp_nodes.F``, ``compute_message_bounds.h``, ``compute_starts_counts.h``, ``tri_diag_w.h`` and ``ana_cdr_frc.h``.
+
+- Every ROMS build now compiles the NHMG library from ``NHMG/src`` into ``Compile/nhmg/``, with the build's own compiler and flags, and links it; ``make nhmg`` is no longer needed and does nothing. (`#479 <https://github.com/CWorthy-ocean/ucla-roms/pull/479>`_)
+
+  - The NHMG code, which no longer compiled, compiles again with gfortran and ifx.
+
+- The from-scratch tutorial runs with ``INCLUDE_BIOGEOCHEMISTRY = False``: it now sets ``use_marbl`` to match, where the template's ``use_marbl = .true.`` stopped the build without MARBL at start-up. (`#544 <https://github.com/CWorthy-ocean/ucla-roms/pull/544>`_)
+- Corrected comments in ``src/namelist.nml`` and ``docs/model_settings/runtime_settings.md``: output periods are periods in seconds, not frequencies; ``Tcoef`` is in kg/m3/K; ``akv_bak`` and ``akt_bak`` are background values; ``cdr_ncdr_parm`` counts parameterized releases; stale CPP-key wording removed; ``full_seed`` (``PARTICLES_SETTINGS``) added to both. (`#557 <https://github.com/CWorthy-ocean/ucla-roms/pull/557>`_)

@@ -1,2 +1,0 @@
-``make`` again in a case directory built by 0.16.0 or earlier no longer stops on the BEC2 sources that its ``Compile/`` still holds (``bec2_*.F90``, ``transp_nodes.F``): they are removed, as the other files of the CPP key era were.
-- ``src/Make.depend`` and ``make depend`` now list the headers included with ``# include`` and the headers those include, so editing one of them, such as ``step3d_t_horiz_adv.h`` or the headers of ``lmd_kpp_tile.h``, rebuilds the module that uses it.

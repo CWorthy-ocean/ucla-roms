@@ -1,3 +1,0 @@
-The CPP keys ``BULK_FRC``, ``ANA_SMFLUX``, ``ANA_STFLUX``, ``ANA_SSFLUX`` and ``ANA_SRFLUX`` are now the namelist setting ``surf_frc_type`` in ``SURF_FRC_SETTINGS``: ``'bulk'`` (the default), ``'flux'`` or ``'none'``.
-- A build without ``BULK_FRC`` (flux forcing) must set ``surf_frc_type = 'flux'``.
-- ``'none'`` sets every surface flux to zero, as ``ANA_SMFLUX`` without ``BULK_FRC`` did. With ``BULK_FRC`` the ``ANA_`` keys had no effect. ``ANA_STFLUX``, or ``ANA_SRFLUX`` with ``LMD_KPP``, in a flux-forced build without ``ANA_SMFLUX`` set one flux read from the files to zero, which no setting does now.

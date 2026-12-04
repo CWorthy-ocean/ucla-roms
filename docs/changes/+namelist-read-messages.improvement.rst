@@ -1,1 +1,0 @@
-A namelist error in ``PARAM_SETTINGS``, ``CALC_PFLX_SETTINGS``, ``RIVER_FRC_SETTINGS``, ``PIPE_FRC_SETTINGS`` or ``EXTRACT_DATA_SETTINGS`` now prints the compiler's message (a misspelled key, for example), as the other groups do.
