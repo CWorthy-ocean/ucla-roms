@@ -108,7 +108,10 @@ contains
 #ifdef PARABOLIC_SPLINES
     call t_vadv_spline(Fz, istr, iend, j, itrc)
 #else
-    call t_vadv_up3(Fz, istr, iend, j, itrc)
+    ! Sensitivity test (do not merge): the corrector uses the thickness-aware
+    ! C4 flux too, so vertical tracer advection has no upwind (numerical)
+    ! diffusion. Default is t_vadv_up3.
+    call t_vadv_c4(Fz, istr, iend, j, itrc)
 #endif
 
   end subroutine t_vadv_cor
