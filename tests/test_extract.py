@@ -28,9 +28,12 @@ interpolated with extract_data's weights; the 3D fields used to be one
 parent step older. The boundary data must not depend on how the parent grid
 angle is written: 2 pi added at every other parent point changes nothing.
 A point that extract_data would interpolate from parent land only stops
-ROMS when extraction starts, instead of writing NaN boundary data.
+ROMS when extraction starts, instead of writing NaN boundary data. A child
+name of 20 characters, the most C-Star allows, names the boundary file and
+its variables and dimensions in full in both builds.
 """
 import hashlib
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -71,19 +74,24 @@ CHILDREN = {
 
 OUTPUT_PERIOD = 200  # s: 4 records over the 800 s run, all in one file
 
+# The longest child name C-Star allows: 20 letters, digits or '-'
+LONG_NAME = "wyville-thomson-ridg"
+
 
 @pytest.fixture(scope="module")
 def nesting_files(tmp_path_factory) -> dict[str, Path]:
     """Nesting files of the two children, made against the test parent grid,
     plus child A's with the pressure fluxes up and vp ("A_pflx"), with a
-    prefix ROMS cannot read ("A_underscore"), and with the passive tracers
-    ("A_passive") or w ("A_w") requested at its rho points."""
+    prefix ROMS cannot read ("A_underscore"), with the passive tracers
+    ("A_passive") or w ("A_w") requested at its rho points, and with the
+    prefix LONG_NAME and the passive tracers ("A_long")."""
     out = tmp_path_factory.mktemp("nesting")
     parent = create_roms_grid()
     lon, lat = parent.ds.lon_rho.values, parent.ds.lat_rho.values
     files = {}
     variants = [("A", "A", False, None), ("B", "B", False, None),
-                ("A_pflx", "A", True, None), ("A_underscore", "A", False, "child_a")]
+                ("A_pflx", "A", True, None), ("A_underscore", "A", False, "child_a"),
+                ("A_long_base", "A", False, LONG_NAME)]
     for key, name, pflx, prefix in variants:
         c = CHILDREN[name]
         i, j = c["at"]
@@ -99,8 +107,9 @@ def nesting_files(tmp_path_factory) -> dict[str, Path]:
             include_pressure_fluxes=pflx, verbose=False, format="NETCDF3_64BIT_OFFSET",
         )
     # Child A whose rho-point objects also request the passive tracers, or w
-    for key, extra in (("A_passive", "passive"), ("A_w", "w")):
-        with xr.open_dataset(files["A"], decode_cf=False) as ds:
+    for key, base, extra in (("A_passive", "A", "passive"), ("A_w", "A", "w"),
+                             ("A_long", "A_long_base", "passive")):
+        with xr.open_dataset(files[base], decode_cf=False) as ds:
             ds = ds.load()
         for name in ds.data_vars:
             if name.endswith("_r"):
@@ -460,6 +469,67 @@ def test_all_variables_written(tmp_path, extract_conf, input_dir, pio_input_dir,
         tracer, temp = values["A_passive"][n], values["A"][n.replace("passive_tracer1", "temp")]
         assert (tracer != 0).all(), n
         assert np.abs(tracer - temp).max() <= 1e-2 * np.abs(temp).max(), n
+
+
+def _boundary_dim(var: str, bnd: str) -> str:
+    """The child dimension along boundary ``bnd`` of ``var``: u points lie
+    between rho points along xi, v points along eta."""
+    along = "xi" if bnd in ("south", "north") else "eta"
+    if along == "xi" and var in ("u", "ubar"):
+        return "xi_u"
+    if along == "eta" and var in ("v", "vbar"):
+        return "eta_v"
+    return f"{along}_rho"
+
+
+def test_long_child_name(tmp_path, extract_conf, input_dir, pio_input_dir, nesting_files):
+    """A child name of 20 characters (LONG_NAME, the most C-Star allows) is
+    child A's nesting-file prefix and its extract_root_name, and the boundary
+    file extract_data_join (without PIO) or ROMS (with PIO) writes is
+    ``<name>_bry``, with child A's dimensions and variables. Without PIO
+    extract_data used to hold the names in 20- and 40-character buffers: past
+    12 characters the dname attributes of the per-rank files lost the end of
+    ``<name>_eta_rho`` (at 15, both ``eta_rho`` and ``eta_v`` became ``eta_``
+    in the joined file; at 19 and 20, an empty name), the time variable lost
+    ``_time``, and ``<name>_passive_tracer1_<bnd>`` lost the end of its
+    boundary name."""
+    conf = extract_conf
+    assert len(LONG_NAME) == 20
+    ini = _passive_ini(conf, input_dir, pio_input_dir, tmp_path)
+    child = dict(_child(conf, nesting_files, "A"), file=nesting_files["A_long"], root=LONG_NAME)
+    nml = _nml(conf, input_dir, pio_input_dir, [child])
+    nml["PARAM_SETTINGS"]["nt_passive"] = 1
+    nml["INITIAL_CONDITIONS"]["inifile"] = str(ini)
+    conf.run(nml, cwd=tmp_path)
+
+    variables = ("zeta", "temp", "salt", "passive_tracer1", "ubar", "u", "vbar", "v")
+    bnds = ("south", "north", "east", "west")
+    if not conf.pio:
+        # Every name in full in the per-rank files, then joined
+        ext_files = sorted(tmp_path.glob("roms_ext.*.nc"))
+        names, dnames = set(), {}
+        for path in ext_files:
+            with xr.open_dataset(path, decode_cf=False) as ds:
+                names.update(ds.data_vars)
+                dnames.update({n: ds[n].attrs["dname"] for n in ds.data_vars if "dname" in ds[n].attrs})
+        assert names == {"ocean_time", f"{LONG_NAME}_time"} | {
+            f"{LONG_NAME}_{v}_{bnd}" for v in variables for bnd in bnds}
+        assert dnames == {f"{LONG_NAME}_{v}_{bnd}": f"{LONG_NAME}_{_boundary_dim(v, bnd)}"
+                          for v in variables for bnd in bnds}
+        # It exits 0 on errors too; its log is in the captured output
+        subprocess.run(["extract_data_join", *(p.name for p in ext_files)],
+                       cwd=tmp_path, check=True)
+
+    (path,) = tmp_path.glob(f"{LONG_NAME}_bry.*.nc")
+    nx, ny = CHILDREN["A"]["nx"] + 2, CHILDREN["A"]["ny"] + 2
+    with xr.open_dataset(path, decode_cf=False) as ds:
+        assert {d: ds.sizes[d] for d in ("xi_rho", "xi_u", "eta_rho", "eta_v")} == {
+            "xi_rho": nx, "xi_u": nx - 1, "eta_rho": ny, "eta_v": ny - 1}
+        assert set(ds.data_vars) == {"bry_time"} | {f"{v}_{bnd}" for v in variables for bnd in bnds}
+        for v in variables:
+            for bnd in bnds:
+                assert ds[f"{v}_{bnd}"].dims[-1] == _boundary_dim(v, bnd), f"{v}_{bnd}"
+        _assert_all_written({n: ds[n].values for n in ds.data_vars if n != "bry_time"})
 
 
 def test_parent_angle_wrap(tmp_path, extract_conf, input_dir, pio_input_dir, nesting_files):

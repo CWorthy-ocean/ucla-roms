@@ -312,6 +312,7 @@ jobs:
         cd ${ROMS_ROOT}/Tools-Roms/
         make partit COMPILER=gnu
         make ncjoin COMPILER=gnu
+        make extract_data_join COMPILER=gnu
         '
 
     # The background loop samples /dev/shm every 5 s while the tests run (see
@@ -416,6 +417,7 @@ jobs:
         cd $ROMS_ROOT/Tools-Roms/
         make partit COMPILER=gnu
         make ncjoin COMPILER=gnu
+        make extract_data_join COMPILER=gnu
         cd $ROMS_ROOT/tests/
         pytest -svv -rfEx . --environ=github_gnu --basetemp /tmp/pytest_base
         '
@@ -553,6 +555,7 @@ jobs:
           cd ${ROMS_ROOT}/Tools-Roms/
           make partit COMPILER=intel
           make ncjoin COMPILER=intel
+          make extract_data_join COMPILER=intel
 
       - name: Run tests
         shell: bash
@@ -627,6 +630,7 @@ jobs:
           cd $ROMS_ROOT/Tools-Roms/
           make partit COMPILER=intel
           make ncjoin COMPILER=intel
+          make extract_data_join COMPILER=intel
           cd $ROMS_ROOT/tests/
           sed -i -e "s/make BUILD_MODE=test/make COMPILER=intel BUILD_MODE=test/g" _helpers.py
           sed -i -e "s/mpirun/mpirun --oversubscribe/g" _helpers.py
