@@ -531,7 +531,7 @@ contains
     ! local
     integer(kind=4)               :: iobj,ncid,ic,iv,nv,jobj
     integer(kind=4),dimension(2)  :: dimids
-    character(len=20) :: dname
+    character(len=max_name_size) :: dname     ! <prefix>_eta_rho and the like
     character(len=30) :: objname, prefix
     character(len=:), allocatable :: prefix_hint
     character(len=150) :: variables
@@ -616,7 +616,7 @@ contains
       ierr = nf90_inquire_dimension(ncid,dimids(1),name=dname,len=n1)
       call error_log%check_netcdf_status(netcdf_status=ierr,&
       &context=module_name//"/"//sr_name,&
-      &info="error during inquire,  dimension:"//dname)
+      &info="error during inquire,  dimension:"//trim(dname))
 
       ierr = nf90_inquire_dimension(ncid,dimids(2),len=n2)
       call error_log%check_netcdf_status(netcdf_status=ierr,&
@@ -997,8 +997,8 @@ contains
     integer(kind=4) :: ic,kc,nzc,rec_next
     logical :: remap
     character(len=30) :: obj_name
-    character(len=20)              :: tname
-    character(len=40) :: oname
+    character(len=max_name_size) :: tname     ! <set>_time
+    character(len=max_name_size) :: oname     ! <set>_<var><bnd>
     character(len=1) :: pio_bnd
     integer(kind=4) :: lpre
     real(kind=8), dimension(:,:),pointer :: vi
@@ -1600,7 +1600,7 @@ contains
 
     !local
     character(len=20)              :: vname
-    character(len=20)              :: tname
+    character(len=max_name_size)   :: tname     ! <set>_time
     integer(kind=4)                        :: varid,ierr
     integer(kind=4)                        :: it,i,lpre,indt
     character(len=3) :: label
@@ -1671,7 +1671,7 @@ contains
 
     ! local
     integer(kind=4) :: varid,ierr
-    character(len=40) :: oname
+    character(len=max_name_size) :: oname     ! <set>_<var><bnd>
 
     oname = trim(obj%set)//'_'//trim(vname)//trim(obj%bnd)
 
