@@ -34,7 +34,7 @@ module marbl_driver
   use param, only: max_name_size
   use param                       , only: mynode,nt,nt_bgc,&
   &isalt,itemp,Lm,Mm,&
-  &ocean_grid_comm
+  &ocean_grid_comm, iSW_corn, jSW_corn
   use dimensions                  , only: nz
   use surf_flux                   , only: uwnd, vwnd
   use bgc_forces                  , only: dust,iron,&
@@ -46,7 +46,7 @@ module marbl_driver
   use surf_flux                   , only: srflx
   use scalars                     , only: nstp,nnew,dt,iic,ntstart,&
   &Cp, rho0
-  use grid                        , only : rmask, pm, pn
+  use grid                        , only : rmask, pm, pn, h
 #ifdef MPI
   use mpi_f08                     , only: MPI_CHARACTER, MPI_INTEGER, mpi_bcast
 !      use dimensions
@@ -119,11 +119,20 @@ module marbl_driver
 !     Si tendency from the scaling plus correction, relative to the column's
 !     summed absolute C and Si tendencies
   real(kind=8) :: tl_cons(2) = 0._8
+!     the column with the largest C change: C and Si change, global i and j,
+!     deepest scaled cell (MARBL k, from the top), number of levels, depth of
+!     that cell (m), bottom depth h (m), 1 if the bottom cell was scaled
+  real(kind=8) :: tl_worst(9) = 0._8
+!     mol C of the bottom cells' remineralization of the particles arriving
+!     from above, kept unscaled in scaled bottom cells, over the report period
+  real(kind=8) :: tl_bmol = 0._8
   integer(kind=4), allocatable :: tl_cidx(:), tl_sidx(:)
 !     MARBL diagnostic indices of the particle fluxes into each cell and their
 !     remineralization, and MARBL tracer indices of the remineralization products
   integer(kind=4), parameter :: np_pool = 6 ! POC, POP, CaCO3, CaCO3_ALT_CO2, SiO2, P_iron
   integer(kind=4) :: id_flux(np_pool) = 0, id_remin(np_pool,2) = 0
+!     MARBL diagnostic indices of the burial fluxes (the pools above, then PON)
+  integer(kind=4) :: id_sed(np_pool+1) = 0
   integer(kind=4) :: it_dic = 0, it_dic_alt = 0, it_alk = 0, it_alk_alt = 0, it_docr = 0,&
   &it_nh4 = 0, it_donr = 0, it_po4 = 0, it_dopr = 0, it_sio3 = 0, it_fe = 0, it_o2 = 0
 
@@ -1482,8 +1491,9 @@ contains
 !-----------------------------------------------------------------------
     integer(kind=4), intent(in) :: i, j
     real(kind=8), parameter :: margin = 1._8 - 1.e-12_8 ! keep the limiting tracer just above zero
-    real(kind=8) :: dtm, c, d, f(nz), fk, fcol, c0s(2), a0s(2), c1s(2), a1s(2)
-    integer(kind=4) :: k, m, mlim, nlev
+    real(kind=8) :: dtm, c, d, f(nz), fk, fcol, c0s(2), a0s(2), c1s(2), a1s(2), rel(2)
+    integer(kind=4) :: k, m, mlim, nlev, kdeep
+    logical :: bot_scaled
 
     if (.not. allocated(tl_nlim)) then
       allocate(tl_nlim(nt_marbl), tl_nneg(nt_marbl), tl_nin(nt_marbl))
@@ -1526,11 +1536,17 @@ contains
     case (tl_cell)
       if (fcol < 1._8) then
         call column_c_si(c0s, a0s)
-        call marbldrv_cell_scale_conservative(i, j, nlev, dtm)
+        call marbldrv_cell_scale_conservative(i, j, nlev, dtm, kdeep, bot_scaled)
         call column_c_si(c1s, a1s)
+        rel = 0._8
         do m=1,2
-          if (a0s(m) > 0._8) tl_cons(m) = max(tl_cons(m), abs(c1s(m) - c0s(m))/a0s(m))
+          if (a0s(m) > 0._8) rel(m) = abs(c1s(m) - c0s(m))/a0s(m)
+          tl_cons(m) = max(tl_cons(m), rel(m))
         end do
+        if (rel(1) > tl_worst(1) .and. kdeep > 0) then
+          tl_worst = [rel(1), rel(2), real(i+iSW_corn,8), real(j+jSW_corn,8), real(kdeep,8),&
+          &real(nlev,8), marbl_instance%domain%zt(kdeep), h(i,j), merge(1._8, 0._8, bot_scaled)]
+        end if
       end if
     end select
 
@@ -1568,7 +1584,7 @@ contains
     end function find
   end subroutine marbldrv_limit_interior_tendencies
 
-  subroutine marbldrv_cell_scale_conservative(i, j, nlev, dtm)
+  subroutine marbldrv_cell_scale_conservative(i, j, nlev, dtm, kdeep, bot_scaled)
 !-----------------------------------------------------------------------
 !     SUBROUTINE: marbldrv_cell_scale_conservative
 !     DESCRIPTION:
@@ -1588,17 +1604,32 @@ contains
 !     cell k's correction from the cells above is known before its own
 !     factor is chosen, and f(k) keeps c + (f*tend + correction)*dt >= 0.
 !     Where is placed below is an approximation; the totals are exact (to
-!     roundoff). Denitrification and burial are not adjusted. The bottom cell
-!     exports into the sediment, which MARBL returns to that same cell.
+!     roundoff). Denitrification is not adjusted.
+!     The bottom cell has no cells below it. It remineralizes, in the water
+!     and as MARBL's sediment return, what arrives from above less what is
+!     buried (MARBL's *ToSed diagnostics), so scaling it would lose
+!     (1-f)*(flux_in - burial) from the column. That remineralization is
+!     kept unscaled, split into products as above: the bottom cell's
+!     tendency is f*(tend - R) + R + correction, and f is chosen with R
+!     counted like the correction. R's O2 and ALK use the same split as the
+!     correction, so they are approximate (sediment remineralization in
+!     MARBL is partly anoxic); C, N, P, Si and Fe are exact.
+!     kdeep returns the deepest scaled cell (0 if none), bot_scaled whether
+!     the bottom cell was scaled.
 !-----------------------------------------------------------------------
     use marbl_settings_mod, only: Q, POCremin_refract, PONremin_refract, POPremin_refract,&
     &parm_Remin_D_C_O2, parm_o2_min, parm_o2_min_delta
     integer(kind=4), intent(in) :: i, j, nlev
     real(kind=8), intent(in) :: dtm
+    integer(kind=4), intent(out) :: kdeep
+    logical, intent(out) :: bot_scaled
     real(kind=8), parameter :: margin = 1._8 - 1.e-12_8
     real(kind=8) :: dremin(nlev,np_pool), fx(nlev,np_pool), rm(nlev,np_pool), dz(nlev)
-    real(kind=8) :: corr(nt_marbl), x, below, area, ramp, c, a, b, fk
+    real(kind=8) :: corr(nt_marbl), rb(nt_marbl), dbot(np_pool), dnbot, sed(np_pool+1)
+    real(kind=8) :: x, below, area, c, a, b, fk
     integer(kind=4) :: ip, k, l, m
+    character(len=24), parameter :: sname(np_pool+1) = [character(len=24) :: 'pocToSed', 'popToSed',&
+    &'calcToSed', 'calcToSed_ALT_CO2', 'bsiToSed', 'pfeToSed', 'ponToSed']
     character(len=24), parameter :: fname(np_pool) = [character(len=24) :: 'POC_FLUX_IN', 'POP_FLUX_IN',&
     &'CaCO3_FLUX_IN', 'CaCO3_ALT_CO2_FLUX_IN', 'SiO2_FLUX_IN', 'P_iron_FLUX_IN']
     character(len=24), parameter :: rname(np_pool,2) = reshape([character(len=24) ::&
@@ -1610,6 +1641,9 @@ contains
         id_flux(ip) = diag_index(fname(ip))
         id_remin(ip,1) = diag_index(rname(ip,1))
         if (len_trim(rname(ip,2)) > 0) id_remin(ip,2) = diag_index(rname(ip,2))
+      end do
+      do ip=1,np_pool+1
+        id_sed(ip) = diag_index(sname(ip))
       end do
       it_dic = tracer_index('DIC'); it_dic_alt = tracer_index('DIC_ALT_CO2')
       it_alk = tracer_index('ALK'); it_alk_alt = tracer_index('ALK_ALT_CO2')
@@ -1627,41 +1661,47 @@ contains
       &marbl_instance%interior_tendency_diags%diags(id_remin(ip,2))%field_3d(1:nlev,1)
     end do
     dremin = 0._8
+    ! bottom cell: remineralization rate of what arrives from above, less burial
+    do ip=1,np_pool+1
+      sed(ip) = marbl_instance%interior_tendency_diags%diags(id_sed(ip))%field_2d(1)
+    end do
+    dbot = (fx(nlev,:) - sed(1:np_pool))/dz(nlev)
+    dnbot = (Q*fx(nlev,1) - sed(np_pool+1))/dz(nlev)
+    kdeep = 0; bot_scaled = .false.
 
     associate (T => marbl_instance%interior_tendencies, C0 => marbl_instance%tracers)
       do k=1,nlev
         ! correction from the scaled cells above
         corr = 0._8
-        if (any(dremin(k,:) /= 0._8)) then
-          corr(it_dic)     = (1._8-POCremin_refract)*dremin(k,1) + dremin(k,3)
-          corr(it_dic_alt) = (1._8-POCremin_refract)*dremin(k,1) + dremin(k,4)
-          corr(it_docr)    = POCremin_refract*dremin(k,1)
-          corr(it_nh4)     = (1._8-PONremin_refract)*Q*dremin(k,1)
-          corr(it_donr)    = PONremin_refract*Q*dremin(k,1)
-          corr(it_alk)     = (1._8-PONremin_refract)*Q*dremin(k,1) + 2._8*dremin(k,3)
-          corr(it_alk_alt) = (1._8-PONremin_refract)*Q*dremin(k,1) + 2._8*dremin(k,4)
-          corr(it_po4)     = (1._8-POPremin_refract)*dremin(k,2)
-          corr(it_dopr)    = POPremin_refract*dremin(k,2)
-          corr(it_sio3)    = dremin(k,5)
-          corr(it_fe)      = dremin(k,6)
-          ramp = min(max((C0(it_o2,k) - parm_o2_min)/parm_o2_min_delta, 0._8), 1._8)
-          corr(it_o2)      = -ramp*(1._8-POCremin_refract)*dremin(k,1)/parm_Remin_D_C_O2
-        end if
+        if (any(dremin(k,:) /= 0._8)) call remin_products(dremin(k,:), Q*dremin(k,1), C0(it_o2,k), corr)
+        ! the bottom cell's remineralization of what arrives from above, kept unscaled
+        rb = 0._8
+        if (k == nlev) call remin_products(dbot, dnbot, C0(it_o2,k), rb)
         ! this cell's factor, given the correction
         fk = 1._8
         do m=1,nt_marbl
           if (use_constant_Fe .and. m+(NT-nt_marbl) == iFe) cycle
-          c = C0(m,k); a = T(m,k)*dtm; b = corr(m)*dtm
+          c = C0(m,k); a = (T(m,k) - rb(m))*dtm; b = (corr(m) + rb(m))*dtm
           if (c <= 0._8 .or. a >= 0._8 .or. c + a + b >= 0._8) cycle
           fk = min(fk, max(0._8, margin*(c + b)/(-a)))
         end do
-        T(:,k) = fk*T(:,k) + corr
+        if (fk < 1._8) then
+          T(:,k) = fk*(T(:,k) - rb) + rb + corr
+          kdeep = k
+        else
+          T(:,k) = T(:,k) + corr
+        end if
         do m=1,nt_marbl
           if (C0(m,k) > 0._8 .and. C0(m,k) + T(m,k)*dtm < 0._8) tl_nneg_corr = tl_nneg_corr + 1
         end do
         tl_fmin = min(tl_fmin, fk)
+        if (fk >= 1._8) cycle
+        if (k == nlev) then
+          bot_scaled = .true.
+          tl_bmol = tl_bmol + (1._8 - fk)*(dbot(1) + dbot(3))*dz(nlev)*area*dtm*1.e-3_8
+          cycle
+        end if
         ! the export this cell no longer makes comes out of the remineralization below
-        if (fk >= 1._8 .or. k == nlev) cycle
         do ip=1,np_pool
           x = (1._8 - fk)*(fx(k+1,ip) - fx(k,ip))
           if (x == 0._8) cycle
@@ -1687,6 +1727,29 @@ contains
     end associate
 
   contains
+
+    subroutine remin_products(d, dn, o2, v)
+      ! tracer tendencies from remineralizing the pools at rates d (POC, POP,
+      ! CaCO3, CaCO3_ALT_CO2, SiO2, P_iron) and organic N at rate dn, split
+      ! into products as MARBL does
+      real(kind=8), intent(in) :: d(np_pool), dn, o2
+      real(kind=8), intent(out) :: v(nt_marbl)
+      real(kind=8) :: ramp
+      v = 0._8
+      v(it_dic)     = (1._8-POCremin_refract)*d(1) + d(3)
+      v(it_dic_alt) = (1._8-POCremin_refract)*d(1) + d(4)
+      v(it_docr)    = POCremin_refract*d(1)
+      v(it_nh4)     = (1._8-PONremin_refract)*dn
+      v(it_donr)    = PONremin_refract*dn
+      v(it_alk)     = (1._8-PONremin_refract)*dn + 2._8*d(3)
+      v(it_alk_alt) = (1._8-PONremin_refract)*dn + 2._8*d(4)
+      v(it_po4)     = (1._8-POPremin_refract)*d(2)
+      v(it_dopr)    = POPremin_refract*d(2)
+      v(it_sio3)    = d(5)
+      v(it_fe)      = d(6)
+      ramp = min(max((o2 - parm_o2_min)/parm_o2_min_delta, 0._8), 1._8)
+      v(it_o2)      = -ramp*(1._8-POCremin_refract)*d(1)/parm_Remin_D_C_O2
+    end subroutine remin_products
 
     integer(kind=4) function diag_index(name)
       character(len=*), intent(in) :: name
@@ -1725,10 +1788,10 @@ contains
 !-----------------------------------------------------------------------
 #ifdef MPI
     use mpi_f08, only: mpi_allreduce, mpi_integer8, mpi_double_precision,&
-    &mpi_sum, mpi_min, mpi_max, mpi_in_place
+    &mpi_sum, mpi_min, mpi_max, mpi_in_place, mpi_integer
 #endif
     integer(kind=8), allocatable :: buf(:)
-    integer(kind=4) :: m, ncalls_day, ierr
+    integer(kind=4) :: m, ncalls_day, ierr, owner
     character(len=1024) :: line
     character(len=64) :: item
 
@@ -1751,6 +1814,15 @@ contains
     &ocean_grid_comm, ierr)
     call mpi_allreduce(mpi_in_place, tl_cons, 2, mpi_double_precision, mpi_max,&
     &ocean_grid_comm, ierr)
+    call mpi_allreduce(mpi_in_place, tl_bmol, 1, mpi_double_precision, mpi_sum,&
+    &ocean_grid_comm, ierr)
+    ! the worst column's record: the lowest rank holding the largest change keeps it
+    owner = huge(owner)
+    if (tl_worst(1) > 0._8 .and. tl_worst(1) == tl_cons(1)) owner = mynode
+    call mpi_allreduce(mpi_in_place, owner, 1, mpi_integer, mpi_min, ocean_grid_comm, ierr)
+    if (mynode /= owner) tl_worst = 0._8
+    call mpi_allreduce(mpi_in_place, tl_worst, size(tl_worst), mpi_double_precision, mpi_sum,&
+    &ocean_grid_comm, ierr)
 #endif
     if (mynode == 0) then
       write(*,'(1x,A,A,I0,A,I0,A,I0,A,I0,A,ES10.3)') 'MARBL tend limit (', trim(marbl_tend_limit)//') last ',&
@@ -1769,10 +1841,16 @@ contains
       &'; tracer-cells still negative: ', buf(3*nt_marbl+4)
       if (tend_limit_mode == tl_cell) write(*,'(A,2ES11.3)')&
       &'   largest relative change of a column total, C and Si:', tl_cons
+      if (tend_limit_mode == tl_cell) write(*,'(A,ES11.3)')&
+      &'   bottom-cell remineralization of arriving particles kept unscaled (mol C):', tl_bmol
+      if (tend_limit_mode == tl_cell .and. tl_worst(1) > 0._8) write(*,'(A,2ES11.3,A,I0,A,I0,A,I0,A,I0,A,F9.2,A,F9.2,A,L1)')&
+      &'   that column: C, Si change', tl_worst(1:2), ' at i ', nint(tl_worst(3)), ' j ', nint(tl_worst(4)),&
+      &', deepest scaled k ', nint(tl_worst(5)), ' of ', nint(tl_worst(6)), ' (from the top) at ',&
+      &tl_worst(7), ' m, h ', tl_worst(8), ' m, bottom cell scaled ', tl_worst(9) > 0.5_8
     end if
     tl_nlim = 0; tl_nneg = 0; tl_nin = 0
     tl_ncol = 0; tl_ncell = 0; tl_ncols_seen = 0; tl_fmin = 1._8
-    tl_xmol = 0._8; tl_nneg_corr = 0; tl_cons = 0._8
+    tl_xmol = 0._8; tl_nneg_corr = 0; tl_cons = 0._8; tl_worst = 0._8; tl_bmol = 0._8
   end subroutine marbldrv_report_tend_limit
 !-----------------------------------------------------------------------
 
