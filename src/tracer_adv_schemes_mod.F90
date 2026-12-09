@@ -82,7 +82,8 @@ module tracer_adv_schemes_mod
   use tracers, only: t
   use roms_mpi, only: exchange_xxx
   use tracer_adv_mod, only: any_hsimt, any_mpdata, mpdata_iters, mpdata_plain, scheme,&
-  &posdef_limit, fx3, fe3, fc3, rlim, posdef_ratio, exchange_posdef_ratio,&
+  &posdef_limit, fx3, fe3, fc3, rlim, posdef_ratio, exchange_posdef_ratio, joint_posdef_ratio, LIM_ADV,&
+  &accum_posdef_3d,&
   &split_slot, split_flush, batch_trc, nslot, SCHEME_MPDATA, SCHEME_HSIMT
   use advection, only: t_vadv_cor
 
@@ -201,13 +202,17 @@ contains
       enddo
     endif
 
-    ! Positivity-only limiter: R of each limited tracer, one exchange for
-    ! the batch (the fluxes are scaled by R in the update below)
+    ! Positivity-only limiter: R of each limited tracer, the joint R of the
+    ! autotroph pools (posdef_joint_autotrophs; a batch holds whole types),
+    ! the 3-D output sums (posdef_output_3d), one exchange for the batch
+    ! (the fluxes are scaled by R in the update below)
     if (nl > 0) then
       do i = 1, nl
         m = llist(i)
-        call posdef_ratio(m, t(:,:,:,nnew,batch_trc(m)))
+        call posdef_ratio(m, batch_trc(m), t(:,:,:,nnew,batch_trc(m)))
       enddo
+      call joint_posdef_ratio(llist(1:nl), batch_trc(llist(1:nl)), LIM_ADV)
+      call accum_posdef_3d(llist(1:nl), batch_trc(llist(1:nl)), t(:,:,:,nnew,:))
       call exchange_posdef_ratio(llist(1:nl))
     endif
 

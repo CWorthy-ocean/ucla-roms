@@ -12,10 +12,11 @@ contains
     use tracers, only: exchange_tracers
     use scalars, only: nnew
     use private_scratch, only: a2d
-    use tracer_adv_mod, only: posdef_limit, nslot, exchange_posdef_ratio
+    use tracer_adv_mod, only: posdef_limit, nslot, lim_flush, exchange_posdef_ratio,&
+    &joint_posdef_ratio, LIM_DIFF
     implicit none
     integer(kind=4),save:: tile=0
-    integer(kind=4) itrc, nb, m, last
+    integer(kind=4) itrc, nb, m
     integer(kind=4), allocatable, save :: lim_trc(:)
 
 # include "compute_tile_bounds.h"
@@ -23,20 +24,18 @@ contains
     ! Tracers with the positivity-only limiter (tracer_adv_mod): the lateral
     ! diffusion fluxes are limited too (they are evaluated from t(nrhs) but
     ! applied to t(nnew), so a cell emptied by the limited advection could
-    ! otherwise be driven negative), in batches that share the halo
-    ! exchange of the limiting factor. Other tracers are unchanged.
+    ! otherwise be driven negative), in batches (lim_flush, whole autotroph
+    ! types for posdef_joint_autotrophs) that share the halo exchange of the
+    ! limiting factor. Other tracers are unchanged.
     if (.not. allocated(lim_trc)) allocate(lim_trc(max(nslot,1)))
-    last = 0
-    do itrc=1,nt
-      if (posdef_limit(itrc)) last = itrc
-    enddo
     nb = 0
     do itrc=1,nt
       if (posdef_limit(itrc)) then
         nb = nb + 1
         lim_trc(nb) = itrc
         call t3dmix_s_lim_fluxes (istr,iend,jstr,jend, itrc, nb)
-        if (nb == nslot .or. itrc == last) then
+        if (lim_flush(itrc)) then
+          call joint_posdef_ratio([(m, m=1,nb)], lim_trc(1:nb), LIM_DIFF)
           call exchange_posdef_ratio([(m, m=1,nb)])
           do m=1,nb
             call t3dmix_s_lim_apply (istr,iend,jstr,jend, lim_trc(m), m)
@@ -98,7 +97,7 @@ contains
         enddo
       enddo
     enddo
-    call posdef_ratio(s, t(:,:,:,nnew,itrc), Hz)
+    call posdef_ratio(s, itrc, t(:,:,:,nnew,itrc), Hz)
   end subroutine t3dmix_s_lim_fluxes
 
   subroutine t3dmix_s_lim_apply (istr,iend,jstr,jend, itrc, s)

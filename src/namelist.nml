@@ -669,4 +669,18 @@ posdef_limit_tracers = ' '      ! Tracers whose corrector fluxes get the positiv
                                 ! limiter (conservative, not monotone; Skamarock 2006)
 mpdata_iters = 1                ! Antidiffusive passes of MPDATA (>= 1)
 mpdata_plain = .false.          ! MPDATA without third-order terms and beta-ratio limiter
+posdef_joint_autotrophs = .false. ! One limiter factor per cell for all pools of each
+                                ! autotroph type (all must be in posdef_limit_tracers)
+posdef_output_3d = .false.      ! 3-D output <root>_posdef of where/how often the limiter
+                                ! acts on advection: <tracer>_limfrac (fraction of steps
+                                ! with R<1), _lim1mR (mean 1-R), _limempty (fraction of
+                                ! steps the cell entered with content <= 0)
+output_period_posdef = 86400    ! Its averaging/output period [s]
+nrpf_posdef = 30                ! Its records per file
+posdef_output_tracers = ' '     ! Its tracers (must be limited); default: the limited
+                                ! autotroph pools (<type>C, Chl, Fe, P, Si, CaCO3 of each
+                                ! <type> with a <type>Chl tracer) and NO3, NH4, PO4, Fe, SiO3
+wimp_output_3d = .false.        ! Also write to <root>_posdef, at w-points, wimp_frac (mean
+                                ! |Wi|/(|We|+|Wi|), the implicit share of the vertical
+                                ! transport) and wimp_on (fraction of steps with Wi /= 0)
 /
