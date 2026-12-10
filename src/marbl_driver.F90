@@ -115,6 +115,13 @@ module marbl_driver
 !     P, Si over the report period) and the cells left negative by it
   real(kind=8) :: tl_xmol(4) = 0._8
   integer(kind=8) :: tl_nneg_corr = 0
+!     DEBUG (Fe negatives, not for merge): the still-negative count per tracer,
+!     and an optional per-call dump of one column's Fe terms to
+!     fe_column_dbg.<rank>.txt, chosen by environment variables ROMS_FEDBG_I and
+!     ROMS_FEDBG_J (global i, j as in the daily report) and ROMS_FEDBG_NCALLS
+!     (number of MARBL calls to dump, default 2000)
+  integer(kind=8), allocatable :: tl_nneg_corr_t(:)
+  integer(kind=4) :: fdbg_i = -2, fdbg_j = -2, fdbg_left = 0, fdbg_unit = 0
 !     conservation check of 'cell': largest change of a column's total C and
 !     Si tendency from the scaling plus correction, relative to the column's
 !     summed absolute C and Si tendencies
@@ -1494,6 +1501,21 @@ contains
     real(kind=8) :: dtm, c, d, f(nz), fk, fcol, c0s(2), a0s(2), c1s(2), a1s(2), rel(2)
     integer(kind=4) :: k, m, mlim, nlev, kdeep
     logical :: bot_scaled
+    integer(kind=4) :: ios ! DEBUG
+    character(len=32) :: env ! DEBUG
+    logical :: dbgcol ! DEBUG
+
+    if (fdbg_i == -2) then ! DEBUG: read the column to dump, once
+      fdbg_i = -1; fdbg_j = -1; fdbg_left = 2000
+      call get_environment_variable('ROMS_FEDBG_I', env, status=ios)
+      if (ios == 0) read(env,*,iostat=ios) fdbg_i
+      call get_environment_variable('ROMS_FEDBG_J', env, status=ios)
+      if (ios == 0) read(env,*,iostat=ios) fdbg_j
+      call get_environment_variable('ROMS_FEDBG_NCALLS', env, status=ios)
+      if (ios == 0) read(env,*,iostat=ios) fdbg_left
+      if (mynode == 0) write(*,'(A,I0,A,I0,A,I0)') ' DEBUG Fe column dump: global i ', fdbg_i,&
+      &' j ', fdbg_j, ', calls ', fdbg_left
+    end if
 
     if (.not. allocated(tl_nlim)) then
       allocate(tl_nlim(nt_marbl), tl_nneg(nt_marbl), tl_nin(nt_marbl))
@@ -1534,7 +1556,9 @@ contains
       if (fcol < 1._8) marbl_instance%interior_tendencies(:,1:nlev) =&
       &fcol*marbl_instance%interior_tendencies(:,1:nlev)
     case (tl_cell)
-      if (fcol < 1._8) then
+      ! DEBUG: the dumped column goes through the scaler every call (a no-op when nothing is scaled)
+      dbgcol = fdbg_left > 0 .and. i + iSW_corn == fdbg_i .and. j + jSW_corn == fdbg_j
+      if (fcol < 1._8 .or. dbgcol) then
         call column_c_si(c0s, a0s)
         call marbldrv_cell_scale_conservative(i, j, nlev, dtm, kdeep, bot_scaled)
         call column_c_si(c1s, a1s)
@@ -1618,7 +1642,7 @@ contains
 !     the bottom cell was scaled.
 !-----------------------------------------------------------------------
     use marbl_settings_mod, only: Q, POCremin_refract, PONremin_refract, POPremin_refract,&
-    &parm_Remin_D_C_O2, parm_o2_min, parm_o2_min_delta
+    &parm_Remin_D_C_O2, parm_o2_min, parm_o2_min_delta, Qfe_zoo, autotroph_cnt, autotroph_settings
     integer(kind=4), intent(in) :: i, j, nlev
     real(kind=8), intent(in) :: dtm
     integer(kind=4), intent(out) :: kdeep
@@ -1628,6 +1652,13 @@ contains
     real(kind=8) :: corr(nt_marbl), rb(nt_marbl), dbot(np_pool), dnbot, sed(np_pool+1)
     real(kind=8) :: x, below, area, c, a, b, fk
     integer(kind=4) :: ip, k, l, m
+    ! DEBUG column dump
+    logical :: dbg
+    real(kind=8) :: t0fe, t0nh4, pfe_prod, fe_scav, fesed, photofe, leak, depth
+    integer(kind=4) :: n
+    character(len=32) :: env
+    integer(kind=4), save :: id_pfeprod = 0, id_fescav = 0, id_fesed = 0
+    integer(kind=4), allocatable, save :: id_photofe(:), id_gzoo(:), it_autoc(:), it_autofe(:)
     character(len=24), parameter :: sname(np_pool+1) = [character(len=24) :: 'pocToSed', 'popToSed',&
     &'calcToSed', 'calcToSed_ALT_CO2', 'bsiToSed', 'pfeToSed', 'ponToSed']
     character(len=24), parameter :: fname(np_pool) = [character(len=24) :: 'POC_FLUX_IN', 'POP_FLUX_IN',&
@@ -1650,6 +1681,34 @@ contains
       it_docr = tracer_index('DOCr'); it_nh4 = tracer_index('NH4'); it_donr = tracer_index('DONr')
       it_po4 = tracer_index('PO4'); it_dopr = tracer_index('DOPr'); it_sio3 = tracer_index('SiO3')
       it_fe = tracer_index('Fe'); it_o2 = tracer_index('O2')
+    end if
+    if (.not. allocated(tl_nneg_corr_t)) then
+      allocate(tl_nneg_corr_t(nt_marbl)); tl_nneg_corr_t = 0
+    end if
+    dbg = fdbg_left > 0 .and. i + iSW_corn == fdbg_i .and. j + jSW_corn == fdbg_j
+    if (dbg) then
+      if (.not. allocated(id_photofe)) then
+        id_pfeprod = diag_index('P_iron_PROD'); id_fescav = diag_index('Fe_scavenge')
+        id_fesed = diag_index('FESEDFLUX')
+        allocate(id_photofe(autotroph_cnt), id_gzoo(autotroph_cnt), it_autoc(autotroph_cnt),&
+        &it_autofe(autotroph_cnt))
+        do n=1,autotroph_cnt
+          id_photofe(n) = diag_index('photoFe_'//trim(autotroph_settings(n)%sname))
+          id_gzoo(n) = diag_index('graze_'//trim(autotroph_settings(n)%sname)//'_zootot')
+          it_autoc(n) = tracer_index(trim(autotroph_settings(n)%sname)//'C')
+          it_autofe(n) = tracer_index(trim(autotroph_settings(n)%sname)//'Fe')
+        end do
+        write(env,'(A,I0,A)') 'fe_column_dbg.', mynode, '.txt'
+        open(newunit=fdbg_unit, file=trim(env), status='replace', action='write')
+        write(fdbg_unit,'(A,I0,A,I0,A,F10.3,A,ES12.4)') '# global i ', fdbg_i, ' j ', fdbg_j,&
+        &' h ', h(i,j), ' dt_marbl ', dtm
+        write(fdbg_unit,'(A)') '# rates in mmol/m3/s; c in mmol/m3; k from the top (MARBL order). '//&
+        &'T0 = MARBL tendency before scaling, T = applied tendency, c1 = c + T*dt. '//&
+        &'leak = sum over autotrophs of graze_zootot*(autoFe/autoC - Qfe_zoo)'
+        write(fdbg_unit,'(A)') '#   iic   k   depth      dz          c_Fe        T0_Fe       f           '//&
+        &'corr_Fe     rb_Fe       T_Fe        c1_Fe       P_iron_REMIN P_iron_PROD Fe_scavenge '//&
+        &'FESEDFLUX   photoFe     leak        c_NH4       T0_NH4      corr_NH4    T_NH4'
+      end if
     end if
 
     dz = marbl_instance%domain%delta_z(1:nlev)
@@ -1677,6 +1736,7 @@ contains
         ! the bottom cell's remineralization of what arrives from above, kept unscaled
         rb = 0._8
         if (k == nlev) call remin_products(dbot, dnbot, C0(it_o2,k), rb)
+        t0fe = T(it_fe,k); t0nh4 = T(it_nh4,k) ! DEBUG
         ! this cell's factor, given the correction
         fk = 1._8
         do m=1,nt_marbl
@@ -1692,9 +1752,33 @@ contains
           T(:,k) = T(:,k) + corr
         end if
         do m=1,nt_marbl
-          if (C0(m,k) > 0._8 .and. C0(m,k) + T(m,k)*dtm < 0._8) tl_nneg_corr = tl_nneg_corr + 1
+          if (C0(m,k) > 0._8 .and. C0(m,k) + T(m,k)*dtm < 0._8) then
+            tl_nneg_corr = tl_nneg_corr + 1
+            tl_nneg_corr_t(m) = tl_nneg_corr_t(m) + 1
+          end if
         end do
         tl_fmin = min(tl_fmin, fk)
+        if (dbg) then ! DEBUG: this cell's Fe terms
+          associate (D => marbl_instance%interior_tendency_diags%diags)
+            pfe_prod = D(id_pfeprod)%field_3d(k,1); fe_scav = D(id_fescav)%field_3d(k,1)
+            fesed = D(id_fesed)%field_3d(k,1)
+            photofe = 0._8; leak = 0._8
+            do n=1,autotroph_cnt
+              photofe = photofe + D(id_photofe(n))%field_3d(k,1)
+              if (C0(it_autoc(n),k) > 0._8) leak = leak + D(id_gzoo(n))%field_3d(k,1)*&
+              &(C0(it_autofe(n),k)/C0(it_autoc(n),k) - Qfe_zoo)
+            end do
+          end associate
+          depth = sum(dz(1:k)) - 0.5_8*dz(k)
+          write(fdbg_unit,'(I8,I4,F8.3,F8.4,17ES12.4)') iic, k, depth, dz(k), C0(it_fe,k), t0fe, fk,&
+          &corr(it_fe), rb(it_fe), T(it_fe,k), C0(it_fe,k) + T(it_fe,k)*dtm,&
+          &rm(k,6), pfe_prod, fe_scav, fesed, photofe, leak,&
+          &C0(it_nh4,k), t0nh4, corr(it_nh4), T(it_nh4,k)
+          if (k == nlev) then
+            fdbg_left = fdbg_left - 1
+            flush(fdbg_unit)
+          end if
+        end if
         if (fk >= 1._8) cycle
         if (k == nlev) then
           bot_scaled = .true.
@@ -1799,12 +1883,15 @@ contains
       allocate(tl_nlim(nt_marbl), tl_nneg(nt_marbl), tl_nin(nt_marbl))
       tl_nlim = 0; tl_nneg = 0; tl_nin = 0
     end if
+    if (.not. allocated(tl_nneg_corr_t)) then
+      allocate(tl_nneg_corr_t(nt_marbl)); tl_nneg_corr_t = 0
+    end if
     tl_calls = tl_calls + 1
     ncalls_day = max(1, nint(86400._8/(dt*marbl_timestep_ratio)))
     if (mod(tl_calls, ncalls_day) /= 0) return
 
-    allocate(buf(3*nt_marbl+4))
-    buf = [tl_nlim, tl_nneg, tl_nin, tl_ncol, tl_ncell, tl_ncols_seen, tl_nneg_corr]
+    allocate(buf(4*nt_marbl+4))
+    buf = [tl_nlim, tl_nneg, tl_nin, tl_ncol, tl_ncell, tl_ncols_seen, tl_nneg_corr, tl_nneg_corr_t]
 #ifdef MPI
     call mpi_allreduce(mpi_in_place, buf, size(buf), mpi_integer8, mpi_sum,&
     &ocean_grid_comm, ierr)
@@ -1839,6 +1926,15 @@ contains
       if (tend_limit_mode == tl_cell) write(*,'(A,4ES11.3,A,I0)')&
       &'   export taken out below scaled cells (mol C, N, P, Si):', tl_xmol,&
       &'; tracer-cells still negative: ', buf(3*nt_marbl+4)
+      if (tend_limit_mode == tl_cell) then ! DEBUG: still negative, by tracer
+        line = '   DEBUG still negative by tracer:'
+        do m=1,nt_marbl
+          if (buf(3*nt_marbl+4+m) == 0) cycle
+          write(item,'(1x,A,1x,I0)') trim(marbl_instance%tracer_metadata(m)%short_name), buf(3*nt_marbl+4+m)
+          line = trim(line)//trim(item)
+        end do
+        write(*,'(A)') trim(line)
+      end if
       if (tend_limit_mode == tl_cell) write(*,'(A,2ES11.3)')&
       &'   largest relative change of a column total, C and Si:', tl_cons
       if (tend_limit_mode == tl_cell) write(*,'(A,ES11.3)')&
@@ -1850,7 +1946,7 @@ contains
     end if
     tl_nlim = 0; tl_nneg = 0; tl_nin = 0
     tl_ncol = 0; tl_ncell = 0; tl_ncols_seen = 0; tl_fmin = 1._8
-    tl_xmol = 0._8; tl_nneg_corr = 0; tl_cons = 0._8; tl_worst = 0._8; tl_bmol = 0._8
+    tl_xmol = 0._8; tl_nneg_corr = 0; tl_nneg_corr_t = 0; tl_cons = 0._8; tl_worst = 0._8; tl_bmol = 0._8
   end subroutine marbldrv_report_tend_limit
 !-----------------------------------------------------------------------
 
