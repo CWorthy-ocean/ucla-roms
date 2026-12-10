@@ -133,6 +133,11 @@ module marbl_driver
 !     mol C of the bottom cells' remineralization of the particles arriving
 !     from above, kept unscaled in scaled bottom cells, over the report period
   real(kind=8) :: tl_bmol = 0._8
+!     export correction: POC that reaches the seafloor and is no longer buried
+!     (mol C), and tracer-cells where a correction the cell could not absorb
+!     was passed to the cell below
+  real(kind=8) :: tl_burmol = 0._8
+  integer(kind=8) :: tl_npass = 0
   integer(kind=4), allocatable :: tl_cidx(:), tl_sidx(:)
 !     MARBL diagnostic indices of the particle fluxes into each cell and their
 !     remineralization, and MARBL tracer indices of the remineralization products
@@ -1498,7 +1503,7 @@ contains
 !-----------------------------------------------------------------------
     integer(kind=4), intent(in) :: i, j
     real(kind=8), parameter :: margin = 1._8 - 1.e-12_8 ! keep the limiting tracer just above zero
-    real(kind=8) :: dtm, c, d, f(nz), fk, fcol, c0s(2), a0s(2), c1s(2), a1s(2), rel(2)
+    real(kind=8) :: dtm, c, d, f(nz), fk, fcol, c0s(2), a0s(2), c1s(2), a1s(2), rel(2), bur(2)
     integer(kind=4) :: k, m, mlim, nlev, kdeep
     logical :: bot_scaled
     integer(kind=4) :: ios ! DEBUG
@@ -1560,11 +1565,11 @@ contains
       dbgcol = fdbg_left > 0 .and. i + iSW_corn == fdbg_i .and. j + jSW_corn == fdbg_j
       if (fcol < 1._8 .or. dbgcol) then
         call column_c_si(c0s, a0s)
-        call marbldrv_cell_scale_conservative(i, j, nlev, dtm, kdeep, bot_scaled)
+        call marbldrv_cell_scale_conservative(i, j, nlev, dtm, kdeep, bot_scaled, bur)
         call column_c_si(c1s, a1s)
         rel = 0._8
-        do m=1,2
-          if (a0s(m) > 0._8) rel(m) = abs(c1s(m) - c0s(m))/a0s(m)
+        do m=1,2 ! the column keeps the burial no longer made
+          if (a0s(m) > 0._8) rel(m) = abs(c1s(m) - c0s(m) - bur(m))/a0s(m)
           tl_cons(m) = max(tl_cons(m), rel(m))
         end do
         if (rel(1) > tl_worst(1) .and. kdeep > 0) then
@@ -1608,7 +1613,7 @@ contains
     end function find
   end subroutine marbldrv_limit_interior_tendencies
 
-  subroutine marbldrv_cell_scale_conservative(i, j, nlev, dtm, kdeep, bot_scaled)
+  subroutine marbldrv_cell_scale_conservative(i, j, nlev, dtm, kdeep, bot_scaled, bur)
 !-----------------------------------------------------------------------
 !     SUBROUTINE: marbldrv_cell_scale_conservative
 !     DESCRIPTION:
@@ -1618,8 +1623,12 @@ contains
 !     cell k's tendencies by f(k) scales its export too, but not the
 !     remineralization of that export below. For each pool, cell k's net
 !     export is X = flux_in(k+1) - flux_in(k) (MARBL's *_FLUX_IN diagnostics),
-!     and (1-f(k))*X is taken out of the remineralization of the cells below
-!     k, spread like MARBL's own remineralization of that pool there. The
+!     and (1-f(k))*X is followed down the column as the flux it would have
+!     been: each cell below gives up the share of it that MARBL remineralizes
+!     of the real flux there (remin*dz/flux_in, at most 1), and the bottom
+!     cell the share it remineralizes (in the water and as sediment return)
+!     of what reaches it; the rest would have been buried, so it simply is
+!     not (the column keeps it). The
 !     reductions go to the products as MARBL splits them: POC to DIC (and
 !     DIC_ALT_CO2) and DOCr, its nitrogen (Q*POC) to NH4 and DONr, POP to PO4
 !     and DOPr, CaCO3 to DIC and 2x ALK, SiO2 to SiO3, P_iron to Fe; ALK
@@ -1627,8 +1636,12 @@ contains
 !     The correction only moves down, so the cells are done from the top:
 !     cell k's correction from the cells above is known before its own
 !     factor is chosen, and f(k) keeps c + (f*tend + correction)*dt >= 0.
-!     Where is placed below is an approximation; the totals are exact (to
-!     roundoff). Denitrification is not adjusted.
+!     If a cell still cannot absorb its correction (c + correction*dt < 0 at
+!     f = 0, or below c for a cell that arrived <= 0), the part it cannot
+!     absorb is passed to the cell below, per tracer; the bottom cell keeps
+!     what is left. The totals are exact (to roundoff) against the unscaled
+!     tendencies plus the burial no longer made (bur, per area: C and Si).
+!     The N of POC follows POC's split. Denitrification is not adjusted.
 !     The bottom cell has no cells below it. It remineralizes, in the water
 !     and as MARBL's sediment return, what arrives from above less what is
 !     buried (MARBL's *ToSed diagnostics), so scaling it would lose
@@ -1647,10 +1660,12 @@ contains
     real(kind=8), intent(in) :: dtm
     integer(kind=4), intent(out) :: kdeep
     logical, intent(out) :: bot_scaled
+    real(kind=8), intent(out) :: bur(2)
     real(kind=8), parameter :: margin = 1._8 - 1.e-12_8
+    real(kind=8) :: xr, r, sh, flo, carry(nt_marbl)
     real(kind=8) :: dremin(nlev,np_pool), fx(nlev,np_pool), rm(nlev,np_pool), dz(nlev)
     real(kind=8) :: corr(nt_marbl), rb(nt_marbl), dbot(np_pool), dnbot, sed(np_pool+1)
-    real(kind=8) :: x, below, area, c, a, b, fk
+    real(kind=8) :: x, area, c, a, b, fk
     integer(kind=4) :: ip, k, l, m
     ! DEBUG column dump
     logical :: dbg
@@ -1726,13 +1741,15 @@ contains
     end do
     dbot = (fx(nlev,:) - sed(1:np_pool))/dz(nlev)
     dnbot = (Q*fx(nlev,1) - sed(np_pool+1))/dz(nlev)
-    kdeep = 0; bot_scaled = .false.
+    kdeep = 0; bot_scaled = .false.; bur = 0._8; carry = 0._8
 
     associate (T => marbl_instance%interior_tendencies, C0 => marbl_instance%tracers)
       do k=1,nlev
         ! correction from the scaled cells above
         corr = 0._8
         if (any(dremin(k,:) /= 0._8)) call remin_products(dremin(k,:), Q*dremin(k,1), C0(it_o2,k), corr)
+        ! what the cell above could not absorb
+        corr = corr - carry/dz(k); carry = 0._8
         ! the bottom cell's remineralization of what arrives from above, kept unscaled
         rb = 0._8
         if (k == nlev) call remin_products(dbot, dnbot, C0(it_o2,k), rb)
@@ -1750,6 +1767,18 @@ contains
           kdeep = k
         else
           T(:,k) = T(:,k) + corr
+        end if
+        ! the part of the correction this cell cannot absorb goes to the cell below
+        if (k < nlev) then
+          do m=1,nt_marbl
+            if (corr(m) >= 0._8) cycle
+            flo = min(C0(m,k), 0._8)
+            if (C0(m,k) + T(m,k)*dtm >= flo) cycle
+            sh = min(-corr(m), (flo - C0(m,k))/dtm - T(m,k))
+            T(m,k) = T(m,k) + sh
+            carry(m) = carry(m) + sh*dz(k)
+            tl_npass = tl_npass + 1
+          end do
         end if
         do m=1,nt_marbl
           if (C0(m,k) > 0._8 .and. C0(m,k) + T(m,k)*dtm < 0._8) then
@@ -1789,13 +1818,22 @@ contains
         do ip=1,np_pool
           x = (1._8 - fk)*(fx(k+1,ip) - fx(k,ip))
           if (x == 0._8) cycle
-          below = sum(rm(k+1:nlev,ip)*dz(k+1:nlev))
-          if (below /= 0._8) then
-            do l=k+1,nlev
-              dremin(l,ip) = dremin(l,ip) - x*rm(l,ip)/below
-            end do
-          else
-            dremin(k+1,ip) = dremin(k+1,ip) - x/dz(k+1)
+          xr = x
+          do l=k+1,nlev-1 ! cells above the bottom: MARBL's remineralized fraction of the flux in
+            r = 1._8
+            if (fx(l,ip) > 0._8) r = min(1._8, max(0._8, rm(l,ip)*dz(l)/fx(l,ip)))
+            dremin(l,ip) = dremin(l,ip) - xr*r/dz(l)
+            xr = xr*(1._8 - r)
+            if (xr == 0._8) exit
+          end do
+          if (xr /= 0._8) then ! the bottom cell: remineralized share of what arrives; the rest is not buried
+            r = 1._8
+            if (fx(nlev,ip) > 0._8) r = min(1._8, max(0._8, dbot(ip)*dz(nlev)/fx(nlev,ip)))
+            dremin(nlev,ip) = dremin(nlev,ip) - xr*r/dz(nlev)
+            xr = xr*(1._8 - r)
+            if (ip == 1 .or. ip == 3) bur(1) = bur(1) + xr
+            if (ip == 5) bur(2) = bur(2) + xr
+            if (ip == 1) tl_burmol = tl_burmol + xr*area*dtm*1.e-3_8
           end if
           select case (ip)
           case (1)
@@ -1901,6 +1939,10 @@ contains
     &ocean_grid_comm, ierr)
     call mpi_allreduce(mpi_in_place, tl_cons, 2, mpi_double_precision, mpi_max,&
     &ocean_grid_comm, ierr)
+    call mpi_allreduce(mpi_in_place, tl_burmol, 1, mpi_double_precision, mpi_sum,&
+    &ocean_grid_comm, ierr)
+    call mpi_allreduce(mpi_in_place, tl_npass, 1, mpi_integer8, mpi_sum,&
+    &ocean_grid_comm, ierr)
     call mpi_allreduce(mpi_in_place, tl_bmol, 1, mpi_double_precision, mpi_sum,&
     &ocean_grid_comm, ierr)
     ! the worst column's record: the lowest rank holding the largest change keeps it
@@ -1939,6 +1981,9 @@ contains
       &'   largest relative change of a column total, C and Si:', tl_cons
       if (tend_limit_mode == tl_cell) write(*,'(A,ES11.3)')&
       &'   bottom-cell remineralization of arriving particles kept unscaled (mol C):', tl_bmol
+      if (tend_limit_mode == tl_cell) write(*,'(A,ES11.3,A,I0)')&
+      &'   export correction: POC no longer buried (mol C):', tl_burmol,&
+      &'; tracer-cells passing a correction down: ', tl_npass
       if (tend_limit_mode == tl_cell .and. tl_worst(1) > 0._8) write(*,'(A,2ES11.3,A,I0,A,I0,A,I0,A,I0,A,F9.2,A,F9.2,A,L1)')&
       &'   that column: C, Si change', tl_worst(1:2), ' at i ', nint(tl_worst(3)), ' j ', nint(tl_worst(4)),&
       &', deepest scaled k ', nint(tl_worst(5)), ' of ', nint(tl_worst(6)), ' (from the top) at ',&
@@ -1947,6 +1992,7 @@ contains
     tl_nlim = 0; tl_nneg = 0; tl_nin = 0
     tl_ncol = 0; tl_ncell = 0; tl_ncols_seen = 0; tl_fmin = 1._8
     tl_xmol = 0._8; tl_nneg_corr = 0; tl_nneg_corr_t = 0; tl_cons = 0._8; tl_worst = 0._8; tl_bmol = 0._8
+    tl_burmol = 0._8; tl_npass = 0
   end subroutine marbldrv_report_tend_limit
 !-----------------------------------------------------------------------
 
