@@ -33,7 +33,7 @@ module instant_output
   character(len=7),public,parameter :: dn_zw = 's_w'
   character(len=7),public,parameter :: dn_tm = 'time'
   integer(kind=4),parameter :: dt_format = 0
-  integer(kind=4) :: offset = 0
+  integer(kind=8) :: offset = 0   ! seconds from 1970-01-01 to reference_date
 
   interface wrt_instant
     module procedure  wrt_instant_2D, wrt_instant_3D
@@ -304,7 +304,7 @@ contains
     integer(kind=4),dimension(6),intent(out) :: date
 
     ! Local
-    integer(kind=4) :: mjday, nsecs,utime
+    integer(kind=8) :: mjday, nsecs, utime   ! kind 8: seconds since 1970 pass 2**31 in 2038
     real(kind=8)    :: day
 
     !! number of seconds from 1970,1,1 0:00:00 to 2000,1,1 0:00:00
@@ -320,10 +320,10 @@ contains
     day     = aint( mod(mjday + 262.25_8, 365.25_8) ) + 0.5_8
     date(2) = 1 + int(mod(day / 30.6_8 + 2.0_8, 12.0_8) )
     date(3) = 1 + int(mod(day,30.6_8))
-    nsecs   = mod(utime, 86400)
-    date(6) = mod(nsecs, 60)
+    nsecs   = mod(utime, 86400_8)
+    date(6) = mod(nsecs, 60_8)
     nsecs   = nsecs / 60
-    date(5) = mod(nsecs, 60)
+    date(5) = mod(nsecs, 60_8)
     date(4) = nsecs / 60
 
   end subroutine sec2date !]
@@ -355,7 +355,7 @@ contains
     &367*(m-2-((m-14)/12)*12)/12 -&
     &3*((y+4900+(m-14)/12)/100)/4
 
-    offset = (jul-jul0)*3600*24
+    offset = int(jul-jul0, 8)*86400_8
 
   end subroutine init_refdate !]
 ! ----------------------------------------------------------------------
