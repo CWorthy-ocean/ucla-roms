@@ -617,10 +617,11 @@ def test_rejected_settings(tmp_path, extract_conf, input_dir, pio_input_dir, nes
             [dict(a, file=nesting_files["A_underscore"])], (),
             "prefix containing '_' is not supported",
         ),
-        # obj%set holds 20 characters (C-Star's cap); a longer prefix was cut
+        # C-Star caps child names at 20 characters; without PIO a longer
+        # prefix was cut in obj%set, with PIO it worked and is now rejected too
         "long_prefix": (
             [dict(a, file=nesting_files["A_too_long"])], (),
-            f"the prefix {LONG_NAME}e of",
+            [f"the prefix {LONG_NAME}e of", "longer than 20 characters"],
         ),
     }
     if conf.pio:
@@ -638,7 +639,7 @@ def test_rejected_settings(tmp_path, extract_conf, input_dir, pio_input_dir, nes
         run_dir = tmp_path / case
         run_dir.mkdir()
         nml = _nml(conf, input_dir, pio_input_dir, children, scalars)
-        assert_run_rejected(conf, nml, run_dir, [message], label=case)
+        assert_run_rejected(conf, nml, run_dir, message if isinstance(message, list) else [message], label=case)
 
 
 # Parent (i, j) of the test grid's land, in the nesting files' absolute

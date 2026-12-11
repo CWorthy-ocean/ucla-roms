@@ -651,7 +651,9 @@ contains
 
       obj(iobj)%obj_name = objname
       lstr = len(trim(objname))
-      ! The set name is cut at max_set_len, which would mix up children
+      ! C-Star caps child names at max_set_len. Without PIO obj%set holds
+      ! that many characters, so a longer name would be cut and could mix up
+      ! children; with PIO the name worked, but it is rejected in every build.
       ! (once per file: all its objects share the prefix)
       if (.not. findstr(objname,'_',sidx)) sidx = lstr+1
       if (sidx-1 > max_set_len .and. .not. long_set) then
