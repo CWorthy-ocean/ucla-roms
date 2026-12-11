@@ -956,6 +956,11 @@ def _group_keys(nml):
     return {g: set(v) for g, v in nml.items()}
 
 
+# keys added to src/namelist.nml after 0.17.1, which converted older namelists leave
+# out (ROMS uses their defaults)
+ADDED_SINCE_0_17_1 = {"marbl_biogeochemistry_settings": {"marbl_tendency_limit"}}
+
+
 def test_namelist_only_main_since_0_16_0(tmp_path):
     """The template of main just before the five groups were folded (namelist_cc772c28.nml)
     converts to a namelist with the folded keys in TIME_STEPPING and HORIZONTAL_MIXING_SETTINGS,
@@ -980,7 +985,10 @@ def test_namelist_only_main_since_0_16_0(tmp_path):
         assert comment in text
     # the converted template has the groups and keys of the new template (the values the new
     # template shows differ in the TS_OUTPUT switches, which the conversion does not change)
-    assert _group_keys(new) == _group_keys(f90nml.read(ROMS_ROOT / "src/namelist.nml"))
+    today = _group_keys(f90nml.read(ROMS_ROOT / "src/namelist.nml"))
+    for g, keys in ADDED_SINCE_0_17_1.items():
+        today[g] -= keys
+    assert _group_keys(new) == today
     assert f90nml.read(out)["ts_output_settings"]["wrt_temp"] is False
 
 
