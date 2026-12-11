@@ -565,3 +565,43 @@ def test_cdr_lite_monthly_average_window(monthly_runs):
     run continued from the monthly restart (starting at Tm) writes no record."""
     assert _cdr_lite_avg_records(monthly_runs["straight"]) == [(TM, TM - K * DT)]
     assert not _cdr_lite_avg_records(monthly_runs["continued"])
+
+
+def test_cdr_lite_average_is_the_mean_of_its_steps(box_conf, input_dir, tmp_path):
+    """A CDR_LITE average is the mean of the step values in its window to double
+    precision. Two runs differ only in output: one writes every step, the other
+    averages over all N steps. (Float32 averaging weights were off by about 1e-8.)"""
+    sens = _write_sensitivity_pieces(tmp_path)
+    cdr_file = _write_box_cdr_file(tmp_path, n_tracers=4)   # T, S and the OAE ALK and DIC
+    with netCDF4.Dataset(cdr_file, "a") as ds:
+        ds["cdr_tracer"][:, 2, :] = 2000.0                   # both releases carry ALK
+    n = 12
+    variables = ("CDR_OAE_ALK1", "CDR_OAE_ALK1_source")   # changing and constant in time
+    records = {}
+    for label, averaged, period in (("steps", False, DT), ("average", True, n * DT)):
+        run_dir = tmp_path / label
+        run_dir.mkdir()
+        nml = _monthly_namelist(input_dir, cdr_file, sens, n)
+        nml["BASIC_OUTPUT_SETTINGS"].update({
+            "wrt_file_rst": False, "monthly_restarts": False, "output_period_his": n * DT,
+        })
+        nml["CDR_LITE_OUTPUT_SETTINGS"].update({
+            "wrt_cdr_lite_avg": averaged, "cdr_lite_monthly_averages": False,
+            "output_period_cdr_lite": period, "nrpf_cdr_lite": n, "wrt_tracers": True,
+            "wrt_sources": True,
+        })
+        box_conf.run(nml, cwd=run_dir)
+        records[label] = []
+        for rank in range(4):
+            (piece,) = run_dir.glob(f"roms_cdrtrc.*.{rank}.nc")
+            with netCDF4.Dataset(piece) as ds:
+                records[label].append({v: np.asarray(ds[v][:], dtype=np.float64) for v in variables})
+    for rank in range(4):
+        for v in variables:
+            steps, average = records["steps"][rank][v], records["average"][rank][v]
+            assert steps.shape[0] == n and average.shape[0] == 1, (v, steps.shape, average.shape)
+            scale = np.abs(steps).max()
+            assert scale > 0, f"{v} on rank {rank} is zero"
+            np.testing.assert_allclose(average[0], steps.mean(axis=0), rtol=0, atol=1e-13 * scale,
+                                       err_msg=f"{v} on rank {rank}")
+

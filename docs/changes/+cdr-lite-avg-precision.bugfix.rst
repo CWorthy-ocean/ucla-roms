@@ -1,0 +1,1 @@
+CDR_LITE averages (``wrt_cdr_lite_avg``) were weighted in single precision, so an average differed from the mean of its steps by 1e-8 to a few 1e-7 relative, more over longer windows; they now match it to double precision.
