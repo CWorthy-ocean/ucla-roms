@@ -147,6 +147,87 @@ class TestConstantFe:
         )
 
 
+def _tendency_limit_report(stdout: str) -> dict:
+    """The numbers of the last ``MARBL tendency limit`` report in ``stdout``."""
+    scaled = re.findall(r"MARBL tendency limit \((\w+)\) last \d+ calls: scaled columns (\d+) of (\d+), cells (\d+)", stdout)
+    cons = re.findall(r"conservation, largest relative error of a column total:(.*)", stdout)
+    assert scaled, "no MARBL tendency limit report in the log"
+    rep = {"mode": scaled[-1][0], "columns": int(scaled[-1][1]), "cells": int(scaled[-1][3])}
+    if cons:
+        items = cons[-1].split()
+        rep["cons"] = {items[n]: float(items[n + 1]) for n in range(0, len(items), 2)}
+    return rep
+
+
+class TestTendencyLimit:
+    """``marbl_tendency_limit`` on the realistic MARBL case, with a MARBL step
+    long enough (``dt`` times ``ntimes``, one call) and nutrients low enough
+    that MARBL's tendencies would make some tracers negative."""
+
+    MARBL_DT, NTIMES = 1200, 60
+    # initial state: a dense bloom (plankton x100) on scarce nutrients (x0.01)
+    STARVE = {
+        **{v: 1e-2 for v in ["NO3", "NH4", "PO4", "Fe", "SiO3"]},
+        **{p + q: 1e2 for p in ["sp", "diat", "diaz"] for q in ["C", "Chl", "P", "Fe", "Si", "CaCO3"]},
+        "zooC": 1e2,
+    }
+
+    def _nml(self, input_dir, out, mode):
+        nml = _marbl_nml(input_dir)
+        name = "example_input_bgc_initial_conditions"
+        for r in range(4):
+            with xr.open_dataset(input_dir / f"{name}.{r}.nc", decode_cf=False) as ds:
+                ds = ds.load()
+            ds = ds.assign({v: ds[v] * f for v, f in self.STARVE.items() if v in ds})
+            ds.to_netcdf(out / f"{name}.{r}.nc")
+        nml["INITIAL_CONDITIONS"]["inifile"] = str(out / f"{name}.nc")
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"].update(
+            {"marbl_tendency_limit": mode, "marbl_timestep": self.MARBL_DT}
+        )
+        nml["TIME_STEPPING"]["ntimes"] = self.NTIMES
+        nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = self.NTIMES * 20
+        nml["BGC_SETTINGS"]["output_period_bgc_his"] = self.NTIMES * 20
+        return nml
+
+    def test_cell_conserves(self, tmp_path, marbl_conf, input_dir):
+        """'cell' scales some cells, and keeps every column's C, N, P, Si, Fe
+        and ALK* (ALK + NO3 - NH4 + 2 CaCO3) to roundoff: the scaling and the
+        export correction change a column's total only by the scaled share of
+        the cells' own sources and sinks and the burial no longer made."""
+        stdout = marbl_conf.run(self._nml(input_dir, tmp_path, "cell"), cwd=tmp_path, capture_output=True)
+        rep = _tendency_limit_report(stdout)
+        assert rep["mode"] == "cell"
+        assert rep["columns"] > 0, "nothing was scaled, so the check would be empty"
+        assert set(rep["cons"]) == {"C", "N", "P", "Si", "Fe", "ALK*"}
+        bad = {k: v for k, v in rep["cons"].items() if not v < 1e-12}
+        assert not bad, f"column totals not conserved: {bad}"
+
+    def test_count_changes_nothing(self, tmp_path, marbl_conf, input_dir):
+        """'count' reports the cells 'cell' would scale and leaves the run as
+        'none' runs it."""
+        out = {}
+        for mode in ("none", "count"):
+            d = tmp_path / mode
+            d.mkdir()
+            stdout = marbl_conf.run(self._nml(input_dir, d, mode), cwd=d, capture_output=True)
+            with xr.open_dataset(join_output(d, "roms_bgc.20100101000000"), decode_times=False) as ds:
+                out[mode] = ds.load()
+            if mode == "count":
+                assert _tendency_limit_report(stdout)["cells"] > 0
+            else:
+                assert "MARBL tendency limit" not in stdout
+        xr.testing.assert_identical(out["none"], out["count"])
+
+    def test_unknown_value_rejected(self, tmp_path, marbl_conf, input_dir):
+        nml = _marbl_nml(input_dir)
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["marbl_tendency_limit"] = "clip"
+        assert_run_rejected(
+            marbl_conf, nml, tmp_path,
+            ["marbl_tendency_limit must be 'none', 'count', 'column' or 'cell', got 'clip'"],
+            label="marbl_tendency_limit",
+        )
+
+
 def _pieces_without(input_dir, out, name: str, drop: set[str], zero: bool = False) -> Path:
     """Copy the four per-rank pieces of input ``name`` into ``out`` without
     the variables in ``drop`` (``zero``: with them 0); returns the name to put

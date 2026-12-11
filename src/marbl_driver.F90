@@ -33,15 +33,15 @@ module marbl_driver
   use param                       , only: use_marbl
   use param                       , only: mynode,nt,nt_bgc,&
   &isalt,itemp,Lm,Mm,&
-  &ocean_grid_comm
+  &ocean_grid_comm, iSW_corn, jSW_corn
   use dimensions                  , only: nz
   use surf_flux                   , only: uwnd, vwnd
   use bgc_forces                  , only: dust,iron,&
   &xco2air,xco2air_alt
   use surf_flux                   , only: srflx
-  use scalars                     , only: nstp,nnew,dt,iic,ntstart,&
+  use scalars                     , only: nstp,nnew,dt,iic,ntstart,ntimes,&
   &Cp, rho0
-  use grid                        , only : rmask
+  use grid                        , only : rmask, pm, pn, h
 #ifdef MPI
   use mpi_f08                     , only: MPI_CHARACTER, MPI_INTEGER, mpi_bcast
 !      use dimensions
@@ -77,10 +77,78 @@ module marbl_driver
 !     sources and sinks (see marbldrv_impose_constant_fe)
   logical, public :: use_constant_Fe = .false.
   real(kind=8), public :: constant_Fe_value = 3.0e-3_8
+!     Positivity scaling of MARBL's interior tendencies (marbl_tendency_limit):
+!     'none'   MARBL's tendencies are applied as computed (default)
+!     'count'  as 'none', plus a daily count of the cells that MARBL's
+!              tendencies would make negative (nothing is scaled)
+!     'column' where a tendency would make a tracer negative, every interior
+!              tendency of the column is scaled by one factor, so the column's
+!              budget (production, export of sinking particles, remineralization,
+!              bottom fluxes) stays balanced
+!     'cell'   each cell's tendencies are scaled by that cell's own factor (as
+!              PISCES does). MARBL sinks the particles a cell exports, and
+!              remineralizes them below, within the same call, so the export a
+!              scaled cell no longer makes is also taken out of the
+!              remineralization below it (marbldrv_cell_scale_conservative): C, N, P,
+!              Si, Fe and alkalinity are conserved
+!     Surface fluxes are never scaled. See marbldrv_limit_interior_tendencies.
+  character(len=8), public :: marbl_tendency_limit = 'none'
+  integer(kind=4), parameter :: tl_none = 0, tl_count = 1, tl_column = 2, tl_cell = 3
+  integer(kind=4) :: tendency_limit_mode = tl_none
+!     Counts for the daily report: cells where tracer m limited the factor,
+!     cells where tracer m would go negative, cells where tracer m arrived
+!     non-positive and MARBL lowers it further; scaled columns and cells
+  integer(kind=8), allocatable :: tl_nlim(:), tl_nneg(:), tl_nin(:)
+  integer(kind=8) :: tl_ncol = 0, tl_ncell = 0, tl_ncols_seen = 0
+  real(kind=8) :: tl_fmin = 1._8
+  integer(kind=4) :: tl_calls = 0, tl_calls_rep = 0
+!     'cell' export correction: export taken out below scaled cells (mol C, N,
+!     P, Si over the report period) and the cells left negative by it
+  real(kind=8) :: tl_xmol(4) = 0._8
+  integer(kind=8) :: tl_nneg_corr = 0
+!     conservation check of 'cell', per element (C, N, P, Si, Fe, and ALK* =
+!     ALK + NO3 - NH4 + 2 CaCO3, which MARBL's own sources and sinks keep): the
+!     largest error of a column's total tendency after the scaling and the
+!     export correction, relative to the column's summed absolute tendencies
+!     of that element. The expected total is the unscaled one, less the
+!     scaled share of the cells' own sources and sinks of the element (N
+!     fixation and denitrification; Fe from dust and sediments), plus the
+!     burial no longer made. Elements whose tracers are not in the run are 0.
+  integer(kind=4), parameter :: ne_cons = 6
+  character(len=4), parameter :: tl_ename(ne_cons) = ['C   ', 'N   ', 'P   ', 'Si  ', 'Fe  ', 'ALK*']
+  real(kind=8) :: tl_cons(ne_cons) = 0._8
+!     the column with the largest error: that error, the element (index into
+!     tl_ename), global i and j, deepest scaled cell (MARBL k, from the top),
+!     number of levels, depth of that cell (m), bottom depth h (m), 1 if the
+!     bottom cell was scaled
+  real(kind=8) :: tl_worst(9) = 0._8
+!     mol C of the bottom cells' remineralization of the particles arriving
+!     from above, kept unscaled in scaled bottom cells, over the report period
+  real(kind=8) :: tl_bmol = 0._8
+!     export correction: POC that reaches the seafloor and is no longer buried
+!     (mol C), and tracer-cells where a correction the cell could not absorb
+!     was passed to the cell below
+  real(kind=8) :: tl_burmol = 0._8
+  integer(kind=8) :: tl_npass = 0
+!     the element totals: tl_nw pairs of MARBL tracer index (tl_it), element
+!     (tl_ie) and weight (tl_w); elements checked (tl_have); MARBL diagnostic
+!     indices of the cells' own sources and sinks
+  integer(kind=4) :: tl_nw = -1, tl_it(64), tl_ie(64)
+  real(kind=8) :: tl_w(64)
+  logical :: tl_have(ne_cons)
+  integer(kind=4) :: id_nfix = 0, id_denit = 0, id_seddenit = 0, id_dust = 0, id_fesed = 0
+!     MARBL diagnostic indices of the particle fluxes into each cell and their
+!     remineralization, and MARBL tracer indices of the remineralization products
+  integer(kind=4), parameter :: np_pool = 6 ! POC, POP, CaCO3, CaCO3_ALT_CO2, SiO2, P_iron
+  integer(kind=4) :: id_flux(np_pool) = 0, id_remin(np_pool,2) = 0
+!     MARBL diagnostic indices of the burial fluxes (the pools above, then PON)
+  integer(kind=4) :: id_sed(np_pool+1) = 0
+  integer(kind=4) :: it_dic = 0, it_dic_alt = 0, it_alk = 0, it_alk_alt = 0, it_docr = 0,&
+  &it_nh4 = 0, it_donr = 0, it_po4 = 0, it_dopr = 0, it_sio3 = 0, it_fe = 0, it_o2 = 0
 
   namelist /MARBL_BIOGEOCHEMISTRY_SETTINGS/ use_marbl, marbl_config_file,&
   &marbl_timestep, marbl_tracers_to_write,&
-  &use_constant_Fe, constant_Fe_value&
+  &use_constant_Fe, constant_Fe_value, marbl_tendency_limit&
   &, marbl_diagnostics_to_write,&
   &use_xco2air_forcing, use_nox_forcing, use_nhy_forcing, xco2air_default, interp_bgc_frc
 
@@ -213,6 +281,24 @@ contains
         &' (use_constant_Fe)'
       end if
     end if
+
+    select case (trim(marbl_tendency_limit))
+    case ('none')
+      tendency_limit_mode = tl_none
+    case ('count')
+      tendency_limit_mode = tl_count
+    case ('column')
+      tendency_limit_mode = tl_column
+    case ('cell')
+      tendency_limit_mode = tl_cell
+    case default
+      call error_log%raise_global(&
+      &context=module_name//'/'//sr_name,&
+      &info="marbl_tendency_limit must be 'none', 'count', 'column' or 'cell', got '"&
+      &//trim(marbl_tendency_limit)//"'")
+    end select
+    mpi_master_only write(*,'(1x,A,A)')&
+    &'MARBL interior tendency positivity scaling (marbl_tendency_limit): ', trim(marbl_tendency_limit)
 
     close(namelist_unit)
 
@@ -1372,6 +1458,9 @@ contains
 !     7. Compute interior tendencies using MARBL:
 !     ----------------------------------------------------------------------
         call marbldrv_compute_interior_tendency(i,j)
+!     7b. Scale the tendencies where they would make a tracer negative:
+!     ----------------------------------------------------------------------
+        if (tendency_limit_mode /= tl_none) call marbldrv_limit_interior_tendencies(i,j)
 !     8a. Apply calculated increments to ROMS tracer array:
 !     ----------------------------------------------------------------------
         call marbldrv_update_roms_tracers_interior(i,j,tracer_array)
@@ -1385,7 +1474,531 @@ contains
       end do                 !j=jstr,jend
     end do                    ! i=istr,iend
     call error_log%abort_check()
+    if (tendency_limit_mode /= tl_none) call marbldrv_report_tendency_limit()
   end subroutine marbldrv_column_physics
+
+  subroutine marbldrv_limit_interior_tendencies(i,j)
+!-----------------------------------------------------------------------
+!     SUBROUTINE: marbldrv_limit_interior_tendencies
+!     DESCRIPTION:
+!     Positivity scaling of the interior tendencies MARBL just computed for
+!     one column (marbl_tendency_limit), before they are applied. For each cell,
+!     f = min over tracers of c / (-tend*dt_marbl), taken over the tracers with
+!     c > 0 that the full tendency would make negative (c is the state MARBL
+!     saw: after transport and the surface fluxes), clipped to [0,1].
+!     'column' scales the whole column's tendencies by the smallest f of the
+!     column; 'cell' scales each cell's tendencies by its own f; 'count' only
+!     counts; 'cell' is done by marbldrv_cell_scale_conservative, which also
+!     takes the particle export the scaled cells no longer make out of the
+!     remineralization below them. Tracers that arrive non-positive (from transport) are not used
+!     for f and keep their tendency. With use_constant_Fe, Fe is skipped (it
+!     is reset after the step). MARBL's diagnostics are not scaled.
+!-----------------------------------------------------------------------
+    integer(kind=4), intent(in) :: i, j
+    real(kind=8), parameter :: margin = 1._8 - 1.e-12_8 ! keep the limiting tracer just above zero
+    real(kind=8) :: dtm, c, d, f(nz), fk, fcol, e0(nz,ne_cons), e1(nz,ne_cons), a0s(ne_cons),&
+    &src(nz,ne_cons), fcell(nz), bur(ne_cons), err, rel(ne_cons)
+    integer(kind=4) :: k, m, mlim, nlev, kdeep
+    logical :: bot_scaled
+
+    if (.not. allocated(tl_nlim)) then
+      allocate(tl_nlim(nt_marbl), tl_nneg(nt_marbl), tl_nin(nt_marbl))
+      tl_nlim = 0; tl_nneg = 0; tl_nin = 0
+    end if
+    dtm = dt*marbl_timestep_ratio
+    nlev = size(marbl_instance%interior_tendencies, 2)
+    tl_ncols_seen = tl_ncols_seen + 1
+    fcol = 1._8
+    do k=1,nlev
+      fk = 1._8; mlim = 0
+      do m=1,nt_marbl
+        if (use_constant_Fe .and. m+(NT-nt_marbl) == iFe) cycle
+        c = marbl_instance%tracers(m,k)
+        d = marbl_instance%interior_tendencies(m,k)*dtm
+        if (c + d >= 0._8) cycle
+        if (c > 0._8) then
+          tl_nneg(m) = tl_nneg(m) + 1
+          if (margin*c/(-d) < fk) then
+            fk = margin*c/(-d); mlim = m
+          end if
+        else if (d < 0._8) then
+          tl_nin(m) = tl_nin(m) + 1
+        end if
+      end do
+      f(k) = fk
+      if (mlim > 0) then
+        tl_nlim(mlim) = tl_nlim(mlim) + 1
+        tl_ncell = tl_ncell + 1
+      end if
+      fcol = min(fcol, fk)
+    end do
+    if (fcol < 1._8) tl_ncol = tl_ncol + 1
+    tl_fmin = min(tl_fmin, fcol)
+
+    select case (tendency_limit_mode)
+    case (tl_column)
+      if (fcol < 1._8) marbl_instance%interior_tendencies(:,1:nlev) =&
+      &fcol*marbl_instance%interior_tendencies(:,1:nlev)
+    case (tl_cell)
+      if (fcol < 1._8) then
+        call element_tendencies(e0, a0s, src)
+        call marbldrv_cell_scale_conservative(i, j, nlev, dtm, kdeep, bot_scaled, bur, fcell)
+        call element_tendencies(e1)
+        rel = 0._8
+        do m=1,ne_cons ! the column keeps the burial no longer made
+          if (a0s(m) <= 0._8) cycle
+          err = sum((e1(1:nlev,m) - e0(1:nlev,m) + (1._8 - fcell(1:nlev))*src(1:nlev,m))*&
+          &marbl_instance%domain%delta_z(1:nlev)) - bur(m)
+          rel(m) = abs(err)/a0s(m)
+          tl_cons(m) = max(tl_cons(m), rel(m))
+        end do
+        if (maxval(rel) > tl_worst(1)) then ! kdeep is 0 if the correction left no cell scaled
+          tl_worst = [maxval(rel), real(maxloc(rel, 1),8), real(i+iSW_corn,8), real(j+jSW_corn,8),&
+          &real(kdeep,8), real(nlev,8), marbl_instance%domain%zt(max(kdeep,1)), h(i,j),&
+          &merge(1._8, 0._8, bot_scaled)]
+        end if
+      end if
+    end select
+
+  contains
+
+    subroutine element_tendencies(e, absum, sterm)
+      ! each cell's tendency of the elements' totals (tl_ename) and, optionally,
+      ! the column sum of their absolute tendencies (Hz-weighted) and the cells'
+      ! own sources and sinks of the elements (N: N fixation less water-column
+      ! and sediment denitrification; Fe: dust dissolution and the sediment Fe
+      ! flux), as in MARBL's Jint_*tot conservation diagnostics
+      use marbl_settings_mod, only: autotroph_cnt, autotroph_settings, zooplankton_cnt,&
+      &zooplankton_settings, Q, Qfe_zoo, dust_to_Fe
+      use marbl_pft_mod, only: Qp_zoo
+      real(kind=8), intent(out) :: e(:,:)
+      real(kind=8), intent(out), optional :: absum(ne_cons), sterm(:,:)
+      real(kind=8) :: dz(nlev)
+      integer(kind=4) :: n
+      character(len=32) :: sn
+
+      if (tl_nw < 0) then ! first call: the weight of each tracer in each element
+        tl_nw = 0
+        call add(1, 'DIC', 1._8); call add(1, 'DOC', 1._8); call add(1, 'DOCr', 1._8)
+        call add(2, 'NO3', 1._8); call add(2, 'NH4', 1._8); call add(2, 'DON', 1._8); call add(2, 'DONr', 1._8)
+        call add(3, 'PO4', 1._8); call add(3, 'DOP', 1._8); call add(3, 'DOPr', 1._8)
+        call add(4, 'SiO3', 1._8); call add(5, 'Fe', 1._8)
+        call add(6, 'ALK', 1._8); call add(6, 'NO3', 1._8); call add(6, 'NH4', -1._8)
+        do n=1,zooplankton_cnt
+          sn = trim(zooplankton_settings(n)%sname)//'C'
+          call add(1, sn, 1._8); call add(2, sn, Q); call add(3, sn, Qp_zoo); call add(5, sn, Qfe_zoo)
+        end do
+        do n=1,autotroph_cnt
+          sn = autotroph_settings(n)%sname
+          call add(1, trim(sn)//'C', 1._8); call add(2, trim(sn)//'C', Q)
+          call add(3, trim(sn)//'P', 1._8); call add(4, trim(sn)//'Si', 1._8)
+          call add(5, trim(sn)//'Fe', 1._8)
+          call add(1, trim(sn)//'CaCO3', 1._8); call add(6, trim(sn)//'CaCO3', 2._8)
+        end do
+        ! an element is checked only if its main dissolved tracer is in the run
+        tl_have = [tidx('DIC') > 0, tidx('NO3') > 0, tidx('PO4') > 0, tidx('SiO3') > 0,&
+        &tidx('Fe') > 0 .and. .not. use_constant_Fe, tidx('ALK') > 0]
+        id_nfix = didx('Nfix'); id_denit = didx('DENITRIF')
+        id_seddenit = didx('SedDenitrif'); id_dust = didx('dust_REMIN')
+        id_fesed = didx('FESEDFLUX')
+      end if
+
+      dz = marbl_instance%domain%delta_z(1:nlev)
+      e = 0._8
+      associate (T => marbl_instance%interior_tendencies, D => marbl_instance%interior_tendency_diags%diags)
+        do n=1,tl_nw
+          e(1:nlev,tl_ie(n)) = e(1:nlev,tl_ie(n)) + tl_w(n)*T(tl_it(n),1:nlev)
+        end do
+        if (present(absum)) then
+          absum = 0._8
+          do n=1,tl_nw
+            absum(tl_ie(n)) = absum(tl_ie(n)) + sum(abs(tl_w(n)*T(tl_it(n),1:nlev))*dz)
+          end do
+          where (.not. tl_have) absum = 0._8
+        end if
+        if (present(sterm)) then
+          sterm = 0._8
+          sterm(1:nlev,2) = D(id_nfix)%field_3d(1:nlev,1) - D(id_denit)%field_3d(1:nlev,1)
+          ! sediment denitrification: MARBL applies it to the bottom cell
+          sterm(nlev,2) = sterm(nlev,2) - D(id_seddenit)%field_2d(1)/dz(nlev)
+          sterm(1:nlev,5) = D(id_dust)%field_3d(1:nlev,1)*dust_to_Fe + D(id_fesed)%field_3d(1:nlev,1)/dz
+        end if
+      end associate
+    end subroutine element_tendencies
+
+    subroutine add(iel, name, wt)
+      ! tracer name counts wt times in element iel (skipped if not in the run)
+      integer(kind=4), intent(in) :: iel
+      character(len=*), intent(in) :: name
+      real(kind=8), intent(in) :: wt
+      integer(kind=4) :: m
+      m = tidx(name)
+      if (m == 0) return
+      if (tl_nw == size(tl_it)) call error_log%raise_global(context=module_name//'/add',&
+      &info='too many tracers in the marbl_tendency_limit conservation check')
+      tl_nw = min(tl_nw + 1, size(tl_it))
+      tl_it(tl_nw) = m; tl_ie(tl_nw) = iel; tl_w(tl_nw) = wt
+    end subroutine add
+
+    integer(kind=4) function tidx(name)
+      ! MARBL tracer index of a name, 0 if the tracer is not in the run
+      character(len=*), intent(in) :: name
+      integer(kind=4) :: n
+      tidx = 0
+      do n=1,nt_marbl
+        if (trim(marbl_instance%tracer_metadata(n)%short_name) == trim(name)) tidx = n
+      end do
+    end function tidx
+
+    integer(kind=4) function didx(name)
+      ! MARBL interior diagnostic index of a name; stops if it is missing
+      character(len=*), intent(in) :: name
+      integer(kind=4) :: n
+      do n=1,size(marbl_instance%interior_tendency_diags%diags)
+        if (trim(marbl_instance%interior_tendency_diags%diags(n)%short_name) == trim(name)) then
+          didx = n; return
+        end if
+      end do
+      call error_log%raise_global(context=module_name//'/marbldrv_limit_interior_tendencies',&
+      &info="marbl_tendency_limit = 'cell' needs MARBL's diagnostic "//trim(name)//", which is not there")
+      didx = 1
+    end function didx
+  end subroutine marbldrv_limit_interior_tendencies
+
+  subroutine marbldrv_cell_scale_conservative(i, j, nlev, dtm, kdeep, bot_scaled, bur, fcell)
+!-----------------------------------------------------------------------
+!     SUBROUTINE: marbldrv_cell_scale_conservative
+!     DESCRIPTION:
+!     'cell' scaling that keeps the column's C, N, P, Si and Fe. MARBL sinks
+!     the particles (POC, POP, CaCO3, SiO2, P_iron) a cell exports and
+!     remineralizes them in the cells below within the same call, so scaling
+!     cell k's tendencies by f(k) scales its export too, but not the
+!     remineralization of that export below. For each pool, cell k's net
+!     export is X = flux_in(k+1) - flux_in(k) (MARBL's *_FLUX_IN diagnostics),
+!     and (1-f(k))*X is followed down the column as the flux it would have
+!     been: each cell below gives up the share of it that MARBL remineralizes
+!     of the real flux there (remin*dz/flux_in, at most 1), and the bottom
+!     cell the share it remineralizes (in the water and as sediment return)
+!     of what reaches it; the rest would have been buried, so it simply is
+!     not (the column keeps it). The
+!     reductions go to the products as MARBL splits them: POC to DIC (and
+!     DIC_ALT_CO2) and DOCr, its nitrogen (Q*POC) to NH4 and DONr, POP to PO4
+!     and DOPr, CaCO3 to DIC and 2x ALK, SiO2 to SiO3, P_iron to Fe; ALK
+!     follows NH4, and O2 gets back the oxic consumption of the DIC part.
+!     The correction only moves down, so the cells are done from the top:
+!     cell k's correction from the cells above is known before its own
+!     factor is chosen, and f(k) keeps c + (f*tend + correction)*dt >= 0.
+!     If a cell still cannot absorb its correction (c + correction*dt < 0 at
+!     f = 0, or below c for a cell that arrived <= 0), the part it cannot
+!     absorb is passed to the cell below, per tracer; the bottom cell keeps
+!     what is left. The totals are exact (to roundoff) against the unscaled
+!     tendencies plus the burial no longer made (bur, per area, for the
+!     elements C, N, P, Si, Fe and ALK* of tl_ename).
+!     The N of POC follows POC's split. Denitrification is not adjusted.
+!     The bottom cell has no cells below it. It remineralizes, in the water
+!     and as MARBL's sediment return, what arrives from above less what is
+!     buried (MARBL's *ToSed diagnostics), so scaling it would lose
+!     (1-f)*(flux_in - burial) from the column. That remineralization is
+!     kept unscaled, split into products as above: the bottom cell's
+!     tendency is f*(tend - R) + R + correction, and f is chosen with R
+!     counted like the correction. R's O2 and ALK use the same split as the
+!     correction, so they are approximate (sediment remineralization in
+!     MARBL is partly anoxic); C, N, P, Si and Fe are exact.
+!     kdeep returns the deepest scaled cell (0 if none), bot_scaled whether
+!     the bottom cell was scaled, fcell each cell's factor.
+!-----------------------------------------------------------------------
+    use marbl_settings_mod, only: Q, POCremin_refract, PONremin_refract, POPremin_refract,&
+    &parm_Remin_D_C_O2, parm_o2_min, parm_o2_min_delta, dust_to_Fe
+    integer(kind=4), intent(in) :: i, j, nlev
+    real(kind=8), intent(in) :: dtm
+    integer(kind=4), intent(out) :: kdeep
+    logical, intent(out) :: bot_scaled
+    real(kind=8), intent(out) :: bur(ne_cons), fcell(nlev)
+    real(kind=8), parameter :: margin = 1._8 - 1.e-12_8
+    real(kind=8) :: xr, r, sh, flo, carry(nt_marbl)
+    real(kind=8) :: dremin(nlev,np_pool), fx(nlev,np_pool), rm(nlev,np_pool), dz(nlev)
+    real(kind=8) :: corr(nt_marbl), rb(nt_marbl), dbot(np_pool), dnbot, sed(np_pool+1)
+    real(kind=8) :: x, area, c, a, b, fk
+    integer(kind=4) :: ip, k, l, m
+    character(len=24), parameter :: sname(np_pool+1) = [character(len=24) :: 'pocToSed', 'popToSed',&
+    &'calcToSed', 'calcToSed_ALT_CO2', 'bsiToSed', 'pfeToSed', 'ponToSed']
+    character(len=24), parameter :: fname(np_pool) = [character(len=24) :: 'POC_FLUX_IN', 'POP_FLUX_IN',&
+    &'CaCO3_FLUX_IN', 'CaCO3_ALT_CO2_FLUX_IN', 'SiO2_FLUX_IN', 'P_iron_FLUX_IN']
+    character(len=24), parameter :: rname(np_pool,2) = reshape([character(len=24) ::&
+    &'POC_REMIN_DIC', 'POP_REMIN_PO4', 'CaCO3_REMIN', 'CaCO3_ALT_CO2_REMIN', 'SiO2_REMIN', 'P_iron_REMIN',&
+    &'POC_REMIN_DOCr', 'POP_REMIN_DOPr', '', '', '', ''], [np_pool,2])
+
+    if (id_flux(1) == 0) then ! first call: look up the indices
+      do ip=1,np_pool
+        id_flux(ip) = diag_index(fname(ip))
+        id_remin(ip,1) = diag_index(rname(ip,1))
+        if (len_trim(rname(ip,2)) > 0) id_remin(ip,2) = diag_index(rname(ip,2))
+      end do
+      do ip=1,np_pool+1
+        id_sed(ip) = diag_index(sname(ip))
+      end do
+      id_dust = diag_index('dust_REMIN'); id_fesed = diag_index('FESEDFLUX')
+      it_dic = tracer_index('DIC'); it_dic_alt = tracer_index('DIC_ALT_CO2')
+      it_alk = tracer_index('ALK'); it_alk_alt = tracer_index('ALK_ALT_CO2')
+      it_docr = tracer_index('DOCr'); it_nh4 = tracer_index('NH4'); it_donr = tracer_index('DONr')
+      it_po4 = tracer_index('PO4'); it_dopr = tracer_index('DOPr'); it_sio3 = tracer_index('SiO3')
+      it_fe = tracer_index('Fe'); it_o2 = tracer_index('O2')
+    end if
+
+    dz = marbl_instance%domain%delta_z(1:nlev)
+    area = 1._8/(pm(i,j)*pn(i,j))
+    do ip=1,np_pool
+      fx(:,ip) = marbl_instance%interior_tendency_diags%diags(id_flux(ip))%field_3d(1:nlev,1)
+      rm(:,ip) = marbl_instance%interior_tendency_diags%diags(id_remin(ip,1))%field_3d(1:nlev,1)
+      if (id_remin(ip,2) > 0) rm(:,ip) = rm(:,ip) +&
+      &marbl_instance%interior_tendency_diags%diags(id_remin(ip,2))%field_3d(1:nlev,1)
+    end do
+    ! MARBL's P_iron_REMIN also holds the Fe released by dust dissolution and the
+    ! sediment Fe flux; only the remineralization of sinking P_iron is wanted here
+    rm(:,6) = rm(:,6) - marbl_instance%interior_tendency_diags%diags(id_dust)%field_3d(1:nlev,1)*dust_to_Fe&
+    &- marbl_instance%interior_tendency_diags%diags(id_fesed)%field_3d(1:nlev,1)/dz
+    dremin = 0._8
+    ! bottom cell: remineralization rate of what arrives from above, less burial
+    do ip=1,np_pool+1
+      sed(ip) = marbl_instance%interior_tendency_diags%diags(id_sed(ip))%field_2d(1)
+    end do
+    dbot = (fx(nlev,:) - sed(1:np_pool))/dz(nlev)
+    dnbot = (Q*fx(nlev,1) - sed(np_pool+1))/dz(nlev)
+    kdeep = 0; bot_scaled = .false.; bur = 0._8; carry = 0._8; fcell = 1._8
+
+    associate (T => marbl_instance%interior_tendencies, C0 => marbl_instance%tracers)
+      do k=1,nlev
+        ! correction from the scaled cells above
+        corr = 0._8
+        if (any(dremin(k,:) /= 0._8)) call remin_products(dremin(k,:), Q*dremin(k,1), C0(it_o2,k), corr)
+        ! what the cell above could not absorb
+        corr = corr - carry/dz(k); carry = 0._8
+        ! the bottom cell's remineralization of what arrives from above, kept unscaled
+        rb = 0._8
+        if (k == nlev) call remin_products(dbot, dnbot, C0(it_o2,k), rb)
+        ! this cell's factor, given the correction
+        fk = 1._8
+        do m=1,nt_marbl
+          if (use_constant_Fe .and. m+(NT-nt_marbl) == iFe) cycle
+          c = C0(m,k); a = (T(m,k) - rb(m))*dtm; b = (corr(m) + rb(m))*dtm
+          if (c <= 0._8 .or. a >= 0._8 .or. c + a + b >= 0._8) cycle
+          fk = min(fk, max(0._8, margin*(c + b)/(-a)))
+        end do
+        if (fk < 1._8) then
+          T(:,k) = fk*(T(:,k) - rb) + rb + corr
+          kdeep = k
+        else
+          T(:,k) = T(:,k) + corr
+        end if
+        ! the part of the correction this cell cannot absorb goes to the cell below
+        if (k < nlev) then
+          do m=1,nt_marbl
+            if (corr(m) >= 0._8) cycle
+            flo = min(C0(m,k), 0._8)
+            if (C0(m,k) + T(m,k)*dtm >= flo) cycle
+            sh = min(-corr(m), (flo - C0(m,k))/dtm - T(m,k))
+            T(m,k) = T(m,k) + sh
+            carry(m) = carry(m) + sh*dz(k)
+            tl_npass = tl_npass + 1
+          end do
+        end if
+        do m=1,nt_marbl
+          if (C0(m,k) > 0._8 .and. C0(m,k) + T(m,k)*dtm < 0._8) tl_nneg_corr = tl_nneg_corr + 1
+        end do
+        tl_fmin = min(tl_fmin, fk)
+        fcell(k) = fk
+        if (fk >= 1._8) cycle
+        if (k == nlev) then
+          bot_scaled = .true.
+          tl_bmol = tl_bmol + (1._8 - fk)*(dbot(1) + dbot(3))*dz(nlev)*area*dtm*1.e-3_8
+          cycle
+        end if
+        ! the export this cell no longer makes comes out of the remineralization below
+        do ip=1,np_pool
+          x = (1._8 - fk)*(fx(k+1,ip) - fx(k,ip))
+          if (x == 0._8) cycle
+          xr = x
+          do l=k+1,nlev-1 ! cells above the bottom: MARBL's remineralized fraction of the flux in
+            r = 1._8
+            if (fx(l,ip) > 0._8) r = min(1._8, max(0._8, rm(l,ip)*dz(l)/fx(l,ip)))
+            dremin(l,ip) = dremin(l,ip) - xr*r/dz(l)
+            xr = xr*(1._8 - r)
+            if (xr == 0._8) exit
+          end do
+          if (xr /= 0._8) then ! the bottom cell: remineralized share of what arrives; the rest is not buried
+            r = 1._8
+            if (fx(nlev,ip) > 0._8) r = min(1._8, max(0._8, dbot(ip)*dz(nlev)/fx(nlev,ip)))
+            dremin(nlev,ip) = dremin(nlev,ip) - xr*r/dz(nlev)
+            xr = xr*(1._8 - r)
+            select case (ip) ! the element content of the burial no longer made
+            case (1)
+              bur(1) = bur(1) + xr; bur(2) = bur(2) + Q*xr
+            case (2)
+              bur(3) = bur(3) + xr
+            case (3)
+              bur(1) = bur(1) + xr; bur(6) = bur(6) + 2._8*xr
+            case (5)
+              bur(4) = bur(4) + xr
+            case (6)
+              bur(5) = bur(5) + xr
+            end select
+            if (ip == 1) tl_burmol = tl_burmol + xr*area*dtm*1.e-3_8
+          end if
+          select case (ip)
+          case (1)
+            tl_xmol(1) = tl_xmol(1) + x*area*dtm*1.e-3_8
+            tl_xmol(2) = tl_xmol(2) + Q*x*area*dtm*1.e-3_8
+          case (2)
+            tl_xmol(3) = tl_xmol(3) + x*area*dtm*1.e-3_8
+          case (5)
+            tl_xmol(4) = tl_xmol(4) + x*area*dtm*1.e-3_8
+          end select
+        end do
+      end do
+    end associate
+
+  contains
+
+    subroutine remin_products(d, dn, o2, v)
+      ! tracer tendencies from remineralizing the pools at rates d (POC, POP,
+      ! CaCO3, CaCO3_ALT_CO2, SiO2, P_iron) and organic N at rate dn, split
+      ! into products as MARBL does
+      real(kind=8), intent(in) :: d(np_pool), dn, o2
+      real(kind=8), intent(out) :: v(nt_marbl)
+      real(kind=8) :: ramp
+      v = 0._8
+      v(it_dic)     = (1._8-POCremin_refract)*d(1) + d(3)
+      v(it_dic_alt) = (1._8-POCremin_refract)*d(1) + d(4)
+      v(it_docr)    = POCremin_refract*d(1)
+      v(it_nh4)     = (1._8-PONremin_refract)*dn
+      v(it_donr)    = PONremin_refract*dn
+      v(it_alk)     = (1._8-PONremin_refract)*dn + 2._8*d(3)
+      v(it_alk_alt) = (1._8-PONremin_refract)*dn + 2._8*d(4)
+      v(it_po4)     = (1._8-POPremin_refract)*d(2)
+      v(it_dopr)    = POPremin_refract*d(2)
+      v(it_sio3)    = d(5)
+      v(it_fe)      = d(6)
+      ramp = min(max((o2 - parm_o2_min)/parm_o2_min_delta, 0._8), 1._8)
+      v(it_o2)      = -ramp*(1._8-POCremin_refract)*d(1)/parm_Remin_D_C_O2
+    end subroutine remin_products
+
+    integer(kind=4) function diag_index(name)
+      character(len=*), intent(in) :: name
+      integer(kind=4) :: n
+      do n=1,size(marbl_instance%interior_tendency_diags%diags)
+        if (trim(marbl_instance%interior_tendency_diags%diags(n)%short_name) == trim(name)) then
+          diag_index = n; return
+        end if
+      end do
+      call error_log%raise_global(context=module_name//'/marbldrv_cell_scale_conservative',&
+      &info="marbl_tendency_limit = 'cell' needs MARBL's diagnostic "//trim(name)//", which is not there")
+      diag_index = 1
+    end function diag_index
+
+    integer(kind=4) function tracer_index(name)
+      character(len=*), intent(in) :: name
+      integer(kind=4) :: n
+      do n=1,nt_marbl
+        if (trim(marbl_instance%tracer_metadata(n)%short_name) == trim(name)) then
+          tracer_index = n; return
+        end if
+      end do
+      call error_log%raise_global(context=module_name//'/marbldrv_cell_scale_conservative',&
+      &info="marbl_tendency_limit = 'cell' needs MARBL's tracer "//trim(name)//", which is not there")
+      tracer_index = 1
+    end function tracer_index
+  end subroutine marbldrv_cell_scale_conservative
+
+  subroutine marbldrv_report_tendency_limit()
+!-----------------------------------------------------------------------
+!     SUBROUTINE: marbldrv_report_tendency_limit
+!     DESCRIPTION:
+!     Once a model day of MARBL calls, sum the positivity-scaling counts over
+!     all ranks, print them (master) and reset them. Collective: every rank
+!     calls marbldrv_column_physics the same number of times per step.
+!-----------------------------------------------------------------------
+#ifdef MPI
+    use mpi_f08, only: mpi_allreduce, mpi_integer8, mpi_double_precision,&
+    &mpi_sum, mpi_min, mpi_max, mpi_in_place, mpi_integer
+#endif
+    integer(kind=8), allocatable :: buf(:)
+    integer(kind=4) :: m, ncalls_day, ierr, owner
+    character(len=1024) :: line
+    character(len=64) :: item
+
+    if (.not. allocated(tl_nlim)) then ! no wet column on this rank yet
+      allocate(tl_nlim(nt_marbl), tl_nneg(nt_marbl), tl_nin(nt_marbl))
+      tl_nlim = 0; tl_nneg = 0; tl_nin = 0
+    end if
+    tl_calls = tl_calls + 1
+    ncalls_day = max(1, nint(86400._8/(dt*marbl_timestep_ratio)))
+    ! once a model day, and after the run's last MARBL call
+    if (mod(tl_calls, ncalls_day) /= 0 .and. iic + marbl_timestep_ratio <= ntstart + ntimes - 1) return
+
+    allocate(buf(3*nt_marbl+4))
+    buf = [tl_nlim, tl_nneg, tl_nin, tl_ncol, tl_ncell, tl_ncols_seen, tl_nneg_corr]
+#ifdef MPI
+    call mpi_allreduce(mpi_in_place, buf, size(buf), mpi_integer8, mpi_sum,&
+    &ocean_grid_comm, ierr)
+    call mpi_allreduce(mpi_in_place, tl_fmin, 1, mpi_double_precision, mpi_min,&
+    &ocean_grid_comm, ierr)
+    call mpi_allreduce(mpi_in_place, tl_xmol, 4, mpi_double_precision, mpi_sum,&
+    &ocean_grid_comm, ierr)
+    call mpi_allreduce(mpi_in_place, tl_cons, ne_cons, mpi_double_precision, mpi_max,&
+    &ocean_grid_comm, ierr)
+    call mpi_allreduce(mpi_in_place, tl_burmol, 1, mpi_double_precision, mpi_sum,&
+    &ocean_grid_comm, ierr)
+    call mpi_allreduce(mpi_in_place, tl_npass, 1, mpi_integer8, mpi_sum,&
+    &ocean_grid_comm, ierr)
+    call mpi_allreduce(mpi_in_place, tl_bmol, 1, mpi_double_precision, mpi_sum,&
+    &ocean_grid_comm, ierr)
+    ! the worst column's record: the lowest rank holding the largest change keeps it
+    owner = huge(owner)
+    if (tl_worst(1) > 0._8 .and. tl_worst(1) == maxval(tl_cons)) owner = mynode
+    call mpi_allreduce(mpi_in_place, owner, 1, mpi_integer, mpi_min, ocean_grid_comm, ierr)
+    if (mynode /= owner) tl_worst = 0._8
+    call mpi_allreduce(mpi_in_place, tl_worst, size(tl_worst), mpi_double_precision, mpi_sum,&
+    &ocean_grid_comm, ierr)
+#endif
+    if (mynode == 0) then
+      write(*,'(1x,A,A,I0,A,I0,A,I0,A,I0,A,ES10.3)') 'MARBL tendency limit (', trim(marbl_tendency_limit)//') last ',&
+      &tl_calls - tl_calls_rep, ' calls: scaled columns ', buf(3*nt_marbl+1), ' of ', buf(3*nt_marbl+3),&
+      &', cells ', buf(3*nt_marbl+2), ', min factor ', tl_fmin
+      line = '   limiting [would go negative] {arrived <=0}:'
+      do m=1,nt_marbl
+        if (buf(m) + buf(nt_marbl+m) + buf(2*nt_marbl+m) == 0) cycle
+        write(item,'(1x,A,1x,I0,A,I0,A,I0,A)') trim(marbl_instance%tracer_metadata(m)%short_name),&
+        &buf(m), ' [', buf(nt_marbl+m), '] {', buf(2*nt_marbl+m), '}'
+        line = trim(line)//trim(item)
+      end do
+      write(*,'(A)') trim(line)
+      if (tendency_limit_mode == tl_cell) write(*,'(A,4ES11.3,A,I0)')&
+      &'   export taken out below scaled cells (mol C, N, P, Si):', tl_xmol,&
+      &'; tracer-cells still negative: ', buf(3*nt_marbl+4)
+      if (tendency_limit_mode == tl_cell) then
+        line = '   conservation, largest relative error of a column total:'
+        do m=1,ne_cons
+          write(item,'(1x,A,1x,ES10.3)') trim(tl_ename(m)), tl_cons(m)
+          line = trim(line)//trim(item)
+        end do
+        write(*,'(A)') trim(line)
+      end if
+      if (tendency_limit_mode == tl_cell) write(*,'(A,ES11.3)')&
+      &'   bottom-cell remineralization of arriving particles kept unscaled (mol C):', tl_bmol
+      if (tendency_limit_mode == tl_cell) write(*,'(A,ES11.3,A,I0)')&
+      &'   export correction: POC no longer buried (mol C):', tl_burmol,&
+      &'; tracer-cells passing a correction down: ', tl_npass
+      if (tendency_limit_mode == tl_cell .and. tl_worst(1) > 0._8) write(*,'(A,ES11.3,A,I0,A,I0,A,I0,A,I0,A,F9.2,A,F9.2,A,L1)')&
+      &'   that column: error', tl_worst(1), ' ('//trim(tl_ename(nint(tl_worst(2))))//') at i ',&
+      &nint(tl_worst(3)), ' j ', nint(tl_worst(4)),&
+      &', deepest scaled k ', nint(tl_worst(5)), ' of ', nint(tl_worst(6)), ' (from the top) at ',&
+      &tl_worst(7), ' m, h ', tl_worst(8), ' m, bottom cell scaled ', tl_worst(9) > 0.5_8
+    end if
+    tl_nlim = 0; tl_nneg = 0; tl_nin = 0
+    tl_ncol = 0; tl_ncell = 0; tl_ncols_seen = 0; tl_fmin = 1._8
+    tl_xmol = 0._8; tl_nneg_corr = 0; tl_cons = 0._8; tl_worst = 0._8; tl_bmol = 0._8
+    tl_burmol = 0._8; tl_npass = 0; tl_calls_rep = tl_calls
+  end subroutine marbldrv_report_tendency_limit
 !-----------------------------------------------------------------------
 
   subroutine marbldrv_impose_constant_fe(istr,iend,jstr,jend,tracer_array,itime)
@@ -2098,9 +2711,10 @@ contains
     logical :: use_constant_Fe
     logical :: use_xco2air_forcing, use_nox_forcing, use_nhy_forcing, interp_bgc_frc
     real(kind=8) :: xco2air_default
+    character(len=8) :: marbl_tendency_limit
     namelist /MARBL_BIOGEOCHEMISTRY_SETTINGS/ use_marbl, marbl_config_file,&
     &marbl_timestep, marbl_tracers_to_write,&
-    &use_constant_Fe, constant_Fe_value&
+    &use_constant_Fe, constant_Fe_value, marbl_tendency_limit&
     &, marbl_diagnostics_to_write,&
     &use_xco2air_forcing, use_nox_forcing, use_nhy_forcing, xco2air_default, interp_bgc_frc
     integer(kind=4) :: namelist_unit, ios
