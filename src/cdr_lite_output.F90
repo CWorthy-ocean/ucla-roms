@@ -21,7 +21,7 @@ module cdr_lite_output
   use netcdf, only:&
  &     nf90_noerr, nf90_write, nf90_double, nf90_open,&
  &     nf90_put_att, nf90_close, nf90_redef, nf90_enddef
-  use scalars, only: iic, knew, nnew, tdays, time, dt
+  use scalars, only: iic, nnew, tdays, time, dt
   use ocean_vars, only: hz
   use error_handling_mod, only: error_log
   use cdr_frc, only: cdr_prf, cdr_flx, cdr_nprf, cdr_icdr, cdr_iloc,&
