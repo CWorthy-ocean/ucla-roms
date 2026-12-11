@@ -1,0 +1,4 @@
+The new ``TRACER_ADVECTION_SETTINGS`` namelist group chooses the tracer advection of temperature and salinity and of the BGC tracers separately, adding HSIMT, MPDATA, C4 vertical advection and a positivity-only flux limiter.
+- ``ts_horizontal`` and ``bgc_horizontal`` take ``u3`` (default), ``hsimt`` or ``mpdata``; ``ts_vertical`` and ``bgc_vertical`` take ``default``, ``u3``, ``c4`` or ``spline``; namelists without the group run exactly as before.
+- ``bgc_posdef_limit`` keeps the BGC and passive tracers non-negative through advection and lateral diffusion, conserving them exactly; ``posdef_report``, ``posdef_output_3d`` and ``wimp_output_3d`` show where it and the implicit vertical advection act, in the log and a new ``<root>_posdef`` file.
+- Settings that cannot work together, such as ``c4`` with ``parabolic_splines = .true.`` or ``hsimt`` with ``adv_isoneutral``, stop the run at startup.

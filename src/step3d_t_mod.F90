@@ -55,7 +55,11 @@ contains
   &nriv_u, riv_u_i, riv_u_j, nriv_v, riv_v_i, riv_v_j
   use surf_flux, only: stflx, srflx
   use tracers, only: t, itands, wrt_t_dia, exchange_tracers
-  use advection, only: t_vadv_pre, t_vadv_cor
+  use advection, only: t_vadv_pre, t_vadv_cor, t_vadv_reset_cache
+  use tracer_adv_mod, only: split_flux, split_slot, fx3, fe3, scheme, SCHEME_DEFAULT, SCHEME_HSIMT,&
+  &any_hsimt, any_mpdata, any_split
+  use tracer_adv_schemes_mod, only: prepare_schemes_step, hsimt_hflux, upstream_hflux,&
+  &apply_split_corrector
 #ifdef MARBL
   use marbl_driver, only: marbldrv_column_physics, iALK, iDIC,&
   &is_marbl_step, marbldrv_impose_constant_fe
@@ -146,6 +150,8 @@ contains
 !     if (mynode==1) then
 !       write(60,*) 't:          ',t(10,10,20,nnew,1)
 !     endif
+
+  if (any_hsimt .or. any_mpdata) call prepare_schemes_step   ! explicit-transport Hz, Courant numbers
 
   do itrc=1,nt
 
@@ -700,7 +706,19 @@ contains
 
   endif ! cdr_source
 
+! Split-flux tracers (tracer_adv_mod): the horizontal fluxes were stored above
+! instead of applied, in the tracer's batch slot. The tracer joins the current
+! batch; after the batch's last tracer the batch is finished: vertical fluxes,
+! optional limiter, then the divergences (see apply_split_corrector). The
+! vertical fluxes are then not applied in the row loop below. The cost scales
+! with the number of split tracers. The work is in a separate routine so that
+! this loop, and with it the arithmetic of the default tracers, compiles
+! exactly as without split tracers.
+  if (split_flux(itrc)) call apply_split_corrector(itrc, istr, iend, jstr, jend, FC)
+
 enddo     !<-- itrc (horizontal advection and sources)
+
+  if (any_split) call t_vadv_reset_cache   ! the split corrector used the cache
 
 ! Vertical advection, surface fluxes and implicit vertical mixing. The tracer
 ! loop sits inside the row loop so the row's Hz, Akt, Wi and We stay in cache
@@ -709,7 +727,9 @@ enddo     !<-- itrc (horizontal advection and sources)
   do j=jstr,jend
   do itrc=1,nt
 
+    if (.not. split_flux(itrc)) then   ! split tracers: fluxes done above
 # include "compute_vert_tracer_fluxes.h"
+    endif
 
     if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
       do k=1,nz
@@ -724,8 +744,10 @@ enddo     !<-- itrc (horizontal advection and sources)
 
     do k=1,nz
       do i=istr,iend
-        t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc) -dt*pm(i,j)*pn(i,j)&
-        &*(FC(i,k)-FC(i,k-1))
+        if (.not. split_flux(itrc)) then   ! split tracers: already applied
+          t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc) -dt*pm(i,j)*pn(i,j)&
+          &*(FC(i,k)-FC(i,k-1))
+        endif
 
         if (pipe_source) then
           if (pipe_idx(i,j)>0._8) then                           ! pipe_source parameter will

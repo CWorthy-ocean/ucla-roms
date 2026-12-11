@@ -63,6 +63,8 @@ subroutine init_arrays_tile (istr,iend,jstr,jend)
   use surf_flux, only: bulk_frc_on, flux_frc_on
   use dimensions, only: npx, npy
   use advection, only: init_advection
+  use tracer_adv_mod, only: init_tracer_adv
+  use tracer_adv_schemes_mod, only: init_tracer_adv_schemes
   implicit none
   integer(kind=4), intent(in) :: istr, iend, jstr, jend
   integer(kind=4)             :: i, j, k, itrc, itavg
@@ -73,6 +75,8 @@ subroutine init_arrays_tile (istr,iend,jstr,jend)
 
   call init_arrays_ocean
   call init_advection
+  call init_tracer_adv      ! needs the tracer names from init_tracers
+  call init_tracer_adv_schemes
 
   call init_avg_arrays
 

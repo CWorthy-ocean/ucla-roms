@@ -118,6 +118,7 @@ contains
     use cdr_frc, only: cdr_source
     use upscale_output, only: do_upscale
     use pio_roms, only: parallel_io
+    use tracer_adv_mod, only: record_tracer_adv_settings
 #ifdef MARBL
     use bgc_forces, only: use_xco2air_forcing, use_nox_forcing, use_nhy_forcing
     use bgc_shared_vars, only: wrt_bgc_dia_his, wrt_bgc_dia_avg
@@ -193,6 +194,7 @@ contains
     call add_setting('diag_trc', diag_trc)
     call add_setting('cdr_source', cdr_source)                      ! CDR_FRC_SETTINGS
     call add_setting('do_upscale', do_upscale)                      ! UPSCALE_SETTINGS
+    call record_tracer_adv_settings                                 ! TRACER_ADVECTION_SETTINGS
     call add_setting('nhmg', nhmg_on)                               ! NHMG_SETTINGS
 #ifdef MARBL
     if (use_marbl) then   ! these are used only with use_marbl
@@ -528,6 +530,8 @@ contains
     use scalars, only: lmd_mixing
     use step2d_mod, only: step2d
     use step3d_t_mod, only: step3d_t
+    use tracer_adv_mod, only: report_posdef_limit
+    use posdef_output, only: wrt_posdef, accum_wimp
     use step3d_uv_mod, only: step3d_uv1, step3d_uv2
     use visc3d_mod, only: visc3d => visc3d_s
     use scalars, only: visc_on, diff_on
@@ -717,12 +721,14 @@ contains
     call reg_tic(rg_step3d_t)
     call step3d_t(0, tstep=iic)
     call reg_toc(rg_step3d_t)
+    call accum_wimp     ! wimp_output_3d (TRACER_ADVECTION_SETTINGS); no-op when off
 !GOOD
     if (diff_on) then
       call reg_tic(rg_t3dmix)
       call t3dmix
       call reg_toc(rg_t3dmix)
     endif
+    call report_posdef_limit   ! posdef_report, once a model day; no-op when off
     ! After t3dmix, so the boundary rates hold this step's advective flux
     ! (stored by step3d_t) plus its horizontal mixing flux (added by t3dmix)
     if (do_upscale) call wrt_upscale
@@ -786,6 +792,7 @@ contains
     if (do_cdr_gas_exch_output) call wrt_cdr_gas
 #endif
     if (do_zslice) call wrt_zslice
+    call wrt_posdef     ! posdef_output_3d, wimp_output_3d; no-op when off
     if (wrt_frc)    call wrt_frc_output
 
 #ifdef MARBL

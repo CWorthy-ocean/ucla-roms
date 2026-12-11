@@ -7,8 +7,10 @@ module advection
   !
   ! Default vertical scheme is thickness-aware U3: the LF-AM3 predictor
   ! uses thickness-aware C4 (centered, no dissipation), and the corrector
-  ! uses thickness-aware U3.  parabolic_splines = .true. in the namelist
-  ! group NUMERICS_SETTINGS restores the old spline reconstruction instead.
+  ! uses thickness-aware U3. Each tracer can instead use thickness-aware C4
+  ! in both steps, or the old parabolic-spline reconstruction: vscheme of
+  ! tracer_adv_mod, from TRACER_ADVECTION_SETTINGS (and parabolic_splines in
+  ! NUMERICS_SETTINGS).
   !
   ! Thickness-aware faces use a local parabola that matches the cell
   ! averages of three adjacent layers in physical z (layer thickness Hz),
@@ -46,7 +48,8 @@ module advection
   use tracers, only: t
   use scalars, only: nrhs
   use param, only: mynode
-  use numerics_settings_mod, only: parabolic_splines, adv_isoneutral
+  use numerics_settings_mod, only: adv_isoneutral
+  use tracer_adv_mod, only: vscheme, VSCHEME_C4, VSCHEME_SPLINE, first_thickness_aware
 
   implicit none
 
@@ -54,28 +57,37 @@ module advection
 
   ! Thickness-only coefficients of the thickness-aware faces for the current
   ! row j: rH = 1/(Hz(k)+Hz(k+1)), cP = Hz(k)Hz(k+1)/(Hz(k-1)+Hz(k)+Hz(k+1)),
-  ! cM = Hz(k)Hz(k+1)/(Hz(k)+Hz(k+1)+Hz(k+2)). Both callers (pre_step3d and
-  ! step3d_t) loop tracers inside rows starting at itrc=1, so the
-  ! coefficients are refilled on the itrc=1 call and reused by later tracers.
+  ! cM = Hz(k)Hz(k+1)/(Hz(k)+Hz(k+1)+Hz(k+2)). The main callers (pre_step3d and
+  ! step3d_t) loop tracers inside rows starting at itrc=1, so the coefficients
+  ! are refilled on the call of the first tracer that uses them
+  ! (first_thickness_aware: tracer 1 unless it uses splines) and reused by later tracers. The split-flux
+  ! corrector of step3d_t instead visits all rows for one tracer at a time (a
+  ! later tracer first, never itrc=1 on a new row), so the cache is also
+  ! refreshed whenever the row differs from the cached one (last_j), and the
+  ! split corrector and the row loop after it reset the cache first
+  ! (t_vadv_reset_cache), so a tile with a single row, or a split itrc=1, never
+  ! reuses coefficients of an earlier Hz.
   ! Not thread-safe: assumes one tile per MPI rank (no OpenMP tiling).
   real(kind=8), allocatable, dimension(:,:) :: rH, cP, cM
+  integer(kind=4), save :: last_j = -huge(1)    ! row the coefficients belong to
 
   public :: init_advection
   public :: t_vadv_pre
   public :: t_vadv_cor
+  public :: t_vadv_reset_cache
 
 contains
+
+!------------------------------------------------------------------------------
+  subroutine t_vadv_reset_cache
+    ! The next call refreshes the Hz-only coefficients whatever its row
+    last_j = -huge(1)
+  end subroutine t_vadv_reset_cache
 
 !------------------------------------------------------------------------------
   subroutine init_advection
 
     if (mynode == 0) then
-      if (parabolic_splines) then
-        write(*,*) 'Vertical tracer advection: parabolic splines (parabolic_splines)'
-      else
-        write(*,*) 'Vertical tracer advection: thickness-aware U3 (default)'
-        write(*,*) '  predictor: thickness-aware C4; corrector: thickness-aware U3'
-      endif
       if (adv_isoneutral) then
         write(*,*) 'Horizontal tracer advection: C4, with isoneutral hyperdiffusion (adv_isoneutral)'
       endif
@@ -89,10 +101,10 @@ contains
     integer(kind=4), intent(in)  :: istr, iend, j, itrc
     real(kind=8),    intent(out) :: Fz(istr-2:iend+2, 0:nz)
 
-    if (parabolic_splines) then
+    if (vscheme(itrc) == VSCHEME_SPLINE) then
       call t_vadv_spline(Fz, istr, iend, j, itrc)
     else
-      ! Leave the dissipative part of U3 for the corrector step
+      ! U3: leave the dissipative part of U3 for the corrector step
       call t_vadv_c4(Fz, istr, iend, j, itrc)
     endif
 
@@ -104,11 +116,15 @@ contains
     integer(kind=4), intent(in)  :: istr, iend, j, itrc
     real(kind=8),    intent(out) :: Fz(istr-2:iend+2, 0:nz)
 
-    if (parabolic_splines) then
+    select case (vscheme(itrc))
+    case (VSCHEME_SPLINE)
       call t_vadv_spline(Fz, istr, iend, j, itrc)
-    else
+    case (VSCHEME_C4)
+      ! C4 in the corrector too: no upwind (numerical) diffusion
+      call t_vadv_c4(Fz, istr, iend, j, itrc)
+    case default
       call t_vadv_up3(Fz, istr, iend, j, itrc)
-    endif
+    end select
 
   end subroutine t_vadv_cor
 
@@ -165,7 +181,8 @@ contains
       allocate(cM(lbound(Hz,1):ubound(Hz,1), nz))
     endif
 
-    if (itrc == 1) then                   ! new row: refresh Hz-only factors
+    if (itrc == first_thickness_aware .or. j /= last_j) then  ! new row: refresh Hz-only factors
+      last_j = j
       do k=1,nz-1
         do i=istr,iend
           hk  = Hz(i,j,k)
