@@ -83,15 +83,17 @@ def nesting_files(tmp_path_factory) -> dict[str, Path]:
     """Nesting files of the two children, made against the test parent grid,
     plus child A's with the pressure fluxes up and vp ("A_pflx"), with a
     prefix ROMS cannot read ("A_underscore"), with the passive tracers
-    ("A_passive") or w ("A_w") requested at its rho points, and with the
-    prefix LONG_NAME and the passive tracers ("A_long")."""
+    ("A_passive") or w ("A_w") requested at its rho points, with the
+    prefix LONG_NAME and the passive tracers ("A_long"), and with a prefix one
+    character too long ("A_too_long")."""
     out = tmp_path_factory.mktemp("nesting")
     parent = create_roms_grid()
     lon, lat = parent.ds.lon_rho.values, parent.ds.lat_rho.values
     files = {}
     variants = [("A", "A", False, None), ("B", "B", False, None),
                 ("A_pflx", "A", True, None), ("A_underscore", "A", False, "child_a"),
-                ("A_long_base", "A", False, LONG_NAME)]
+                ("A_long_base", "A", False, LONG_NAME),
+                ("A_too_long", "A", False, LONG_NAME + "e")]
     for key, name, pflx, prefix in variants:
         c = CHILDREN[name]
         i, j = c["at"]
@@ -615,6 +617,12 @@ def test_rejected_settings(tmp_path, extract_conf, input_dir, pio_input_dir, nes
             [dict(a, file=nesting_files["A_underscore"])], (),
             "prefix containing '_' is not supported",
         ),
+        # C-Star caps child names at 20 characters; without PIO a longer
+        # prefix was cut in obj%set, with PIO it worked and is now rejected too
+        "long_prefix": (
+            [dict(a, file=nesting_files["A_too_long"])], (),
+            [f"the prefix {LONG_NAME}e of", "longer than 20 characters"],
+        ),
     }
     if conf.pio:
         # each child's file is named from its extract_root_name
@@ -631,7 +639,7 @@ def test_rejected_settings(tmp_path, extract_conf, input_dir, pio_input_dir, nes
         run_dir = tmp_path / case
         run_dir.mkdir()
         nml = _nml(conf, input_dir, pio_input_dir, children, scalars)
-        assert_run_rejected(conf, nml, run_dir, [message], label=case)
+        assert_run_rejected(conf, nml, run_dir, message if isinstance(message, list) else [message], label=case)
 
 
 # Parent (i, j) of the test grid's land, in the nesting files' absolute
