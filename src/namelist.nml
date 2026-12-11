@@ -202,7 +202,7 @@ adv_isoneutral = .false.        ! T: isoneutral biharmonic tracer hyperdiffusion
                                 ! (not upstream) horizontal tracer advection in the corrector step
 upstream_ts_land_curv = .false. ! T: drop the curvature term of upstream tracer advection at faces whose
                                 ! stencil touches land (2nd-order centred there; ignored with adv_isoneutral)
-parabolic_splines = .false.     ! T: vertical tracer advection with parabolic splines instead of
+parabolic_splines = .false.     ! T: vertical tracer advection with parabolic splines (every tracer) instead of
                                 ! thickness-aware C4 (predictor) and U3 (corrector)
 uv_adv = .true.                 ! T: advection of momentum (with curvgrid in GRID_SETTINGS, also the
                                 ! curvilinear metric terms)
@@ -211,24 +211,40 @@ uv_cor = .true.                 ! T: Coriolis force in the momentum equations
 
 &TRACER_ADVECTION_SETTINGS                                     !tracer_adv_mod.F90
 !-------------------------
-! Per-tracer advection scheme and positivity limiter. Without this group every
-! tracer keeps the default scheme and no limiter. Tracers are named as in t_vname
-! (any case); ALL_BGC selects every tracer after temperature and salinity. An
-! unknown name, or a tracer in both scheme lists, stops the run at start, as does
-! a listed tracer with adv_isoneutral, diag_trc or do_upscale. Each listed tracer
-! adds work per step.
-! HSIMT (Wu and Zhu 2010): third order, monotone (TVD), horizontal and vertical.
-! MPDATA (Smolarkiewicz): positive definite, horizontal and vertical, the most
+! Tracer advection for two blocks: temperature and salinity (ts_*), and every
+! tracer after them, BGC and passive (bgc_*). Without this group, or with these
+! defaults, advection is as without it.
+! *_horizontal: 'u3' third-order upstream (default);
+!   'hsimt' (Wu and Zhu 2010): third order, monotone (TVD), horizontal and vertical;
+!   'mpdata' (Smolarkiewicz): positive definite, horizontal and vertical, the most
 !   diffusive and expensive option.
-! posdef_limit_tracers: scales the outgoing fluxes of each cell (advection and
-!   lateral diffusion, including the sponge) so it stays non-negative; exactly
+! *_vertical (with 'u3' only): 'default' = 'u3', or 'spline' with parabolic_splines;
+!   'u3' C4 predictor, U3 corrector; 'c4' C4 in both steps (no upwind diffusion);
+!   'spline' parabolic splines. 'u3' or 'c4' with parabolic_splines stops the run.
+! bgc_posdef_limit: scales the outgoing fluxes of each cell (advection and lateral
+!   diffusion, including the sponge) so it stays non-negative; exactly
 !   conservative, not monotone (Skamarock 2006). Works with any of the schemes.
+! hsimt, mpdata and bgc_posdef_limit add work per step, and stop the run at start
+! with adv_isoneutral, diag_trc or do_upscale.
 !-------------------------
-mpdata_tracers = ' '            ! Tracers advected with MPDATA
-hsimt_tracers = ' '             ! Tracers advected with HSIMT
-posdef_limit_tracers = ' '      ! Tracers with the positivity-only flux limiter
+ts_horizontal = 'u3'            ! Temperature and salinity: 'u3', 'hsimt' or 'mpdata'
+ts_vertical = 'default'         ! 'default', 'u3', 'c4' or 'spline'
+bgc_horizontal = 'u3'           ! BGC and passive tracers: 'u3', 'hsimt' or 'mpdata'
+bgc_vertical = 'default'        ! 'default', 'u3', 'c4' or 'spline'
+bgc_posdef_limit = .false.      ! T: positivity-only flux limiter on the BGC and passive tracers
 mpdata_iters = 1                ! Antidiffusive passes of MPDATA (>= 1)
 mpdata_plain = .false.          ! T: MPDATA without third-order terms and beta-ratio limiter (cheaper)
+posdef_report = .false.         ! T: daily log of the limiter's activity per tracer (needs bgc_posdef_limit)
+posdef_output_3d = .false.      ! T: file <root>_posdef with, per output tracer, the 3-D time means
+                                ! <tracer>_limfrac (fraction of advection steps with R<1), _lim1mR
+                                ! (mean 1-R) and _limempty (fraction of steps entered with content <= 0)
+output_period_posdef = 86400    ! Averaging and output period of <root>_posdef [s]
+nrpf_posdef = 30                ! Records per <root>_posdef file
+posdef_output_tracers = ' '     ! Its tracers (limited ones); default: the autotroph pools and
+                                ! NO3, NH4, PO4, Fe, SiO3
+wimp_output_3d = .false.        ! T: also write wimp_frac (mean implicit share |Wi|/(|We|+|Wi|) of the
+                                ! vertical transport) and wimp_on (fraction of steps with Wi /= 0) at
+                                ! w-points to <root>_posdef; needs no limiter
 /
 
 &BOTTOM_DRAG_SETTINGS                                                !scalars.F90

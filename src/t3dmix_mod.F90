@@ -60,7 +60,7 @@ contains
     use ocean_vars, only: hz
     use scalars, only: nnew, nrhs
     use tracers, only: t
-    use tracer_adv_mod, only: fx3, fe3, posdef_ratio
+    use tracer_adv_mod, only: fx3, fe3, posdef_ratio, posdef_tally, LIM_DIFF
     implicit none
     integer(kind=4) istr,iend,jstr,jend, itrc, s, i,j,k
 
@@ -85,6 +85,7 @@ contains
       enddo
     enddo
     call posdef_ratio(s, t(:,:,:,nnew,itrc), Hz)
+    call posdef_tally(s, itrc, LIM_DIFF)         ! posdef_report; no-op when off
   end subroutine t3dmix_s_lim_fluxes
 
   subroutine t3dmix_s_lim_apply (istr,iend,jstr,jend, itrc, s)

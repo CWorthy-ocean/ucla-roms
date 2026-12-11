@@ -84,6 +84,7 @@ module tracer_adv_schemes_mod
   use open_boundary_mod, only: ew_periodic, ns_periodic   ! in WESTERN_EDGE etc.
   use tracer_adv_mod, only: any_hsimt, any_mpdata, mpdata_iters, mpdata_plain, scheme,&
   &posdef_limit, fx3, fe3, fc3, rlim, posdef_ratio, exchange_posdef_ratio,&
+  &posdef_tally, accum_posdef_3d, LIM_ADV,&
   &split_slot, split_flush, batch_trc, nslot, SCHEME_MPDATA, SCHEME_HSIMT
   use advection, only: t_vadv_cor, t_vadv_reset_cache
 
@@ -204,12 +205,16 @@ contains
     endif
 
     ! Positivity-only limiter: R of each limited tracer, one exchange for
-    ! the batch (the fluxes are scaled by R in the update below)
+    ! the batch (the fluxes are scaled by R in the update below). The
+    ! diagnostics (posdef_report, posdef_output_3d) only read R; they return
+    ! at once when off.
     if (nl > 0) then
       do i = 1, nl
         m = llist(i)
         call posdef_ratio(m, t(:,:,:,nnew,batch_trc(m)))
+        call posdef_tally(m, batch_trc(m), LIM_ADV)
       enddo
+      call accum_posdef_3d(llist(1:nl), batch_trc(llist(1:nl)), t(:,:,:,nnew,:))
       call exchange_posdef_ratio(llist(1:nl))
     endif
 

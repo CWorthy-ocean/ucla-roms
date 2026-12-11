@@ -979,8 +979,12 @@ def test_namelist_only_main_since_0_16_0(tmp_path):
                     "! diagnostics in stdout formatted for code testing"):
         assert comment in text
     # the converted template has the groups and keys of the new template (the values the new
-    # template shows differ in the TS_OUTPUT switches, which the conversion does not change)
-    assert _group_keys(new) == _group_keys(f90nml.read(ROMS_ROOT / "src/namelist.nml"))
+    # template shows differ in the TS_OUTPUT switches, which the conversion does not change),
+    # except optional groups added to the template since cc772c28, which the conversion has no
+    # reason to add
+    added_since = {"tracer_advection_settings"}
+    template = _group_keys(f90nml.read(ROMS_ROOT / "src/namelist.nml"))
+    assert _group_keys(new) == {g: k for g, k in template.items() if g not in added_since}
     assert f90nml.read(out)["ts_output_settings"]["wrt_temp"] is False
 
 
