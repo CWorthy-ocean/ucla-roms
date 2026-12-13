@@ -297,8 +297,8 @@ contains
     real(kind=8) blk_Rgas,blk_ZW,blk_ZT,blk_ZQ,blk_beta,blk_Cpa,blk_Zabl
     parameter (blk_Rgas=287.1_8)
     parameter (blk_ZW=10.0_8)  ! The height at which the atm. Wind is taken
-    parameter (blk_ZT=10.0_8)  ! The height at which the atm. Temp is taken
-    parameter (blk_ZQ=10.0_8)  ! The height at which the atm. Humi.is taken
+    parameter (blk_ZT=2.0_8)   ! The height at which the atm. Temp is taken (ERA5 t2m)
+    parameter (blk_ZQ=2.0_8)   ! The height at which the atm. Humi.is taken (ERA5 2 m)
     parameter (blk_Zabl=600.0_8)
     parameter (blk_beta=1.2_8)
     parameter (blk_Cpa=1004.67_8)
