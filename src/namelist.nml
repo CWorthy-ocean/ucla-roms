@@ -217,7 +217,8 @@ uv_cor = .true.                 ! T: Coriolis force in the momentum equations
 ! *_horizontal: 'u3' third-order upstream (default);
 !   'hsimt' (Wu and Zhu 2010): third order, monotone (TVD), horizontal and vertical;
 !   'mpdata' (Smolarkiewicz): positive definite, horizontal and vertical, the most
-!   diffusive and expensive option.
+!   diffusive and expensive option; bgc_horizontal only, as it needs non-negative
+!   fields and temperature in degC can be below zero.
 ! *_vertical (with 'u3' only): 'default' = 'u3', or 'spline' with parabolic_splines;
 !   'u3' C4 predictor, U3 corrector; 'c4' C4 in both steps (no upwind diffusion);
 !   'spline' parabolic splines. 'u3' or 'c4' with parabolic_splines stops the run.
@@ -227,7 +228,7 @@ uv_cor = .true.                 ! T: Coriolis force in the momentum equations
 ! hsimt, mpdata and bgc_posdef_limit add work per step, and stop the run at start
 ! with adv_isoneutral, diag_trc or do_upscale.
 !-------------------------
-ts_horizontal = 'u3'            ! Temperature and salinity: 'u3', 'hsimt' or 'mpdata'
+ts_horizontal = 'u3'            ! Temperature and salinity: 'u3' or 'hsimt'
 ts_vertical = 'default'         ! 'default', 'u3', 'c4' or 'spline'
 bgc_horizontal = 'u3'           ! BGC and passive tracers: 'u3', 'hsimt' or 'mpdata'
 bgc_vertical = 'default'        ! 'default', 'u3', 'c4' or 'spline'

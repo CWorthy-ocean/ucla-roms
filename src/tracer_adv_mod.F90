@@ -118,7 +118,9 @@ module tracer_adv_mod
   character(len=15) :: module_name = "tracer_adv_mod"
 
   ! Namelist TRACER_ADVECTION_SETTINGS (any case).
-  ! *_horizontal: 'u3' (default), 'hsimt' or 'mpdata'.
+  ! *_horizontal: 'u3' (default), 'hsimt' or 'mpdata'; 'mpdata' for bgc only,
+  !               as MPDATA needs non-negative fields and temperature in degC
+  !               can be below zero.
   ! *_vertical:   'default' (U3, or splines with parabolic_splines in
   !               NUMERICS_SETTINGS), 'u3', 'c4' or 'spline'; only 'default'
   !               with hsimt or mpdata, which advect vertically themselves.
@@ -358,11 +360,13 @@ contains
       ! One block's two keys into its scheme and vscheme codes
       character(len=*), intent(in)  :: block, hkey, vkey
       integer(kind=4),  intent(out) :: hcode, vcode
-      character(len=:), allocatable :: h, v, ctx
+      character(len=:), allocatable :: h, v, ctx, allowed
 
       h = trim(adjustl(lowcase(hkey)))
       v = trim(adjustl(lowcase(vkey)))
       ctx = module_name//"/"//sr_name
+      allowed = "'u3', 'hsimt', 'mpdata'"
+      if (block == 'ts') allowed = "'u3', 'hsimt'"
       hcode = SCHEME_DEFAULT
       vcode = VSCHEME_U3
       if (parabolic_splines) vcode = VSCHEME_SPLINE
@@ -372,10 +376,19 @@ contains
       case ('hsimt')
         hcode = SCHEME_HSIMT
       case ('mpdata')
+        if (block == 'ts') then
+          ! MPDATA gives a face an antidiffusive velocity only where the field is
+          ! positive on both sides, so it falls back to first-order upwind where
+          ! temperature is at or below 0 degC
+          call error_log%raise_global(context=ctx, info="TRACER_ADVECTION_SETTINGS: "//&
+          &"ts_horizontal = 'mpdata' is not supported: MPDATA is for non-negative fields "//&
+          &"and falls back to first-order upwind where a field is zero or negative, as "//&
+          &"temperature in degC can be; use 'u3' or 'hsimt' ('mpdata' is for bgc_horizontal)")
+        endif
         hcode = SCHEME_MPDATA
       case default
         call error_log%raise_global(context=ctx, info="TRACER_ADVECTION_SETTINGS: "//&
-        &block//"_horizontal = '"//trim(hkey)//"' is not one of 'u3', 'hsimt', 'mpdata'")
+        &block//"_horizontal = '"//trim(hkey)//"' is not one of "//allowed)
       end select
 
       select case (v)
