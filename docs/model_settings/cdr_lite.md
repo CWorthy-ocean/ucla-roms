@@ -71,7 +71,7 @@ frcfiles =
 cdr_source = .true.
 cdr_file = 'cdr_release.nc'
 cdr_ncdr_parm = 1
-cdr_forcing_parameterized = .true.
+cdr_forcing_type = 'parameterized'
 /
 
 &CDR_LITE_OUTPUT_SETTINGS
