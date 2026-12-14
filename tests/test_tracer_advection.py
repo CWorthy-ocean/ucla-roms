@@ -214,7 +214,11 @@ def _front_ini(input_dir: Path, out: Path) -> Path:
     for rank in range(4):
         with xr.open_dataset(input_dir / f"{name}.{rank}.nc", decode_cf=False) as ds:
             ds = ds.load()
-        ds["passive_tracer1"] = xr.where(ds["temp"] > threshold, 1.0, 0.0).astype("f8")
+        # A plain array, not xr.where's DataArray: assigning that replaces the dataset's
+        # coordinates with copies that carry no attributes (xarray 2026.12), and ROMS then
+        # stops at an ocean_time without units.
+        front = np.where(ds["temp"].values > threshold, 1.0, 0.0)
+        ds["passive_tracer1"] = (ds["temp"].dims, front)
         ds.to_netcdf(out / f"ini_front.{rank}.nc", format="NETCDF3_64BIT")
     return out / "ini_front.nc"
 
@@ -373,8 +377,10 @@ STOPS = {
                        ["do not work with adv_isoneutral"]),
     "diag_trc": ({"bgc_horizontal": "hsimt"}, {"DIAGNOSTICS_SETTINGS": {"diag_trc": True}},
                  ["do not work with adv_isoneutral"]),
-    "do_upscale": ({"ts_horizontal": "mpdata"}, {"UPSCALE_SETTINGS": {"do_upscale": True}},
+    "do_upscale": ({"bgc_horizontal": "mpdata"}, {"UPSCALE_SETTINGS": {"do_upscale": True}},
                    ["do not work with adv_isoneutral"]),
+    "ts_mpdata": ({"ts_horizontal": "mpdata"}, {},
+                  ["ts_horizontal = 'mpdata'", "bgc_horizontal"]),
     "report_without_limiter": ({"posdef_report": True}, {},
                                ["posdef_report and posdef_output_3d need bgc_posdef_limit"]),
     "output_unknown_tracer": ({"bgc_posdef_limit": True, "posdef_output_3d": True,
