@@ -1,6 +1,10 @@
 Release notes
 #############
 
+.. include:: releases/0.17.1.rst
+
+.. include:: releases/0.17.0.rst
+
 .. include:: releases/0.16.0.rst
 
 .. include:: releases/0.15.0.rst

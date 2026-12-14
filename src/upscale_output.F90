@@ -48,11 +48,11 @@ module upscale_output
 #endif
   logical :: marbl_add = .false.   ! write ALK/DIC additionality (the run has the MARBL tracers)
 
-  integer(kind=4), public :: nrpf_uscl = 48                  ! number of records per output file
-  real(kind=8), public    :: output_period_uscl = 100         ! output period in seconds
+  integer(kind=4), public :: nrpf_upscale = 48                  ! number of records per output file
+  real(kind=8), public    :: output_period_upscale = 100         ! output period in seconds
 
   logical, public :: do_upscale = .false.
-  namelist /UPSCALE_SETTINGS/ nrpf_uscl, output_period_uscl, do_upscale
+  namelist /UPSCALE_SETTINGS/ nrpf_upscale, output_period_upscale, do_upscale
   integer(kind=4) :: uscl_prec = nf90_double  ! Precision of output variables (nf90_float/nf90_double)
   character(len=15) :: module_name = "upscale_output"
   integer(kind=4)                        :: record_uscl=0   ! record number in file
@@ -162,7 +162,7 @@ contains
       &)
     end if
     close(namelist_unit)
-    record_uscl = nrpf_uscl  ! the first window opens a new file
+    record_uscl = nrpf_upscale  ! the first window opens a new file
     if (.not. do_upscale) return
 
     marbl_run = use_marbl
@@ -566,14 +566,14 @@ contains
   subroutine wrt_upscale ![
     ! Called once per step from step3d_t, where time is the start of the step:
     ! add the step's boundary fluxes to the current window, and write the
-    ! window once it spans output_period_uscl.
+    ! window once it spans output_period_upscale.
     implicit none
 
     if (navg == 0) then
       avg_begin_time = time
       ! A file is opened at the start of its first window, so its name is the
       ! start of the period it covers
-      if (record_uscl == nrpf_uscl) then
+      if (record_uscl == nrpf_upscale) then
         call create_upscale_file(fname_uscl)
         record_uscl = 0
         coords_written = .false.
@@ -583,7 +583,7 @@ contains
     call calc_average
     otime = otime + dt
 
-    if (otime>=output_period_uscl) call wrt_upscale_record(time+dt)
+    if (otime>=output_period_upscale) call wrt_upscale_record(time+dt)
 
   end subroutine wrt_upscale  !]
 !----------------------------------------------------------------------

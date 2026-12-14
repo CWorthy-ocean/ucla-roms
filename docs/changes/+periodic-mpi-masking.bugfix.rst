@@ -1,1 +1,0 @@
-ROMS stops at start-up when ``ew_periodic`` or ``ns_periodic`` is combined with ``mpi_masking = .true.``. The tiling of ``mpi_masking`` does not wrap its neighbor ranks, so the periodic seam was never exchanged, and nothing said so.

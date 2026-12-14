@@ -31,7 +31,7 @@ subroutine set_forces
   &isalt, salinity,&
   &ieast, iwest, jnorth, jsouth, nsub_e, nsub_x, itemp, cdr_lite_on
   use flux_frc, only: set_flux_frc
-  use surf_flux, only: set_surf_field_corr, set_carbonate_sensitivity, sflx_corr, qcorrection, cflx_corr
+  use surf_flux, only: set_surf_field_corr, set_carbonate_sensitivity, restore_sss, restore_sst, restore_dic_alk
   use tracers, only: set_surf_tracer_flx, iTandS
   use river_frc, only:  set_river_frc, river_source
   use pipe_frc, only: set_pipe_frc, pipe_source
@@ -74,7 +74,7 @@ subroutine set_forces
 
 
 
-  if (qcorrection .or. sflx_corr .or. cflx_corr) call set_surf_field_corr
+  if (restore_sst .or. restore_sss .or. restore_dic_alk) call set_surf_field_corr
   if (cdr_lite_on) call set_carbonate_sensitivity
   if (bulk_frc_on) then
     call set_bulk_frc(istr,iend,jstr,jend)

@@ -33,7 +33,7 @@ module river_frc
   private
 
   integer(kind=4), public  :: nriv = 0
-  logical, public  :: river_source, river_analytical
+  logical, public  :: river_source = .false., river_analytical = .false.
   namelist /RIVER_FRC_SETTINGS/ nriv, river_source, river_analytical
   ! realistic rivers only: enter netcdf variable name and time name
   type (ncforce) :: nc_rvol = ncforce(&
@@ -185,19 +185,21 @@ contains
 !     ----------------------------------------------------------------------
 
   subroutine read_nml_river
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 !     Read the "RIVER_FRC_SETTINGS" section of the namelist file
 
     integer(kind=4) ::  namelist_unit, ios
     character(len=15) :: sr_name = "read_nml_river"
+    character(len=512) :: msg = ""
     ! Read namelist
     call open_namelist_file(namelist_unit)
     rewind(namelist_unit)
-    read (unit=namelist_unit, nml=RIVER_FRC_SETTINGS, iostat=ios)
-    if (ios /= 0) then
+    read (unit=namelist_unit, nml=RIVER_FRC_SETTINGS, iostat=ios, iomsg=msg)
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context=module_name//"/"//sr_name,&
       &info=&
-      &"could not read RIVER_FRC_SETTINGS section of namelist file"&
+      &"could not read RIVER_FRC_SETTINGS section of namelist file: "//trim(msg)&
       &)
     end if
     close(namelist_unit)

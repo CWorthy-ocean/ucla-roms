@@ -13,7 +13,8 @@ module bulk_frc
 #endif
   use instant_output, only: wrt_instant
   use flux_frc, only: interp_flux_frc   ! merged into SURF_FRC_SETTINGS (owned by flux_frc)
-  use surf_flux, only: sflx_corr, qcorrection, cflx_corr, surf_frc_type, bulk_frc_on, flux_frc_on  ! (owned by surf_flux)
+  use surf_flux, only: restore_sss, restore_sst, restore_dic_alk  ! (owned by surf_flux)
+  use surf_flux, only: surf_frc_type, bulk_frc_on, flux_frc_on
   use open_boundary_mod, only: ew_periodic, ns_periodic
   implicit none
 
@@ -48,11 +49,10 @@ module bulk_frc
 
 
   real(kind=8),public,allocatable,dimension(:,:) :: wspd_used  ! wind speed at rho point (also used in BGC routines)
-  logical, public :: interp_bulk_frc, check_bulk_frc_units
-  ! The tracers of the DIC and ALK restoring (cflx_corr), set by find_cflx_tracers
+  logical, public :: interp_bulk_frc = .false., check_bulk_frc_units = .false.
+  ! The tracers of the DIC and ALK restoring (restore_dic_alk), set by find_cflx_tracers
   integer(kind=4) :: itrc_dic=0, itrc_dic_alt=0, itrc_alk=0, itrc_alk_alt=0
-  namelist /SURF_FRC_SETTINGS/ surf_frc_type, interp_bulk_frc, check_bulk_frc_units, interp_flux_frc,&
-  &sflx_corr, qcorrection, cflx_corr
+  namelist /SURF_FRC_SETTINGS/ surf_frc_type, interp_bulk_frc, check_bulk_frc_units, interp_flux_frc
 
   public init_arrays_bulk_frc
   public set_bulk_frc
@@ -63,6 +63,7 @@ contains
   subroutine read_nml_surf_frc
     use error_handling_mod, only: error_log
     use namelist_open_mod, only: open_namelist_file
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 !     Read the "SURF_FRC_SETTINGS" section of the namelist file
     integer(kind=4) ::  namelist_unit, ios
     character(len=20) :: sr_name = "read_nml_surf_frc"
@@ -72,7 +73,11 @@ contains
     call open_namelist_file(namelist_unit)
     read (unit=namelist_unit, nml=SURF_FRC_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
+    if (ios == iostat_end) then
+      ! Optional group: without it there is no surface forcing (surf_frc_type's default
+      ! 'bulk' applies to a group that is present but leaves the key out).
+      surf_frc_type = 'none'
+    else if (ios /= 0) then
       call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info='could not read SURF_FRC_SETTINGS'&
@@ -81,7 +86,7 @@ contains
       &)
     end if
     close(namelist_unit)
-    if (ios /= 0) return
+    if (ios /= 0 .and. ios /= iostat_end) return
 
     bulk_frc_on = surf_frc_type == 'bulk'
     flux_frc_on = surf_frc_type == 'flux'
@@ -95,7 +100,7 @@ contains
   end subroutine read_nml_surf_frc
 
   subroutine find_cflx_tracers
-!     The tracer numbers of DIC, DIC_ALT_CO2, ALK and ALK_ALT_CO2, for cflx_corr
+!     The tracer numbers of DIC, DIC_ALT_CO2, ALK and ALK_ALT_CO2, for restore_dic_alk
     use tracers, only: itands, t_vname
     use param, only: nt
     implicit none
@@ -115,7 +120,7 @@ contains
     enddo
     if (min(itrc_dic, itrc_dic_alt, itrc_alk, itrc_alk_alt) == 0) then
       call error_log%raise_global(context=module_name//'/find_cflx_tracers',&
-      &info='SURF_FRC_SETTINGS cflx_corr = .true. needs the MARBL tracers DIC, DIC_ALT_CO2,'&
+      &info='SURFACE_RESTORING_SETTINGS restore_dic_alk = .true. needs the MARBL tracers DIC, DIC_ALT_CO2,'&
       &//' ALK and ALK_ALT_CO2, which this run does not have.')
       call error_log%abort_check()
     end if
@@ -124,7 +129,7 @@ contains
 
   subroutine init_arrays_bulk_frc  ![
     implicit none
-    if (cflx_corr) call find_cflx_tracers
+    if (restore_dic_alk) call find_cflx_tracers
     allocate(  tair(GLOBAL_2D_ARRAY) ); tair = 0
     allocate(     Q(GLOBAL_2D_ARRAY) ); Q = 0
     allocate( prate(GLOBAL_2D_ARRAY) ); prate = 0
@@ -796,7 +801,7 @@ contains
 ! Flux correction to surface net heat flux.
 !---------------------------------------------------------------
 !
-        if (qcorrection) then
+        if (restore_sst) then
           stflx(i,j,itemp)=stflx(i,j,itemp) -dSSTdt*(&
           &t(i,j,nz,nrhs,itemp) - sst(i,j)  )&
           &*rmask(i,j)
@@ -810,7 +815,7 @@ contains
 !--------------------------------------------------------------
 ! Flux corrections to surface net heat flux and salt flux.
 !--------------------------------------------------------------
-        if (sflx_corr) then
+        if (restore_sss) then
           stflx(i,j,isalt)= -dSSSdt*(&
           &t(i,j,nz,nrhs,isalt)-sss(i,j))&
           &*rmask(i,j)
@@ -821,7 +826,7 @@ contains
 !--------------------------------------------------------------
 ! Flux correction to surface Alk/DIC
 !--------------------------------------------------------------
-        if (cflx_corr) then
+        if (restore_dic_alk) then
           ! both tracers of a pair restore with the _ALT_CO2 tracer's value
           stflx(i,j,itrc_dic_alt)= -dCdt*(&
           &t(i,j,nz,nrhs,itrc_dic_alt) - sDIC(i,j)  )&
@@ -846,7 +851,7 @@ contains
 !---------------------------------------------------------------
         if( t(i,j,nz,nrhs,itemp) .le. -1.8_8 ) then
           stflx(i,j,itemp)=0._8
-          if (qcorrection .and. wrt_rstflx) shflx_rst(i,j)=0._8  ! the correction actually applied
+          if (restore_sst .and. wrt_rstflx) shflx_rst(i,j)=0._8  ! the correction actually applied
           if (lmd_kpp) srflx(i,j)=0._8   ! the shortwave KPP spreads below the surface
         endif
 

@@ -19,8 +19,8 @@ USER_LDFLAGS ?=
 #   MARBL : compile and link the MARBL biogeochemistry library (MARBL_ROOT);
 #           the namelist key use_marbl then switches it on at run time
 #   PIO   : read and write joined NetCDF files with the ParallelIO library
-#           (PIO_ROOT, PNETCDFHOME); the namelist key parallel_io must then be
-#           .true. (its default), and .false. without PIO
+#           (PIO_ROOT, PNETCDFHOME); the namelist cannot change this: a build
+#           without PIO reads and writes one file per rank
 MARBL ?= no
 PIO ?= no
 ##############################

@@ -103,8 +103,8 @@ def _run_upscaling(conf, input_dir, release, run_dir, period, nrpf) -> dict:
     nml["CDR_FRC_SETTINGS"]["cdr_file"] = str(release)
     nml["UPSCALE_SETTINGS"].update({
         "do_upscale": True,
-        "output_period_uscl": period,
-        "nrpf_uscl": nrpf,
+        "output_period_upscale": period,
+        "nrpf_upscale": nrpf,
     })
     conf.run(nml, cwd=run_dir)
 
@@ -284,7 +284,7 @@ class TestUsclToCdr:
         nml = _cdr_base_nml(input_dir)
         nml["CDR_FRC_SETTINGS"].update({
             "cdr_source": True,
-            "cdr_forcing_depth_profiles": True,
+            "cdr_forcing_type": "depth_profiles",
             "cdr_file": str(cdr_file),
             "cdr_relocate_to_wet_pts": True,
             "cdr_nz_chd": 10,
@@ -337,7 +337,7 @@ class TestUsclCdrLite:
             "output_period_cdr_lite": 40, "nrpf_cdr_lite": 100, "wrt_gas_exchange": False,
         })
         nml["UPSCALE_SETTINGS"].update({
-            "do_upscale": True, "output_period_uscl": 40, "nrpf_uscl": 100,
+            "do_upscale": True, "output_period_upscale": 40, "nrpf_upscale": 100,
         })
         conf.run(nml, cwd=run_dir)
         return run_dir

@@ -13,9 +13,9 @@ module roms_read_write
   &nf90_inq_varid, nf90_get_att, nf90_close, nf90_create,&
   &nf90_put_att, nf90_inquire_variable, nf90_inquire_dimension,&
   &nf90_get_var, nf90_clobber, nf90_64bit_data, nf90_max_name, nf90_inquire
-  use scalars, only: time, dt, sec2day, tdays, akt_bak, akv_bak
+  use scalars, only: time, dt, sec2day, tdays, akt_bak, akv_bak, reference_date
   use nc_read_write, only: nccreate, ncread
-  use open_boundary_mod, only: ubind_used
+  use open_boundary_mod, only: ubind_used, ubind
   use dimensions, only:&
   &bf, nx, ny, gnx, gny, i0, i1, j0, j1,&
   &eta_rho, xi_rho, xi_u, eta_v,&
@@ -33,7 +33,7 @@ module roms_read_write
   use pio, only : PIO_closefile
 #endif
   use error_handling_mod, only: error_log ! Note, abort_check should be called by caller of set_frc_data
-  use instant_output, only: wrt_instant, instant_root_name, instant_reference_date
+  use instant_output, only: wrt_instant, instant_root_name
   implicit none
   character(len=15) :: module_name="roms_read_write"
 
@@ -43,7 +43,6 @@ module roms_read_write
   ! Time is in seconds relative to a reference date
 
   ! ---- user input begins
-  integer(kind=4),dimension(3) :: reference_date = (/2000,1,1/)  ! year, month, day
   integer(kind=4),parameter :: dt_format = 0
   integer(kind=4) :: cbf = 5  ! buffer size for coarse data array
   character(len=7),public :: frc_time
@@ -105,7 +104,7 @@ module roms_read_write
   end type ncforce3d
 
   integer(kind=4), target :: test_var
-  character(len=max_name_size), public  :: output_root_name
+  character(len=max_name_size), public  :: output_root_name = "roms"
   ! Most characters an output file name adds to its root name: the longest
   ! suffix ('_bgc_dia_avg', 12), the date (15), the rank (6) and '.nc' (3).
   ! Raise it if a longer suffix is added.
@@ -284,7 +283,6 @@ module roms_read_write
   namelist /SIMULATION_NAME_SETTINGS/ output_root_name, title
   namelist /INITIAL_CONDITIONS/ inifile, ana_initial
   namelist /FORCING_FILES/ frcfiles
-  namelist /REFERENCE_DATE_SETTINGS/ reference_date
 
   ! barotropic scheme of the run (namelist IMPLICIT_FS) for the global attributes of the output files; set
   ! by read_nml_implicit_fs through set_fs_global_atts (implicit_fs_mod uses this module, so it cannot be
@@ -329,7 +327,7 @@ contains
     use insert_node_mod, only: insert_node
     use param, only: mynode, nsize
     use error_handling_mod, only: error_log
-    use namelist_open_mod, only: open_namelist_file, check_nml_string
+    use namelist_open_mod, only: open_namelist_file, check_nml_string, check_required_nml
     use utils_mod, only: lenstr
     integer(kind=4) ::  namelist_unit, ios, lstr, testunit, nlisted
     logical :: fits
@@ -343,14 +341,7 @@ contains
 !     Read the "SIMULATION_NAME_SETTINGS", "INITIAL_CONDITIONS" section of the namelist file
     read (unit=namelist_unit, nml=SIMULATION_NAME_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
-      call error_log%raise_global(&
-      &context = module_name//'/'//sr_name,&
-      &info='could not read SIMULATION_NAME_SETTINGS'&
-      &//' section of namelist file: '&
-      &//trim(msg)&
-      &)
-    end if
+    call check_required_nml(ios, msg, 'SIMULATION_NAME_SETTINGS', module_name//'/'//sr_name)
 !     Every output file name is output_root_name plus up to max_fname_tail
 !     characters, and has to fit in max_name_size
     if (len_trim(output_root_name) > max_name_size - max_fname_tail) then
@@ -363,21 +354,8 @@ contains
       &context = module_name//'/'//sr_name,&
       &info=error_info)
     end if
-!     Read in `reference_date` from the "REFERENCE_DATE_SETTINGS" section of the namelist file
-    ! Optional group: if it is absent (end of file) keep the default
-    rewind(namelist_unit)
-    read(unit=namelist_unit, nml=REFERENCE_DATE_SETTINGS, iostat=ios, iomsg=msg)
-    if (ios /= 0 .and. .not. is_iostat_end(ios)) then
-      call error_log%raise_global(&
-      &context = module_name//'/'//sr_name,&
-      &info='could not read REFERENCE_DATE_SETTINGS'&
-      &//' section of namelist file: '&
-      &//trim(msg)&
-      &)
-    end if
     output_root_name=trim(output_root_name)
     instant_root_name = output_root_name
-    instant_reference_date = reference_date
     mpi_master_only write(*,'(/1x,A)') trim(title)
 !==========================================================================================
     rewind(namelist_unit)
@@ -386,14 +364,7 @@ contains
     ! a file named here is read over the analytical state (main.F90), e.g. to
     ! restart an analytical case.
 
-    if (ios /= 0) then
-      call error_log%raise_global(&
-      &context = module_name//'/'//sr_name,&
-      &info='could not read INITIAL_CONDITIONS'&
-      &//' section of namelist file: '&
-      &//trim(msg)&
-      &)
-    end if
+    call check_required_nml(ios, msg, 'INITIAL_CONDITIONS', module_name//'/'//sr_name)
     call check_nml_string(inifile, 'INITIAL_CONDITIONS inifile',&
     &module_name//'/'//sr_name, fits)
     if (.not. fits) return
@@ -440,7 +411,8 @@ contains
     rewind(namelist_unit)
     read (unit=namelist_unit, nml=FORCING_FILES, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
+    ! Optional group: without it there are no forcing files
+    if (ios /= 0 .and. .not. is_iostat_end(ios)) then
       write(error_info,'(A,I0,2A)') 'could not read FORCING_FILES section '//&
       &'of namelist file (frcfiles holds at most ', max_frc_files,&
       &' files): ', trim(msg)
@@ -2840,8 +2812,7 @@ contains
   subroutine put_global_atts (ncid, ierr)  ![
 
     use scalars, only:&
-    &ubind,&
-    &use_boundary_sponge, v_sponge, v_sponge_trc,&
+    &sponge_on, v_sponge, v_sponge_trc,&
     &dtfast, gamma2, ndtfast, ntimes, rdrg, rdrg2,&
     &rho0, tnu2, visc2, zob, lmd_mixing
     use scoord, only:&
@@ -2970,7 +2941,7 @@ contains
       ierr=nf90_put_att (ncid, nf90_global, 'ubind_units', 'm/s')
     endif
 
-    if (use_boundary_sponge) then
+    if (sponge_on) then
       ierr=nf90_put_att(ncid, nf90_global, 'v_sponge', v_sponge)   ! Maximum viscosity in sponge layer
       ierr=nf90_put_att (ncid, nf90_global, 'v_sponge_units','m^2/s')
       ierr=nf90_put_att(ncid, nf90_global, 'v_sponge_trc', v_sponge_trc) ! Maximum tracer diffusivity in sponge layer

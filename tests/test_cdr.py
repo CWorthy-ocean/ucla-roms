@@ -53,7 +53,7 @@ def _cdr_parm_nml(input_dir) -> dict:
     nml = _cdr_base_nml(input_dir)
     nml["CDR_FRC_SETTINGS"].update({
         "cdr_source": True,
-        "cdr_forcing_parameterized": True,
+        "cdr_forcing_type": "parameterized",
         "cdr_relocate_to_wet_pts": True,
         "cdr_file": str(input_dir / "cdr_forcing_parm.nc"),
     })
@@ -105,7 +105,7 @@ class TestCdr:
         nml["FORCING_FILES"]["frcfiles"] += [str(input_dir / "cdr_forcing_3d.nc")]
         nml["CDR_FRC_SETTINGS"].update({
             "cdr_source": True,
-            "cdr_forcing_3d": True,
+            "cdr_forcing_type": "3d",
             "cdr_relocate_to_wet_pts": True,
         })
         cdr_conf.run(nml, cwd=tmp_path)
@@ -121,7 +121,7 @@ class TestCdr:
         nml["BGC_SETTINGS"]["output_period_bgc_his"] = 200
         nml["CDR_FRC_SETTINGS"].update({
             "cdr_source": True,
-            "cdr_forcing_depth_profiles": True,
+            "cdr_forcing_type": "depth_profiles",
             "cdr_file": str(input_dir / "cdr_forcing_dp.nc"),
             "cdr_relocate_to_wet_pts": True,
             "cdr_nz_chd": 10,
@@ -138,7 +138,7 @@ class TestCdr:
         nml = copy.deepcopy(base_nml)
         nml["CDR_FRC_SETTINGS"].update({
             "cdr_source": True,
-            "cdr_forcing_parameterized": True,
+            "cdr_forcing_type": "parameterized",
             "cdr_relocate_to_wet_pts": True,
             "cdr_file": str(input_dir / "cdr_forcing_parm.nc"),
         })
@@ -262,8 +262,8 @@ class TestCdr:
         nml = _restart_nml(input_dir, marbl_timestep)
         nml["BGC_SETTINGS"].update({
             "wrt_bgc_dia_avg": True,
-            "output_period_bgc_avg_dia": 200,
-            "nrpf_bgc_avg_dia": 2,
+            "output_period_bgc_dia_avg": 200,
+            "nrpf_bgc_dia_avg": 2,
         })
         whole, restarted = _run_with_restart(tmp_path, cdr_conf, nml)
 
@@ -276,7 +276,7 @@ class TestCdr:
     @pytest.mark.parametrize("group, key, extra", [
         ("CDR_OUTPUT_SETTINGS", "output_period_cdr",
          {"do_cdr_output": True, "wrt_cdr_avg": True, "cdr_monthly_averages": False}),
-        ("BGC_SETTINGS", "output_period_bgc_avg_dia", {"wrt_bgc_dia_avg": True}),
+        ("BGC_SETTINGS", "output_period_bgc_dia_avg", {"wrt_bgc_dia_avg": True}),
     ], ids=["cdr", "bgc_dia_avg"])
     def test_avg_period_must_end_on_marbl_step(
         self, tmp_path, cdr_conf, input_dir, group, key, extra
@@ -294,13 +294,14 @@ class TestCdr:
         ], label=key)
 
     def test_rstflx_needs_a_restoring_term(self, tmp_path, cdr_conf, input_dir):
-        """``wrt_rstflx`` with no restoring term switched on (none of qcorrection,
-        sflx_corr, cflx_corr) stops ROMS at startup instead of writing nothing."""
+        """``wrt_rstflx`` with no restoring term switched on (none of restore_sst,
+        restore_sss, restore_dic_alk) stops ROMS at startup instead of writing nothing."""
         nml = _cdr_parm_nml(input_dir)
         nml["SURF_FLX_OUTPUT_SETTINGS"].update({"wrt_stflx": True, "wrt_rstflx": True})
         assert_run_rejected(cdr_conf, nml, tmp_path, [
             "SURF_FLX_OUTPUT_SETTINGS wrt_rstflx = .true. needs at least one restoring "
-            "term switched on (qcorrection, sflx_corr or cflx_corr in SURF_FRC_SETTINGS). "
+            "term switched on (restore_sst, restore_sss or restore_dic_alk in "
+            "SURFACE_RESTORING_SETTINGS). "
             "Set it to .false. otherwise.",
         ], label="wrt_rstflx")
 
@@ -333,7 +334,7 @@ class TestCdr:
         assert "DIC" in compared
         compared = _check_restarted_averages(whole, restarted, "avg")
         assert {"temp", "u", "avg_begin_time"} <= set(compared)
-        # _bgc_dia (nrpf_bgc_his_dia 2) at 0, 200, ..., 800 s; restart at 400 s
+        # _bgc_dia (nrpf_bgc_dia_his 2) at 0, 200, ..., 800 s; restart at 400 s
         assert _records_per_file(whole, "bgc_dia") == [2, 2, 1]
         assert _records_per_file(restarted, "bgc_dia") == [2, 1]
 
@@ -412,8 +413,8 @@ def _restart_nml(input_dir, marbl_timestep) -> dict:
     nml["BGC_SETTINGS"].update({
         "nrpf_bgc_his": 1,
         "wrt_bgc_dia_his": True,
-        "output_period_bgc_his_dia": 200,
-        "nrpf_bgc_his_dia": 2,
+        "output_period_bgc_dia_his": 200,
+        "nrpf_bgc_dia_his": 2,
     })
     return nml
 
@@ -563,7 +564,7 @@ def _cdr_lite_parm_nml(input_dir) -> dict:
     nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "bulk"
     nml["CDR_FRC_SETTINGS"].update({
         "cdr_source": True,
-        "cdr_forcing_parameterized": True,
+        "cdr_forcing_type": "parameterized",
         "cdr_relocate_to_wet_pts": True,
         "cdr_ncdr_parm": 1,
         "cdr_file": str(input_dir / "cdr_forcing_parm_cdr_lite.nc"),
@@ -925,7 +926,7 @@ class TestCdrLite:
         nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "bulk"
         nml["CDR_FRC_SETTINGS"].update({
             "cdr_source": True,
-            "cdr_forcing_depth_profiles": True,
+            "cdr_forcing_type": "depth_profiles",
             "cdr_relocate_to_wet_pts": True,
             "cdr_nz_chd": 0,
             "cdr_file": str(cdr_file),

@@ -1,5 +1,0 @@
-``cppdefs.opt`` is removed (see Upgrading): ``Tools-Roms/convert_cppdefs.py`` turns a case's ``cppdefs.opt`` into the namelist settings that reproduce its build.
-- ``make`` in a case directory stops when the directory still has a ``cppdefs.opt``, naming the converter, so a leftover file is never silently ignored.
-- ``make`` also stops when the case's own ``*.h``, ``*.F`` or ``*.F90`` files use a former key in a preprocessor line (for example ``#ifdef MASKING``), include ``cppdefs.opt``, or the case's own ``Makedefs.inc`` passes one with ``-D`` (or still reads ``cppdefs.opt``, as one copied from an older ROMS does): the key is never defined now, so the code it guards would silently drop out. ROMS no longer defines ``MASKING`` for such files; remove the ``#ifdef MASKING`` and ``#endif`` lines and keep the code between them.
-- ``ci/compile_only.sh`` takes the build options ``MARBL`` and ``PARALLEL_IO`` only.
-- ``NEUMANN_UV`` is retired: its Neumann surface and bottom conditions for the spline vertical advection of ``u`` and ``v`` were never in the template ``cppdefs.opt``, and nothing defined the key. Results are unchanged.

@@ -12,11 +12,11 @@ module precheck
   &wrt_bgc_his, wrt_bgc_avg, wrt_bgc_dia_his, wrt_bgc_dia_avg,&
   &output_period_bgc_his, nrpf_bgc_his,&
   &output_period_bgc_avg, nrpf_bgc_avg,&
-  &output_period_bgc_his_dia, nrpf_bgc_his_dia,&
-  &output_period_bgc_avg_dia, nrpf_bgc_avg_dia
+  &output_period_bgc_dia_his, nrpf_bgc_dia_his,&
+  &output_period_bgc_dia_avg, nrpf_bgc_dia_avg
 #endif
   use basic_output, only:&
-  &output_period_rst, wrt_file_rst,&
+  &output_period_rst, wrt_file_rst, monthly_restarts,&
   &output_period_his, nrpf_his, wrt_file_his,&
   &output_period_avg, nrpf_avg, wrt_file_avg
   use frc_output, only: wrt_frc, output_period_frc, nrpf_frc
@@ -47,7 +47,7 @@ module precheck
   &do_cdr_gas_exch_output, output_period_cdr_gas, nrpf_cdr_gas
 #endif
   use upscale_output, only:&
-  &do_upscale, output_period_uscl, nrpf_uscl
+  &do_upscale, output_period_upscale, nrpf_upscale
   use param, only: use_marbl
 
   implicit none
@@ -96,24 +96,24 @@ contains
     &output_period_cdr_gas, nrpf_cdr_gas, 'cdrgas')
 #endif
     call check_output_divides_rst(do_upscale,&
-    &output_period_uscl, nrpf_uscl, 'upscale')
+    &output_period_upscale, nrpf_upscale, 'upscale')
 #ifdef MARBL
-    ! MARBL's outputs (BGC_SETTINGS is read only with use_marbl; the CDR
-    ! outputs are off without it)
+    ! MARBL's outputs (BGC_SETTINGS is read in every build, but its outputs are
+    ! off without use_marbl, like the CDR outputs)
     if (use_marbl) then
       call check_output_divides_rst(wrt_bgc_his,&
       &output_period_bgc_his, nrpf_bgc_his, 'bgc_his')
       call check_output_divides_rst(wrt_bgc_avg,&
       &output_period_bgc_avg, nrpf_bgc_avg, 'bgc_avg')
       call check_output_divides_rst(wrt_bgc_dia_his,&
-      &output_period_bgc_his_dia, nrpf_bgc_his_dia, 'bgc_his_dia')
+      &output_period_bgc_dia_his, nrpf_bgc_dia_his, 'bgc_his_dia')
       call check_output_divides_rst(wrt_bgc_dia_avg,&
-      &output_period_bgc_avg_dia, nrpf_bgc_avg_dia, 'bgc_avg_dia')
+      &output_period_bgc_dia_avg, nrpf_bgc_dia_avg, 'bgc_avg_dia')
       call check_avg_ends_on_marbl_step(do_cdr_output .and. wrt_cdr_avg&
       &.and. .not. cdr_monthly_averages,&
       &output_period_cdr, 'output_period_cdr')
       call check_avg_ends_on_marbl_step(wrt_bgc_dia_avg,&
-      &output_period_bgc_avg_dia, 'output_period_bgc_avg_dia')
+      &output_period_bgc_dia_avg, 'output_period_bgc_dia_avg')
       call bgc_precheck
     end if
 #endif
@@ -124,7 +124,8 @@ contains
   subroutine check_output_divides_rst(write_enabled, rec_period,&
   &recs_per_file, label)
     ! nrpf * output_period must evenly divide output_period_rst when
-    ! both restarts and this output file are enabled.
+    ! both restarts and this output file are enabled. Monthly restarts
+    ! do not use output_period_rst.
     logical, intent(in) :: write_enabled
     real(kind=8), intent(in) :: rec_period
     integer(kind=4), intent(in) :: recs_per_file
@@ -134,7 +135,7 @@ contains
     character(len=1024) :: error_info
     real(kind=8) :: newfile_freq
 
-    if (.not. wrt_file_rst) return
+    if (.not. wrt_file_rst .or. monthly_restarts) return
     if (.not. write_enabled) return
 
     newfile_freq = real(recs_per_file, kind=8) * rec_period

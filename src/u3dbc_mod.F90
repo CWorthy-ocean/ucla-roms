@@ -16,7 +16,7 @@ contains
     use dimensions, only: inode, jnode
     use ocean_vars, only: u, v
     use scalars, only: dt, nz, nnew, nrhs, nstp, gamma2
-    use scalars, only: ubind
+    use open_boundary_mod, only: ubind
     use sponge_tune, only:&
     &ub_west, ub_east, ub_south,&
     &ub_north, apply_sponge_tune

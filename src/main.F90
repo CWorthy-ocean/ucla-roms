@@ -18,7 +18,7 @@ program main              ! Open MP version of ROMS driver
   use surf_flux, only: bulk_frc_on, flux_frc_on
   use param, only: use_marbl
 #ifdef MARBL
-  use bgc_shared_vars, only: interp_bgc_frc
+  use bgc_forces, only: interp_bgc_frc
 #endif
 #ifdef PARALLEL_IO
   use pio_roms, only: pio_initialize, pio_myRank, pio_ntasks
@@ -98,7 +98,7 @@ contains
   subroutine record_settings
     ! The settings that replaced the former cpp keys, in the order of their namelist
     ! groups, as in effect after the namelists were read (for example, the other LMD
-    ! settings are .false. without lmd_mixing): the line ROMS prints at start-up and
+    ! settings are .false. without vmix_scheme = 'lmd'): the line ROMS prints at start-up and
     ! writes as the global attribute "settings" of its output files (settings_record_mod)
     use settings_record_mod, only: add_setting, add_build_option
     use param, only: salinity, nt_cdr_oae, nt_cdr_dor
@@ -106,13 +106,13 @@ contains
     use roms_read_write, only: ana_initial
     use numerics_settings_mod, only: eos, uv_adv, uv_cor, adv_isoneutral,&
     &  upstream_ts_land_curv, parabolic_splines
-    use scalars, only: ana_vmix_on, lmd_mixing, lmd_kpp, lmd_bkpp, lmd_nonlocal,&
-    &  lmd_rimix, lmd_convec, use_boundary_sponge, sponge_profile, linear_drag
+    use scalars, only: vmix_scheme, lmd_kpp, lmd_bkpp, lmd_nonlocal,&
+    &  lmd_rimix, lmd_convec, sponge_profile, linear_drag
     use open_boundary_mod, only: ew_periodic, ns_periodic, obc_west, obc_east,&
     &  obc_south, obc_north, obc_m2_flather, obc_m2_specified, obc_m3_orlanski,&
     &  obc_t_orlanski, obc_rad_normal, obc_rad_npo, use_m3_boundary_data,&
     &  use_t_boundary_data
-    use surf_flux, only: surf_frc_type, sflx_corr, qcorrection, cflx_corr
+    use surf_flux, only: surf_frc_type, restore_sss, restore_sst, restore_dic_alk
     use sponge_tune, only: apply_sponge_tune
     use diagnostics, only: diag_uv, diag_trc
     use cdr_frc, only: cdr_source
@@ -148,22 +148,21 @@ contains
     call add_setting('spherical', spherical)
     call add_setting('curvgrid', curvgrid)
     call add_setting('ana_initial', ana_initial)                    ! INITIAL_CONDITIONS
-    call add_setting('eos', eos)                                    ! NUMERICS_SETTINGS
-    call add_setting('uv_adv', uv_adv)
+    call add_setting('eos', eos)                                    ! EOS_SETTINGS
+    call add_setting('uv_adv', uv_adv)                              ! NUMERICS_SETTINGS
     call add_setting('uv_cor', uv_cor)
     call add_setting('adv_isoneutral', adv_isoneutral)
     call add_setting('upstream_ts_land_curv', upstream_ts_land_curv)
     call add_setting('parabolic_splines', parabolic_splines)
-    call add_setting('ana_vmix', ana_vmix_on)                       ! VERTICAL_MIXING_SETTINGS
-    call add_setting('lmd_mixing', lmd_mixing)
+    call add_setting('vmix_scheme', vmix_scheme)                    ! VERTICAL_MIXING_SETTINGS
     call add_setting('lmd_kpp', lmd_kpp)
     call add_setting('lmd_bkpp', lmd_bkpp)
     call add_setting('lmd_nonlocal', lmd_nonlocal)
     call add_setting('lmd_rimix', lmd_rimix)
     call add_setting('lmd_convec', lmd_convec)
-    call add_setting('ew_periodic', ew_periodic)                    ! PERIODIC_SETTINGS
+    call add_setting('ew_periodic', ew_periodic)                    ! BOUNDARY_SETTINGS
     call add_setting('ns_periodic', ns_periodic)
-    call add_setting('obc_west', obc_west)                          ! OPEN_BOUNDARY_SETTINGS
+    call add_setting('obc_west', obc_west)
     call add_setting('obc_east', obc_east)
     call add_setting('obc_south', obc_south)
     call add_setting('obc_north', obc_north)
@@ -184,11 +183,10 @@ contains
     call add_setting('use_m3_boundary_data', use_m3_boundary_data)
     call add_setting('use_t_boundary_data', use_t_boundary_data)
     call add_setting('surf_frc_type', surf_frc_type)                ! SURF_FRC_SETTINGS
-    call add_setting('sflx_corr', sflx_corr)
-    call add_setting('qcorrection', qcorrection)
-    call add_setting('cflx_corr', cflx_corr)
-    call add_setting('use_boundary_sponge', use_boundary_sponge)    ! V_SPONGE_SETTINGS
-    call add_setting('sponge_profile', sponge_profile)
+    call add_setting('restore_sss', restore_sss)                    ! SURFACE_RESTORING_SETTINGS
+    call add_setting('restore_sst', restore_sst)
+    call add_setting('restore_dic_alk', restore_dic_alk)
+    call add_setting('sponge_profile', sponge_profile)              ! V_SPONGE_SETTINGS
     call add_setting('apply_sponge_tune', apply_sponge_tune)        ! SPONGE_TUNE_SETTINGS
     call add_setting('linear_drag', linear_drag)                    ! BOTTOM_DRAG_SETTINGS
     call add_setting('diag_uv', diag_uv)                            ! DIAGNOSTICS_SETTINGS
@@ -197,11 +195,11 @@ contains
     call add_setting('do_upscale', do_upscale)                      ! UPSCALE_SETTINGS
     call add_setting('nhmg', nhmg_on)                               ! NHMG_SETTINGS
 #ifdef MARBL
-    if (use_marbl) then   ! BGC_SETTINGS is read only with use_marbl
-      call add_setting('use_xco2air_forcing', use_xco2air_forcing)  ! BGC_SETTINGS
+    if (use_marbl) then   ! these are used only with use_marbl
+      call add_setting('use_xco2air_forcing', use_xco2air_forcing)  ! MARBL_BIOGEOCHEMISTRY_SETTINGS
       call add_setting('use_nox_forcing', use_nox_forcing)
       call add_setting('use_nhy_forcing', use_nhy_forcing)
-      call add_setting('wrt_bgc_dia_his', wrt_bgc_dia_his)          ! the former MARBL_DIAGS
+      call add_setting('wrt_bgc_dia_his', wrt_bgc_dia_his)          ! BGC_SETTINGS (the former MARBL_DIAGS)
       call add_setting('wrt_bgc_dia_avg', wrt_bgc_dia_avg)
     endif
 #endif
@@ -294,7 +292,7 @@ contains
     use set_depth_mod, only: set_depth, set_HUV, set_HUV1
     use set_scoord_mod, only: set_scoord
     use set_nudgcof_mod, only: set_nudgcof
-    use scalars, only: use_boundary_sponge, ana_vmix_on
+    use scalars, only: sponge_on, ana_vmix_on
     use setup_grid_mod, only: setup_grid1, setup_grid2
 
     implicit none
@@ -446,7 +444,7 @@ contains
 
     ! we should have a grid and z_r by now
 
-    if (use_boundary_sponge) call set_nudgcof(0)
+    if (sponge_on) call set_nudgcof(0)
     ! The optional argument refers to
     ! blowup if true, and initial if false.
 ! Come up with a better name!

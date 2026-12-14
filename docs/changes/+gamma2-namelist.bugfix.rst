@@ -1,1 +1,0 @@
-``gamma2`` in ``&GAMMA2_SETTINGS`` (wall slipperiness: +1 free slip, -1 no slip) now takes effect. ``init_scalars`` reset it to 1 after the namelist was read, so every run had free-slip walls, while the value echoed at start-up showed the namelist setting.

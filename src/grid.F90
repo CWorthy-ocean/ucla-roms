@@ -531,15 +531,12 @@ contains
       return
     end if
 
-#ifndef PARALLEL_IO
     call precheck
-#endif
 
     ierr=nf90_open(grdname, nf90_nowrite, ncid)
 #ifdef PARALLEL_IO
     call error_log%check_netcdf_status(netcdf_status=ierr, context=sr_name,&
     &info="Cannot open input NetCDF file '"//trim(grdname)//"'.")
-    call check_grid_type(ncid, sr_name)   ! precheck does it without PIO
 #endif
 ! Read in grid arrays.
 !===== == ==== =======
@@ -649,8 +646,7 @@ contains
   subroutine check_grid_type(ncid, sr_name)  ![
     ! The grid file's variable spherical ('T' or 'F') must agree with GRID_SETTINGS
     ! spherical, either way; a Cartesian file also gives the domain size xl, el. Called
-    ! from precheck on each rank's own file, and in a PIO build from get_grid on the
-    ! joined file (precheck's dimension checks are for per-rank files).
+    ! from precheck, on each rank's own file or, in a PIO build, on the joined file.
     use error_handling_mod, only: error_log
     implicit none
     integer(kind=4), intent(in) :: ncid
@@ -787,13 +783,7 @@ contains
 
     ierr=nf90_open(grdname, nf90_nowrite, ncid)
     if (ierr == nf90_noerr) then
-      ierr=checkdims (ncid, grdname, varid)
-      if (ierr .ne. nf90_noerr) then
-        call error_log%check_netcdf_status(&
-        &netcdf_status=ierr,&
-        &context=sr_name,&
-        &info="Cause of termination: netCDF input.")
-      end if
+      ierr=checkdims (ncid, grdname, varid)   ! logs each mismatch; abort_check below stops
     else
       write(error_info, *)  'Cannot ',&
       &'open input NetCDF file ''', trim(grdname), '''.'

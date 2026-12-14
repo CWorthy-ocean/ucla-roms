@@ -113,6 +113,7 @@ module particles
 contains
 !-------------------------------------------------
   subroutine read_nml_particles
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 
 !     Read the "PARTICLES_SETTINGS" section of the namelist file
     integer(kind=4) ::  namelist_unit, ios
@@ -124,7 +125,7 @@ contains
 
     read (unit=namelist_unit, nml=PARTICLES_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info='could not read PARTICLES_SETTINGS'&

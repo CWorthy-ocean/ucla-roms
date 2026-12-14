@@ -1,2 +1,0 @@
-An exact restart now continues the run bit for bit when a time step's forcing or boundary lookup falls exactly on a record time, as with 3600 s steps and half-hourly boundary records. Before, the restarted run could interpolate from the neighbouring pair of records, so its results differed in the last bits from the continuous run's.
-- A restart file written before this change still works; it restarts by the old rule.

@@ -305,7 +305,7 @@ contains
     &  .and. .not. obc_m2_specified) then
       call error_log%raise_global(context=trim(module_name)//"/"//sr_name,&
       &info="fs_mode = 'implicit' with open boundaries needs obc_m2 = 'flather' or 'specified' "&
-      &//"(OPEN_BOUNDARY_SETTINGS)")
+      &//"(BOUNDARY_SETTINGS)")
     endif
     if (mynode == 0) then
       write(*,'(/1x,A)') 'IMPLICIT_FS: fs_mode = implicit (the step2d fast loop is replaced)'

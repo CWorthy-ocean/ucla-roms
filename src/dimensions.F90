@@ -66,7 +66,7 @@ contains
   subroutine read_nml_grid
     use param, only: mynode, nsize
     use error_handling_mod, only: error_log
-    use namelist_open_mod, only: open_namelist_file, check_nml_string
+    use namelist_open_mod, only: open_namelist_file, check_nml_string, check_required_nml
     use utils_mod, only: lenstr
 !     Read the "GRID_SETTINGS" section of the namelist file
     integer(kind=4) ::  namelist_unit, ios, lstr
@@ -81,14 +81,7 @@ contains
 
     read (unit=namelist_unit, nml=GRID_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
-      call error_log%raise_global(&
-      &context = module_name//'/'//sr_name,&
-      &info='could not read GRID_SETTINGS'&
-      &//' section of namelist file: '&
-      &//trim(msg)&
-      &)
-    end if
+    call check_required_nml(ios, msg, 'GRID_SETTINGS', module_name//'/'//sr_name)
     analytical_grid = ana_grid
     mpi_master_only write(*,'(/1x,2(A,L1))')&
     &  'GRID_SETTINGS: spherical = ', spherical, ', curvgrid = ', curvgrid

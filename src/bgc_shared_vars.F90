@@ -7,10 +7,8 @@ module bgc_shared_vars
 #ifdef MARBL
   use namelist_open_mod, only: open_namelist_file
   use error_handling_mod, only: error_log
-  use param, only: mynode, nt_passive, nt_bgc, lm, mm, nz, nt_cdr_oae, nt_cdr_dor
+  use param, only: mynode, nt_passive, nt_bgc, lm, mm, nz, nt_cdr_oae, nt_cdr_dor, use_marbl
   use roms_read_write, only: ncforce
-  ! declared in bgc_forces; read here via BGC_SETTINGS
-  use bgc_forces, only: xco2air_default, use_xco2air_forcing, use_nox_forcing, use_nhy_forcing
   use tracers, only: itands, t_vname, wrt_t, t_lname, t
 
 
@@ -46,25 +44,21 @@ module bgc_shared_vars
   real(kind=8)    :: output_period_bgc_avg = 0._8        ! output averaging period in seconds
   integer(kind=4) :: nrpf_bgc_avg          = 0                  ! total recs per file
 
-  real(kind=8)    :: output_period_bgc_his_dia = 0._8  ! output period in seconds
-  integer(kind=4) :: nrpf_bgc_his_dia          = 0             ! total recs per file
+  real(kind=8)    :: output_period_bgc_dia_his = 0._8  ! output period in seconds
+  integer(kind=4) :: nrpf_bgc_dia_his          = 0             ! total recs per file
 
-  real(kind=8)    :: output_period_bgc_avg_dia = 0._8    ! output period in seconds
-  integer(kind=4) :: nrpf_bgc_avg_dia          = 0              ! total recs per file
+  real(kind=8)    :: output_period_bgc_dia_avg = 0._8    ! output period in seconds
+  integer(kind=4) :: nrpf_bgc_dia_avg          = 0              ! total recs per file
 
   logical, public :: wrt_bgc_his = .false., wrt_bgc_avg = .false.,&
-  &wrt_bgc_dia_his = .false., wrt_bgc_dia_avg = .false.,&
-  &interp_bgc_frc = .false.
+  &wrt_bgc_dia_his = .false., wrt_bgc_dia_avg = .false.
 
   namelist /BGC_SETTINGS/&
   &wrt_bgc_his, wrt_bgc_avg, wrt_bgc_dia_his, wrt_bgc_dia_avg,&
-  &interp_bgc_frc,&
   &output_period_bgc_his, nrpf_bgc_his,&
   &output_period_bgc_avg, nrpf_bgc_avg,&
-  &output_period_bgc_his_dia, nrpf_bgc_his_dia,&
-  &output_period_bgc_avg_dia, nrpf_bgc_avg_dia,&
-  &use_xco2air_forcing, use_nox_forcing, use_nhy_forcing,&
-  &xco2air_default
+  &output_period_bgc_dia_his, nrpf_bgc_dia_his,&
+  &output_period_bgc_dia_avg, nrpf_bgc_dia_avg
 !
 ! Diagnostic variables appearing in average and history files:
 !
@@ -103,9 +97,9 @@ contains
     call check_stream(wrt_bgc_avg, 'wrt_bgc_avg',&
     &output_period_bgc_avg, 'output_period_bgc_avg', nrpf_bgc_avg, 'nrpf_bgc_avg')
     call check_stream(wrt_bgc_dia_his, 'wrt_bgc_dia_his',&
-    &output_period_bgc_his_dia, 'output_period_bgc_his_dia', nrpf_bgc_his_dia, 'nrpf_bgc_his_dia')
+    &output_period_bgc_dia_his, 'output_period_bgc_dia_his', nrpf_bgc_dia_his, 'nrpf_bgc_dia_his')
     call check_stream(wrt_bgc_dia_avg, 'wrt_bgc_dia_avg',&
-    &output_period_bgc_avg_dia, 'output_period_bgc_avg_dia', nrpf_bgc_avg_dia, 'nrpf_bgc_avg_dia')
+    &output_period_bgc_dia_avg, 'output_period_bgc_dia_avg', nrpf_bgc_dia_avg, 'nrpf_bgc_dia_avg')
 
   contains
 
@@ -187,6 +181,7 @@ contains
   end subroutine find_write_bgc_diag  !]
 
   subroutine read_nml_bgc
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 
 !     Read the "BGC_SETTINGS" section of the namelist file
     integer(kind=4) ::  namelist_unit, ios
@@ -198,7 +193,7 @@ contains
 
     read (unit=namelist_unit, nml=BGC_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info='could not read BGC_SETTINGS section of namelist file: '&
@@ -206,6 +201,12 @@ contains
       &)
     end if
     close(namelist_unit)
+
+    ! Without use_marbl the group is read only to catch a misspelled key: its outputs stay off
+    if (.not. use_marbl) then
+      wrt_bgc_his = .false.; wrt_bgc_avg = .false.
+      wrt_bgc_dia_his = .false.; wrt_bgc_dia_avg = .false.
+    end if
 
   end subroutine read_nml_bgc
 

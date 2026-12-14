@@ -19,7 +19,7 @@ contains
     use grid, only: pmask, pn, vmask, pm
     use ocean_vars, only: v, u
     use scalars, only: dt, nz, nnew, nrhs, nstp, gamma2
-    use scalars, only: ubind
+    use open_boundary_mod, only: ubind
     use sponge_tune, only:&
     &ub_south, ub_north, ub_west,&
     &ub_east, apply_sponge_tune

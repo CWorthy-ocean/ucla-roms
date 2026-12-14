@@ -2,14 +2,11 @@ module open_boundary_mod
   ! The periodic directions, which sides of the domain are open, and what is
   ! done there.
   !
-  ! Optional namelist group PERIODIC_SETTINGS: ew_periodic and ns_periodic
-  ! (default .false.).
-  !
-  ! Optional namelist group OPEN_BOUNDARY_SETTINGS (namelist.nml, "Open
-  ! boundaries" in docs/model_settings/runtime_settings.md). With no group, all
-  ! four sides are open with the Flather, Orlanski and oblique schemes, and
-  ! boundary data for u, v and the tracers. A side in a periodic direction is
-  ! never open.
+  ! Optional namelist group BOUNDARY_SETTINGS (namelist.nml): ew_periodic and ns_periodic
+  ! (default .false.), the open sides and their schemes, and ubind. With no
+  ! group, all four sides are open with the Flather, Orlanski and oblique
+  ! schemes, and boundary data for u, v and the tracers. A side in a periodic
+  ! direction is never open.
 
 #include "set_global_definitions.h"
 
@@ -40,44 +37,20 @@ module open_boundary_mod
   ! Set from the above:
   logical, public, protected :: any_open_side = .true.
   logical, public, protected :: use_m2_boundary_data = .true.   ! ubar and vbar (zeta: obc_m2_flather)
-  logical, public, protected :: ubind_used = .true.             ! UBIND_SETTINGS is read
+  logical, public, protected :: ubind_used = .true.             ! ubind is used (an open side with boundary data)
 
-  public :: read_nml_periodic, read_nml_open_boundary
+  ! Binding velocity of the Orlanski open boundaries [m/s] (namelist key)
+  real(kind=8), public, protected :: ubind = 0._8
+
+  public :: read_nml_boundary
 
   character(len=17) :: module_name = "open_boundary_mod"
 
 contains
 
   !----------------------------------------------------------------------
-  subroutine read_nml_periodic
-    ! Read the PERIODIC_SETTINGS group; an absent group: no periodic direction.
-    use, intrinsic :: iso_fortran_env, only: iostat_end
-    use namelist_open_mod, only: open_namelist_file
-    use error_handling_mod, only: error_log
-    use param, only: mynode
-    implicit none
-    integer(kind=4) :: namelist_unit, ios
-    character(len=17) :: sr_name = "read_nml_periodic"
-    character(len=256) :: msg
-    namelist /PERIODIC_SETTINGS/ ew_periodic, ns_periodic
-
-    call open_namelist_file(namelist_unit)
-    rewind(namelist_unit)
-    msg = ''
-    read (unit=namelist_unit, nml=PERIODIC_SETTINGS, iostat=ios, iomsg=msg)
-    close(namelist_unit)
-    if (ios /= 0 .and. ios /= iostat_end) then
-      call error_log%raise_global(context=trim(module_name)//"/"//sr_name,&
-      &info="could not read the PERIODIC_SETTINGS section of the namelist file ("//trim(msg)//")")
-      return
-    end if
-    if (mynode == 0 .and. (ew_periodic .or. ns_periodic)) write(*,'(/1x,2(A,L1))')&
-    &  'PERIODIC_SETTINGS: ew_periodic = ', ew_periodic, ', ns_periodic = ', ns_periodic
-  end subroutine read_nml_periodic
-
-  !----------------------------------------------------------------------
-  subroutine read_nml_open_boundary
-    ! Read the OPEN_BOUNDARY_SETTINGS group (after read_nml_periodic); an absent group keeps the defaults.
+  subroutine read_nml_boundary
+    ! Read the BOUNDARY_SETTINGS group; an absent group keeps the defaults.
     use, intrinsic :: iso_fortran_env, only: iostat_end
     use namelist_open_mod, only: open_namelist_file
     use error_handling_mod, only: error_log
@@ -85,11 +58,11 @@ contains
     implicit none
     character(len=16) :: obc_m2, obc_m3, obc_t, obc_rad
     integer(kind=4) :: namelist_unit, ios
-    character(len=22) :: sr_name = "read_nml_open_boundary"
+    character(len=18) :: sr_name = "read_nml_boundary"
     character(len=256) :: msg
     character(len=32) :: sides
-    namelist /OPEN_BOUNDARY_SETTINGS/ obc_west, obc_east, obc_south, obc_north,&
-    &  obc_m2, obc_m3, obc_t, obc_rad, use_m3_boundary_data, use_t_boundary_data
+    namelist /BOUNDARY_SETTINGS/ ew_periodic, ns_periodic, obc_west, obc_east, obc_south, obc_north,&
+    &  obc_m2, obc_m3, obc_t, obc_rad, use_m3_boundary_data, use_t_boundary_data, ubind
 
     obc_m2 = 'flather'
     obc_m3 = 'orlanski'
@@ -98,11 +71,11 @@ contains
     call open_namelist_file(namelist_unit)
     rewind(namelist_unit)
     msg = ''
-    read (unit=namelist_unit, nml=OPEN_BOUNDARY_SETTINGS, iostat=ios, iomsg=msg)
+    read (unit=namelist_unit, nml=BOUNDARY_SETTINGS, iostat=ios, iomsg=msg)
     close(namelist_unit)
     if (ios /= 0 .and. ios /= iostat_end) then
       call error_log%raise_global(context=trim(module_name)//"/"//sr_name,&
-      &info="could not read the OPEN_BOUNDARY_SETTINGS section of the namelist file ("//trim(msg)//")")
+      &info="could not read the BOUNDARY_SETTINGS section of the namelist file ("//trim(msg)//")")
       return
     end if
 
@@ -121,15 +94,18 @@ contains
     use_m3_boundary_data = use_m3_boundary_data .and. obc_m3_orlanski
     use_t_boundary_data = use_t_boundary_data .and. obc_t_orlanski
 
+    if (mynode == 0 .and. (ew_periodic .or. ns_periodic)) write(*,'(/1x,2(A,L1))')&
+    &  'BOUNDARY_SETTINGS: ew_periodic = ', ew_periodic, ', ns_periodic = ', ns_periodic
+
     if (ew_periodic) then
       if (mynode == 0 .and. (obc_west .or. obc_east)) write(*,'(/1x,A)')&
-      &  'OPEN_BOUNDARY_SETTINGS: obc_west and obc_east ignored (periodic in the west-east direction)'
+      &  'BOUNDARY_SETTINGS: obc_west and obc_east ignored (periodic in the west-east direction)'
       obc_west = .false.
       obc_east = .false.
     end if
     if (ns_periodic) then
       if (mynode == 0 .and. (obc_south .or. obc_north)) write(*,'(/1x,A)')&
-      &  'OPEN_BOUNDARY_SETTINGS: obc_south and obc_north ignored (periodic in the south-north direction)'
+      &  'BOUNDARY_SETTINGS: obc_south and obc_north ignored (periodic in the south-north direction)'
       obc_south = .false.
       obc_north = .false.
     end if
@@ -143,13 +119,15 @@ contains
         if (obc_east) sides = trim(sides)//' east'
         if (obc_south) sides = trim(sides)//' south'
         if (obc_north) sides = trim(sides)//' north'
-        write(*,'(/1x,2A)') 'OPEN_BOUNDARY_SETTINGS: open sides:', trim(sides)
+        write(*,'(/1x,2A)') 'BOUNDARY_SETTINGS: open sides:', trim(sides)
         write(*,'(3x,8A)') 'obc_m2 = ', trim(obc_m2), ', obc_m3 = ', trim(obc_m3),&
         &  ', obc_t = ', trim(obc_t), ', obc_rad = ', trim(obc_rad)
         write(*,'(3x,2(A,L1))') 'boundary data for u and v: ', use_m3_boundary_data,&
         &  ', for the tracers: ', use_t_boundary_data
+        if (ubind_used) write(*,'(3x,A,ES10.3,2x,A)') 'ubind =', ubind,&
+        &  'open boundary binding velocity [m/s]'
       else
-        write(*,'(/1x,A)') 'OPEN_BOUNDARY_SETTINGS: no open side'
+        write(*,'(/1x,A)') 'BOUNDARY_SETTINGS: no open side'
       end if
     end if
 
@@ -166,9 +144,9 @@ contains
         list = trim(list)//", '"//trim(allowed(i))//"'"
       end do
       call error_log%raise_global(context=trim(module_name)//"/"//sr_name,&
-      &info=key//" = '"//trim(value)//"' is not a choice (OPEN_BOUNDARY_SETTINGS): use one of "//trim(list))
+      &info=key//" = '"//trim(value)//"' is not a choice (BOUNDARY_SETTINGS): use one of "//trim(list))
     end subroutine check_choice
 
-  end subroutine read_nml_open_boundary
+  end subroutine read_nml_boundary
 
 end module open_boundary_mod

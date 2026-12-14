@@ -7,30 +7,33 @@ vertical remapping); child B is rotated against the parent and on its own
 vertical grid (remapped). They lie on different ranks of the 2x2 tiling and
 each crosses a tile boundary.
 
-Each build, with and without parallel_io (make PIO=yes), runs the children alone and then
+Each build, with and without PIO (make PIO=yes), runs the children alone and then
 together, and each child's boundary data from the two-child run must equal
-its run alone bit for bit: with parallel_io each child's joined
+its run alone bit for bit: with PIO each child's joined
 ``<extract_root_name>_bry`` file, without it every variable of the per-rank
 ``_ext`` files (which extract_data_join would split by prefix). The
-parallel_io two-child output is also checked against the reference hashes;
+PIO two-child output is also checked against the reference hashes;
 the interpolation and remapping are the same code in both builds. Neither
 run switches on the budget diagnostics: calc_pflx computes the pressure fluxes without them;
 the runs that do not ask for them leave calc_pflx off. Child A is also run
 with the pressure fluxes up and vp, which must be written, non-zero, equal
-to the reference hashes in both builds, and with parallel_io independent of
+to the reference hashes in both builds, and with PIO independent of
 the tiling. The settings extract_data rejects for several children stop
 ROMS at startup with a message. Every variable of the boundary files must
-hold data: with parallel_io the joined file used to define every tracer on
+hold data: with PIO the joined file used to define every tracer on
 every boundary and leave the ones output_vars does not request (passive,
-CDR_LITE, bgc) at the netCDF fill value. With parallel_io, child A's
+CDR_LITE, bgc) at the netCDF fill value. With PIO, child A's
 boundary records must equal the parent history at their bry_time,
 interpolated with extract_data's weights; the 3D fields used to be one
 parent step older. The boundary data must not depend on how the parent grid
 angle is written: 2 pi added at every other parent point changes nothing.
 A point that extract_data would interpolate from parent land only stops
-ROMS when extraction starts, instead of writing NaN boundary data.
+ROMS when extraction starts, instead of writing NaN boundary data. A child
+name of 20 characters, the most C-Star allows, names the boundary file and
+its variables and dimensions in full in both builds.
 """
 import hashlib
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -52,7 +55,7 @@ from ._roms_input_file_generation import create_roms_grid
 NC_FILL_DOUBLE = 9.969209968386869e36
 
 # The inputs of create_test_namelist_dict, copied to classic netCDF for the
-# parallel_io build: PIO reads them joined, through PnetCDF.
+# PIO build: PIO reads them joined, through PnetCDF.
 PIO_INPUTS = [
     "example_input_grid.nc",
     "example_input_bgc_initial_conditions.nc",
@@ -71,19 +74,24 @@ CHILDREN = {
 
 OUTPUT_PERIOD = 200  # s: 4 records over the 800 s run, all in one file
 
+# The longest child name C-Star allows: 20 letters, digits or '-'
+LONG_NAME = "wyville-thomson-ridg"
+
 
 @pytest.fixture(scope="module")
 def nesting_files(tmp_path_factory) -> dict[str, Path]:
     """Nesting files of the two children, made against the test parent grid,
     plus child A's with the pressure fluxes up and vp ("A_pflx"), with a
-    prefix ROMS cannot read ("A_underscore"), and with the passive tracers
-    ("A_passive") or w ("A_w") requested at its rho points."""
+    prefix ROMS cannot read ("A_underscore"), with the passive tracers
+    ("A_passive") or w ("A_w") requested at its rho points, and with the
+    prefix LONG_NAME and the passive tracers ("A_long")."""
     out = tmp_path_factory.mktemp("nesting")
     parent = create_roms_grid()
     lon, lat = parent.ds.lon_rho.values, parent.ds.lat_rho.values
     files = {}
     variants = [("A", "A", False, None), ("B", "B", False, None),
-                ("A_pflx", "A", True, None), ("A_underscore", "A", False, "child_a")]
+                ("A_pflx", "A", True, None), ("A_underscore", "A", False, "child_a"),
+                ("A_long_base", "A", False, LONG_NAME)]
     for key, name, pflx, prefix in variants:
         c = CHILDREN[name]
         i, j = c["at"]
@@ -99,8 +107,9 @@ def nesting_files(tmp_path_factory) -> dict[str, Path]:
             include_pressure_fluxes=pflx, verbose=False, format="NETCDF3_64BIT_OFFSET",
         )
     # Child A whose rho-point objects also request the passive tracers, or w
-    for key, extra in (("A_passive", "passive"), ("A_w", "w")):
-        with xr.open_dataset(files["A"], decode_cf=False) as ds:
+    for key, base, extra in (("A_passive", "A", "passive"), ("A_w", "A", "w"),
+                             ("A_long", "A_long_base", "passive")):
+        with xr.open_dataset(files[base], decode_cf=False) as ds:
             ds = ds.load()
         for name in ds.data_vars:
             if name.endswith("_r"):
@@ -112,7 +121,7 @@ def nesting_files(tmp_path_factory) -> dict[str, Path]:
 
 @pytest.fixture(scope="module")
 def pio_input_dir(input_dir, tmp_path_factory) -> Path:
-    """Classic-format copies of the joined inputs, for the parallel_io build."""
+    """Classic-format copies of the joined inputs, for the PIO build."""
     out = tmp_path_factory.mktemp("pio_inputs")
     for name in PIO_INPUTS:
         with xr.open_dataset(input_dir / name, decode_cf=False) as ds:
@@ -122,7 +131,7 @@ def pio_input_dir(input_dir, tmp_path_factory) -> Path:
 
 @pytest.fixture(scope="module", params=[False, True], ids=["per_rank", "parallel_io"])
 def extract_conf(request, tmp_path_factory) -> ROMSConfiguration:
-    """Physics-only realistic build, without and with parallel_io, and without
+    """Physics-only realistic build, without and with PIO, and without
     budget diagnostics: calc_pflx computes up and vp without them (test_pressure_fluxes),
     as in the C-Star Forge builds."""
     pio = request.param
@@ -137,8 +146,7 @@ def _nml(conf, input_dir, pio_input_dir, children: list[dict], scalars=()) -> di
     plus ``file`` and ``root``). One child is written as scalars, as before;
     so are the settings named in ``scalars`` (child 1's value only)."""
     nml = create_test_namelist_dict(pio_input_dir if conf.pio else input_dir)
-    nml["PIO_SETTINGS"]["parallel_io"] = conf.pio
-    nml["V_SPONGE_SETTINGS"]["use_boundary_sponge"] = False  # the references have no sponge
+    nml["V_SPONGE_SETTINGS"].update(v_sponge=0., v_sponge_trc=0.)  # the references have no sponge
     settings = {
         "extract_file": [str(c["file"]) for c in children],
         "extract_root_name": [c["root"] for c in children],
@@ -157,7 +165,7 @@ def _nml(conf, input_dir, pio_input_dir, children: list[dict], scalars=()) -> di
 
 
 def _child(conf, nesting_files, name: str) -> dict:
-    """Child ``name`` for this build: without parallel_io all children share
+    """Child ``name`` for this build: without PIO all children share
     one s_rho, so child B keeps its stretching but takes child A's N."""
     c = dict(CHILDREN[name], file=nesting_files[name], root=f"child{name}")
     if not conf.pio and name == "B":
@@ -183,7 +191,7 @@ def _per_rank_hashes(run_dir: Path) -> dict[str, str]:
 
 def _boundary_values(conf, run_dir: Path, root: str = "childA") -> dict[str, np.ndarray]:
     """``{"<var>_<bnd>": values}`` of every data variable in the boundary
-    output of ``run_dir``: the joined ``<root>_bry`` file with parallel_io,
+    output of ``run_dir``: the joined ``<root>_bry`` file with PIO,
     else the per-rank ``_ext`` files (``<prefix>_<var>_<bnd>``, each rank's
     points in rank order). The time variables are left out."""
     if conf.pio:
@@ -292,10 +300,10 @@ def test_boundary_data_at_record_time(tmp_path, extract_conf, input_dir, pio_inp
     record and its 2D fields. temp, u and v change over one step, so that lag
     fails here. The other tracers, which the history file does not hold, are
     read the same way. Both builds share these lines of do_extract_data; the
-    joined parallel_io files are compared."""
+    joined PIO files are compared."""
     conf = extract_conf
     if not conf.pio:
-        pytest.skip("only parallel_io writes joined history and boundary files")
+        pytest.skip("only PIO writes joined history and boundary files")
     nml = _nml(conf, input_dir, pio_input_dir, [_child(conf, nesting_files, "A")])
     steps, dt = nml["TIME_STEPPING"]["ntimes"], nml["TIME_STEPPING"]["dt"]
     nml["BASIC_OUTPUT_SETTINGS"].update(output_period_his=dt, nrpf_his=steps + 1)
@@ -357,10 +365,10 @@ def _pflx_values(conf, run_dir: Path) -> dict[str, np.ndarray]:
 def test_pressure_fluxes(tmp_path, extract_conf, input_dir, pio_input_dir, nesting_files,
                          reference_results):
     """The pressure fluxes up and vp (roms-tools include_pressure_fluxes) are
-    written for every boundary, in both builds (parallel_io used to abort on
+    written for every boundary, in both builds (PIO used to abort on
     up), and are non-zero at every point of child A, which lies in open water
     (they are all zero when calc_pressure_flux does not run). With
-    parallel_io, which reads the joined inputs, the 2x2
+    PIO, which reads the joined inputs, the 2x2
     run gives the same values as a run on one rank. The values are checked
     against the reference hashes in both builds, so that a change to
     calc_pressure_flux or to how extract_data copies up and vp into its buffer
@@ -398,7 +406,7 @@ def test_pressure_fluxes(tmp_path, extract_conf, input_dir, pio_input_dir, nesti
 
 def _passive_ini(conf, input_dir, pio_input_dir, out: Path) -> Path:
     """The test initial conditions with passive_tracer1 = temp, joined (for
-    parallel_io) or as the four per-rank pieces; returns the namelist name."""
+    PIO) or as the four per-rank pieces; returns the namelist name."""
     name = "example_input_bgc_initial_conditions"
     if conf.pio:
         pieces = [(pio_input_dir / f"{name}.nc", out / "ini_passive.nc")]
@@ -418,7 +426,7 @@ def test_all_variables_written(tmp_path, extract_conf, input_dir, pio_input_dir,
     the variables output_vars requests, every one written (finite, never the
     fill value): the roms-tools default (zeta, temp, salt; ubar, u; vbar, v)
     without the tracer, and with it once the rho points request 'passive'.
-    parallel_io used to define every tracer on every boundary, so without
+    PIO used to define every tracer on every boundary, so without
     the request passive_tracer1_<bnd> held the fill value (with CDR_LITE the
     same happened to CDR_OAE_*/CDR_DOR_*, and to every bgc tracer without
     'bgc'). The request must not change the other variables (the substring
@@ -463,6 +471,67 @@ def test_all_variables_written(tmp_path, extract_conf, input_dir, pio_input_dir,
         assert np.abs(tracer - temp).max() <= 1e-2 * np.abs(temp).max(), n
 
 
+def _boundary_dim(var: str, bnd: str) -> str:
+    """The child dimension along boundary ``bnd`` of ``var``: u points lie
+    between rho points along xi, v points along eta."""
+    along = "xi" if bnd in ("south", "north") else "eta"
+    if along == "xi" and var in ("u", "ubar"):
+        return "xi_u"
+    if along == "eta" and var in ("v", "vbar"):
+        return "eta_v"
+    return f"{along}_rho"
+
+
+def test_long_child_name(tmp_path, extract_conf, input_dir, pio_input_dir, nesting_files):
+    """A child name of 20 characters (LONG_NAME, the most C-Star allows) is
+    child A's nesting-file prefix and its extract_root_name, and the boundary
+    file extract_data_join (without PIO) or ROMS (with PIO) writes is
+    ``<name>_bry``, with child A's dimensions and variables. Without PIO
+    extract_data used to hold the names in 20- and 40-character buffers: past
+    12 characters the dname attributes of the per-rank files lost the end of
+    ``<name>_eta_rho`` (at 15, both ``eta_rho`` and ``eta_v`` became ``eta_``
+    in the joined file; at 19 and 20, an empty name), the time variable lost
+    ``_time``, and ``<name>_passive_tracer1_<bnd>`` lost the end of its
+    boundary name."""
+    conf = extract_conf
+    assert len(LONG_NAME) == 20
+    ini = _passive_ini(conf, input_dir, pio_input_dir, tmp_path)
+    child = dict(_child(conf, nesting_files, "A"), file=nesting_files["A_long"], root=LONG_NAME)
+    nml = _nml(conf, input_dir, pio_input_dir, [child])
+    nml["PARAM_SETTINGS"]["nt_passive"] = 1
+    nml["INITIAL_CONDITIONS"]["inifile"] = str(ini)
+    conf.run(nml, cwd=tmp_path)
+
+    variables = ("zeta", "temp", "salt", "passive_tracer1", "ubar", "u", "vbar", "v")
+    bnds = ("south", "north", "east", "west")
+    if not conf.pio:
+        # Every name in full in the per-rank files, then joined
+        ext_files = sorted(tmp_path.glob("roms_ext.*.nc"))
+        names, dnames = set(), {}
+        for path in ext_files:
+            with xr.open_dataset(path, decode_cf=False) as ds:
+                names.update(ds.data_vars)
+                dnames.update({n: ds[n].attrs["dname"] for n in ds.data_vars if "dname" in ds[n].attrs})
+        assert names == {"ocean_time", f"{LONG_NAME}_time"} | {
+            f"{LONG_NAME}_{v}_{bnd}" for v in variables for bnd in bnds}
+        assert dnames == {f"{LONG_NAME}_{v}_{bnd}": f"{LONG_NAME}_{_boundary_dim(v, bnd)}"
+                          for v in variables for bnd in bnds}
+        # It exits 0 on errors too; its log is in the captured output
+        subprocess.run(["extract_data_join", *(p.name for p in ext_files)],
+                       cwd=tmp_path, check=True)
+
+    (path,) = tmp_path.glob(f"{LONG_NAME}_bry.*.nc")
+    nx, ny = CHILDREN["A"]["nx"] + 2, CHILDREN["A"]["ny"] + 2
+    with xr.open_dataset(path, decode_cf=False) as ds:
+        assert {d: ds.sizes[d] for d in ("xi_rho", "xi_u", "eta_rho", "eta_v")} == {
+            "xi_rho": nx, "xi_u": nx - 1, "eta_rho": ny, "eta_v": ny - 1}
+        assert set(ds.data_vars) == {"bry_time"} | {f"{v}_{bnd}" for v in variables for bnd in bnds}
+        for v in variables:
+            for bnd in bnds:
+                assert ds[f"{v}_{bnd}"].dims[-1] == _boundary_dim(v, bnd), f"{v}_{bnd}"
+        _assert_all_written({n: ds[n].values for n in ds.data_vars if n != "bry_time"})
+
+
 def test_parent_angle_wrap(tmp_path, extract_conf, input_dir, pio_input_dir, nesting_files):
     """The rotation of the parent velocities into the child frame does not
     depend on how the parent grid angle is written: with 2 pi added to or
@@ -475,7 +544,7 @@ def test_parent_angle_wrap(tmp_path, extract_conf, input_dir, pio_input_dir, nes
 
     conf = extract_conf
     src_dir = pio_input_dir if conf.pio else input_dir
-    # the joined grid and, read without parallel_io, its per-rank pieces
+    # the joined grid and, read without PIO, its per-rank pieces
     grid_dir = tmp_path / "wrapped_grid"
     grid_dir.mkdir()
     for src in src_dir.glob("example_input_grid*.nc"):
@@ -516,7 +585,7 @@ def test_children_request_different_variables(tmp_path, extract_conf, input_dir,
     with bgc and one without.)"""
     conf = extract_conf
     if not conf.pio:
-        pytest.skip("only parallel_io writes one boundary file per child")
+        pytest.skip("only PIO writes one boundary file per child")
     ini = _passive_ini(conf, input_dir, pio_input_dir, tmp_path)
     a = dict(_child(conf, nesting_files, "A"), file=nesting_files["A_passive"])
     b = _child(conf, nesting_files, "B")
@@ -533,7 +602,7 @@ def test_children_request_different_variables(tmp_path, extract_conf, input_dir,
 
 
 def test_rejected_settings(tmp_path, extract_conf, input_dir, pio_input_dir, nesting_files):
-    """Settings that cannot work (for several children, or with parallel_io)
+    """Settings that cannot work (for several children, or with PIO)
     stop ROMS at startup."""
     conf = extract_conf
     a, b = _child(conf, nesting_files, "A"), _child(conf, nesting_files, "B")
@@ -550,8 +619,8 @@ def test_rejected_settings(tmp_path, extract_conf, input_dir, pio_input_dir, nes
     if conf.pio:
         # each child's file is named from its extract_root_name
         cases["shared_root"] = ([a, dict(b, root=a["root"])], (), "share extract_root_name")
-        # do_extract_data has no parallel_io write for w
-        cases["w"] = ([dict(a, file=nesting_files["A_w"])], (), "is not supported with parallel_io = .true.")
+        # do_extract_data has no PIO write for w
+        cases["w"] = ([dict(a, file=nesting_files["A_w"])], (), "is not supported in a build with PIO")
     else:
         # all children share the per-rank files: one prefix and one N_chd each
         cases["shared_prefix"] = ([a, dict(a, root="childA2")], (), "share the prefix child")

@@ -52,13 +52,18 @@ module basic_output
   real(kind=8), public    :: output_period_avg = 100         ! output averaging period in seconds
   integer(kind=4), public :: nrpf_avg          = 20          ! total recs per file
 
+  ! The file switches decide whether anything is written, so with a group (or key)
+  ! absent no file is; the per-variable switches then select the usual fields.
+  logical, public :: wrt_file_rst = .false., wrt_file_avg = .false., wrt_file_his = .false.,&
+  &monthly_restarts = .false.
   logical, public ::&
-  &wrt_file_rst, wrt_file_avg, wrt_file_his, monthly_restarts,&
-  &wrt_Z, wrt_Ub, wrt_Vb, wrt_U, wrt_V, wrt_R, wrt_O, wrt_W,&
-  &wrt_Akv, wrt_Akt, wrt_aks, wrt_Hbls, wrt_Hbbl,&
-  &wrt_avg_Z, wrt_avg_Ub, wrt_avg_Vb, wrt_avg_U, wrt_avg_V,&
-  &wrt_avg_R, wrt_avg_O, wrt_avg_W, wrt_avg_Akv, wrt_avg_Akt,&
-  &wrt_avg_Aks, wrt_avg_Hbls, wrt_avg_Hbbl
+  &wrt_Z = .true., wrt_Ub = .true., wrt_Vb = .true., wrt_U = .true., wrt_V = .true.,&
+  &wrt_R = .true., wrt_O = .true., wrt_W = .true.,&
+  &wrt_Akv = .true., wrt_Akt = .true., wrt_aks = .true., wrt_Hbls = .true., wrt_Hbbl = .true.,&
+  &wrt_avg_Z = .true., wrt_avg_Ub = .true., wrt_avg_Vb = .true., wrt_avg_U = .true.,&
+  &wrt_avg_V = .true., wrt_avg_R = .true., wrt_avg_O = .true., wrt_avg_W = .true.,&
+  &wrt_avg_Akv = .true., wrt_avg_Akt = .true., wrt_avg_Aks = .true., wrt_avg_Hbls = .true.,&
+  &wrt_avg_Hbbl = .true.
 
   namelist /BASIC_OUTPUT_SETTINGS/&
   &output_period_rst, &
@@ -118,6 +123,7 @@ module basic_output
 contains                  !]
 
   subroutine read_nml_basic_output
+    use, intrinsic :: iso_fortran_env, only: iostat_end
 
 !     Read the "BASIC_OUTPUT_SETTINGS" section of the namelist file
     integer(kind=4) ::  namelist_unit, ios
@@ -145,7 +151,7 @@ contains                  !]
 
     read (unit=namelist_unit, nml=BASIC_OUTPUT_SETTINGS, iostat=ios, iomsg=msg)
 
-    if (ios /= 0) then
+    if (ios /= 0 .and. ios /= iostat_end) then   ! optional group: absent, the defaults apply
       call error_log%raise_global(&
       &context = module_name//'/'//sr_name,&
       &info='could not read BASIC_OUTPUT_SETTINGS'&

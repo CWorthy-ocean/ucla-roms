@@ -59,7 +59,7 @@ contains
 ! which is suitable for pressure-gradient calculation.
 
 !
-! With eos = 'nonlinear' (NUMERICS_SETTINGS), the term proportional
+! With eos = 'nonlinear' (EOS_SETTINGS), the term proportional
 ! to |z| is linearized using smallness 0.1|z|/[K00 + K01] << 1 and
 ! the resultant EOS has form
 !
@@ -106,7 +106,7 @@ contains
 !          eos = 'linear':    "rho"  ["rho1", "qp1" are not allocated]
 !
 ! With eos = 'linear', rho = Tcoef*(T0-T) + Scoef*(S-S0) with the
-! coefficients of LIN_RHO_EOS_SETTINGS.
+! coefficients of EOS_SETTINGS.
 !
 !
 ! Reference:  Jackett, D. R. and T. J. McDougall, 1995, Minimal
