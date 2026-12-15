@@ -1,0 +1,1 @@
+A MARBL settings file in cgs units, such as one made by ``MARBL_generate_settings_file.py`` without ``-u mks`` or a copy of an older ``src/marbl_in``, now stops ROMS at startup; regenerate it with ``-u mks`` or convert its lengths and Fe scavenging and desorption rates to mks.

@@ -387,6 +387,22 @@ class TestFileNames:
         stdout = marbl_conf.run(nml, cwd=tmp_path, capture_output=True)
         assert 'marbl_config_file = "": using default MARBL settings' in stdout
 
+    def test_cgs_marbl_config_file_rejected(self, tmp_path, marbl_conf, input_dir):
+        """ROMS runs MARBL in mks and MARBL uses the settings file's values as
+        given, so a file in cgs units (100 times too long ``parm_POC_diss``)
+        stops ROMS."""
+        mks = (ADDITIONAL_FILES / "marbl_in").read_text()
+        cgs, n = re.subn(r"(?m)^parm_POC_diss = .*$", "parm_POC_diss = 1.0e+04", mks)
+        assert n == 1
+        cgs_file = tmp_path / "marbl_in_cgs"
+        cgs_file.write_text(cgs)
+        nml = _marbl_nml(input_dir)
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["marbl_config_file"] = str(cgs_file)
+        assert_run_rejected(marbl_conf, nml, tmp_path, [
+            "is probably in cgs units, but ROMS runs MARBL in mks",
+            "MARBL_generate_settings_file.py -u mks",
+        ], label="cgs marbl_in")
+
 
 def _rstflx_nml(input_dir, **sflx) -> dict:
     """``_marbl_nml`` with the history, BGC history and averaged forcing output
