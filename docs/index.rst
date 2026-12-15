@@ -15,6 +15,7 @@ Key technical information:
 - K-profile parameterization for vertical turbulence closure :cite:`large1994`, with optional alternative schemes
 - Support for non-hydrostatic modelling via an included library :cite:`kanarska2007`
 - Support for biogeochemical modelling via MARBL :cite:`long2021` or its predecessor, BEC :cite:`moore2004`
+- Efficient modelling of marine carbon dioxide removal with :doc:`CDR-LiTE <model_settings/cdr_lite>`, a set of tracers with linearized carbonate chemistry :cite:`loose2026`
 
 
 .. toctree::
