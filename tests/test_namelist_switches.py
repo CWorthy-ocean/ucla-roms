@@ -14,17 +14,20 @@ Every group that is present is read, so a misspelled key stops the run even
 in a group whose feature is off (BGC_SETTINGS without MARBL,
 HORIZONTAL_MIXING_SETTINGS ...). A scan of the namelist file (namelist_scan_mod) stops on an unknown group
 name and on a retired group or key. These runs write no hashed output and need
-no reference results.
+no reference results. One case runs bulk forcing twice and compares the fluxes.
 """
 from pathlib import Path
 
+import numpy as np
 import pytest
+import xarray as xr
 
 from ._helpers import (
     CLOSED_BOX,
     ROMSConfiguration,
     assert_run_rejected,
     create_test_namelist_dict,
+    join_output,
     squeezed,
 )
 
@@ -524,3 +527,46 @@ def test_numerics_all_on(physics_conf, input_dir, tmp_path):
         RUN_END,
     ]:
         assert squeezed(line) in log
+
+
+def _bulk_namelist(input_dir, height) -> dict:
+    """Two steps of bulk forcing with Tair and qair at ``height``, forcing output at both steps."""
+    nml = _namelist(input_dir)
+    nml["FORCING_FILES"]["frcfiles"] = [
+        str(input_dir / "example_input_boundary_forcing.nc"),
+        str(input_dir / "example_input_surface_forcing.nc"),  # roms-tools ERA5: Tair, qair at 2 m
+    ]
+    nml["SURF_FRC_SETTINGS"].update(
+        surf_frc_type="bulk", bulk_tair_height=height, bulk_qair_height=height
+    )
+    dt = nml["TIME_STEPPING"]["dt"]
+    nml["FRC_OUTPUT_SETTINGS"].update(
+        wrt_frc=True, wrt_frc_avg=False, output_period_frc=dt, nrpf_frc=2
+    )
+    return nml
+
+
+def _first_frc_record(run_dir) -> xr.Dataset:
+    """The joined forcing output of a run at its first record (the same initial state in every run)."""
+    (stem,) = {p.name.rsplit(".", 2)[0] for p in run_dir.glob("roms_frc.*.0.nc")}
+    with xr.open_dataset(join_output(run_dir, stem), decode_times=False) as ds:
+        return ds.isel(time=0).load()
+
+
+def test_bulk_heights_change_the_fluxes(physics_conf, input_dir, tmp_path):
+    """Tair and qair taken at 2 m drive larger turbulent fluxes than the same values taken
+    at 10 m: more evaporation wherever the ocean evaporates, and less net heat into the
+    ocean. Rank 0 reports the heights."""
+    out = {}
+    for height in (10.0, 2.0):
+        run_dir = tmp_path / f"h{height:g}"
+        run_dir.mkdir()
+        log = physics_conf.run(_bulk_namelist(input_dir, height), cwd=run_dir, capture_output=True)
+        assert squeezed(f"bulk_tair_height, bulk_qair_height (m) = {height:.2f} {height:.2f}") in squeezed(log)
+        out[height] = _first_frc_record(run_dir)
+    ten, two = out[10.0], out[2.0]
+    np.testing.assert_array_equal(ten["tair"].values, two["tair"].values)  # the same input
+    wet = np.isfinite(ten["evap"].values) & (ten["evap"].values > 0)
+    assert wet.sum() > 100
+    assert (two["evap"].values[wet] > ten["evap"].values[wet]).all()
+    assert np.nanmean(two["shflx"].values) < np.nanmean(ten["shflx"].values)
