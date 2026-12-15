@@ -25,7 +25,7 @@ contains
     ! factor per tracer. Other tracers are unchanged.
     do itrc=1,nt
       if (posdef_limit(itrc)) then
-        call t3dmix_s_lim_fluxes (istr,iend,jstr,jend, itrc)
+        call t3dmix_s_lim_fluxes (istr,iend,jstr,jend, itrc, A2d(1,1), A2d(1,2))
         call exchange_posdef_ratio
         call t3dmix_s_lim_apply (istr,iend,jstr,jend, itrc)
       else
@@ -36,37 +36,30 @@ contains
     call exchange_tracers(nnew)   ! four tracers per MPI exchange
   end subroutine t3dmix_s
 
-  subroutine t3dmix_s_lim_fluxes (istr,iend,jstr,jend, itrc)
+  subroutine t3dmix_s_lim_fluxes (istr,iend,jstr,jend, itrc, FX,FE)
     ! Laplacian diffusion fluxes of t3dmix_s_tile for every level, NEGATED
     ! (advective sign: positive = towards +xi/+eta, update t -= div), into
-    ! fx3, fe3, and the limiting factor R of each cell for them,
-    ! with the content Hz*t(nnew)
-    use grid, only: nz, umask, pmon_u, vmask, pnom_v
-    use mixing, only: diff2
+    ! fx3, fe3, and the limiting factor R of each cell for them, with the
+    ! content Hz*t(nnew). FX, FE are scratch.
+    use grid, only: nz
     use ocean_vars, only: hz
-    use scalars, only: nnew, nrhs
+    use scalars, only: nnew
     use tracers, only: t
     use tracer_adv_mod, only: fx3, fe3, posdef_ratio, posdef_tally, LIM_DIFF
     implicit none
     integer(kind=4) istr,iend,jstr,jend, itrc, i,j,k
+    real(kind=8), dimension(PRIVATE_2D_SCRATCH_ARRAY) :: FX,FE
 
     do k=1,nz
+      call t3dmix_s_fluxes (istr,iend,jstr,jend, itrc, k, FX,FE)
       do j=jstr,jend
         do i=istr,iend+1
-          fx3(i,j,k)=-(0.25_8*(diff2(i,j,itrc)+diff2(i-1,j,itrc))&
-          &*pmon_u(i,j)*(Hz(i,j,k)+Hz(i-1,j,k))*(&
-          &t(i,j,k,nrhs,itrc)-t(i-1,j,k,nrhs,itrc)&
-          &)&
-          &*umask(i,j))
+          fx3(i,j,k)=-FX(i,j)
         enddo
       enddo
       do j=jstr,jend+1
         do i=istr,iend
-          fe3(i,j,k)=-(0.25_8*(diff2(i,j,itrc)+diff2(i,j-1,itrc))&
-          &*pnom_v(i,j)*(Hz(i,j,k)+Hz(i,j-1,k))*(&
-          &t(i,j,k,nrhs,itrc)-t(i,j-1,k,nrhs,itrc)&
-          &)&
-          &*vmask(i,j))
+          fe3(i,j,k)=-FE(i,j)
         enddo
       enddo
     enddo
@@ -101,16 +94,48 @@ contains
 
   end subroutine t3dmix_s_lim_apply
 
+  subroutine t3dmix_s_fluxes (istr,iend,jstr,jend, itrc, k, FX,FE)
+    ! XI- and ETA-components of the Laplacian diffusive flux of tracer itrc
+    ! along S-surfaces at level k, from t(nrhs) (minus the flux in the
+    ! +xi/+eta direction), shared by t3dmix_s_tile and the limited path
+    use grid, only: umask, pmon_u, vmask, pnom_v
+    use mixing, only: diff2
+    use ocean_vars, only: hz
+    use scalars, only: nrhs
+    use tracers, only: t
+    implicit none
+    integer(kind=4) istr,iend,jstr,jend, itrc, k, i,j
+    real(kind=8), dimension(PRIVATE_2D_SCRATCH_ARRAY) :: FX,FE
+
+    do j=jstr,jend
+      do i=istr,iend+1
+        FX(i,j)=0.25_8*(diff2(i,j,itrc)+diff2(i-1,j,itrc))&
+        &*pmon_u(i,j)*(Hz(i,j,k)+Hz(i-1,j,k))*(&
+        &t(i,j,k,nrhs,itrc)-t(i-1,j,k,nrhs,itrc)&
+        &)&
+        &*umask(i,j)
+      enddo
+    enddo
+    do j=jstr,jend+1
+      do i=istr,iend
+        FE(i,j)=0.25_8*(diff2(i,j,itrc)+diff2(i,j-1,itrc))&
+        &*pnom_v(i,j)*(Hz(i,j,k)+Hz(i,j-1,k))*(&
+        &t(i,j,k,nrhs,itrc)-t(i,j-1,k,nrhs,itrc)&
+        &)&
+        &*vmask(i,j)
+      enddo
+    enddo
+  end subroutine t3dmix_s_fluxes
+
   subroutine t3dmix_s_tile (istr,iend,jstr,jend, itrc, FX,FE,LapT)
 
 ! Computes horizontal mixing of tracers along S-surfaces.
-    use grid, only: nz, umask, pmon_u, vmask, pnom_v, pn, pm
+    use grid, only: nz, pn, pm
     use roms_mpi, only: exchange_xxx
     use dimensions, only: inode, jnode
     use param, only: ieast, iwest, jnorth, jsouth, np_xi, np_eta
-    use mixing, only: diff2
     use ocean_vars, only: hz
-    use scalars, only: dt, nnew, nrhs
+    use scalars, only: dt, nnew
     use tracers, only: t, wrt_t_dia
     use diagnostics, only:&
     &calc_diag, tmixx, tmixy, td,&
@@ -131,24 +156,7 @@ contains
 !--------------------------------------------------------------------
 ! Compute XI- and ETA-components of diffusive tracer flux.
 
-      do j=jstr,jend
-        do i=istr,iend+1
-          FX(i,j)=0.25_8*(diff2(i,j,itrc)+diff2(i-1,j,itrc))&
-          &*pmon_u(i,j)*(Hz(i,j,k)+Hz(i-1,j,k))*(&
-          &t(i,j,k,nrhs,itrc)-t(i-1,j,k,nrhs,itrc)&
-          &)&
-          &*umask(i,j)
-        enddo
-      enddo
-      do j=jstr,jend+1
-        do i=istr,iend
-          FE(i,j)=0.25_8*(diff2(i,j,itrc)+diff2(i,j-1,itrc))&
-          &*pnom_v(i,j)*(Hz(i,j,k)+Hz(i,j-1,k))*(&
-          &t(i,j,k,nrhs,itrc)-t(i,j-1,k,nrhs,itrc)&
-          &)&
-          &*vmask(i,j)
-        enddo
-      enddo
+      call t3dmix_s_fluxes (istr,iend,jstr,jend, itrc, k, FX,FE)
       if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
         do j=jstr,jend
           do i=istr,iend+1

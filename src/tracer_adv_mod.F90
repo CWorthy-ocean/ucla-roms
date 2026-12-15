@@ -411,6 +411,7 @@ contains
     real(kind=8), intent(in), optional :: hz(1-bf:nx+bf,1-bf:ny+bf,nz)
     integer(kind=4) :: i, j, k
     real(kind=8) :: q, cpos, cff
+    logical :: vert                 ! advection: vertical fluxes, content C
     ! A cell may lose at most this fraction of its content: a cell the limiter
     ! drains would otherwise land at zero +- the rounding of the flux update
     ! (a few eps of its content, often below zero). The update's relative
@@ -419,33 +420,22 @@ contains
     ! headroom for other compilers and FMA. Conservation is unaffected.
     real(kind=8), parameter :: posdef_margin = 1._8 - 1.e-14_8
 
-    if (present(hz)) then
-      do k = 1, nz
-        do j = 1, ny
-          do i = 1, nx
-            cff = dt*pm(i,j)*pn(i,j)
-            q = cff*( max(fx3(i+1,j,k),0._8) + max(-fx3(i,j,k),0._8)&
-            &       + max(fe3(i,j+1,k),0._8) + max(-fe3(i,j,k),0._8) )
-            cpos = max(C(i,j,k)*hz(i,j,k),0._8)*posdef_margin
-            if (q <= cpos .or. rmask(i,j) == 0._8) then
-              rlim(i,j,k) = 1._8
-            else
-              rlim(i,j,k) = cpos/q
-            endif
-          enddo
-        enddo
-      enddo
-      return
-    endif
-
+    vert = .not. present(hz)
     do k = 1, nz
       do j = 1, ny
         do i = 1, nx
           cff = dt*pm(i,j)*pn(i,j)
-          q = cff*( max(fx3(i+1,j,k),0._8) + max(-fx3(i,j,k),0._8)&
-          &       + max(fe3(i,j+1,k),0._8) + max(-fe3(i,j,k),0._8)&
-          &       + max(fc3(i,j,k),0._8)   + max(-fc3(i,j,k-1),0._8) )
-          cpos = max(C(i,j,k),0._8)*posdef_margin
+          q = max(fx3(i+1,j,k),0._8) + max(-fx3(i,j,k),0._8)&
+          & + max(fe3(i,j+1,k),0._8) + max(-fe3(i,j,k),0._8)
+          ! Branches, not a factor 0: fc3 is stale on the diffusion path, and
+          ! hz is absent on the advection path
+          if (vert) then
+            q = cff*( q + max(fc3(i,j,k),0._8) + max(-fc3(i,j,k-1),0._8) )
+            cpos = max(C(i,j,k),0._8)*posdef_margin
+          else
+            q = cff*q
+            cpos = max(C(i,j,k)*hz(i,j,k),0._8)*posdef_margin
+          endif
           if (q <= cpos .or. rmask(i,j) == 0._8) then
             rlim(i,j,k) = 1._8
           else
