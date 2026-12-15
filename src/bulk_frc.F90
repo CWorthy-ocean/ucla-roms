@@ -51,7 +51,7 @@ module bulk_frc
   real(kind=8),public,allocatable,dimension(:,:) :: wspd_used  ! wind speed at rho point (also used in BGC routines)
   logical, public :: interp_bulk_frc = .false., check_bulk_frc_units = .false.
   ! Heights above the sea surface (m) of the input air temperature and humidity
-  real(kind=8) :: bulk_tair_height = 10.0_8, bulk_qair_height = 10.0_8
+  real(kind=8) :: bulk_tair_height = 2.0_8, bulk_qair_height = 2.0_8
   ! The tracers of the DIC and ALK restoring (restore_dic_alk), set by find_cflx_tracers
   integer(kind=4) :: itrc_dic=0, itrc_dic_alt=0, itrc_alk=0, itrc_alk_alt=0
   namelist /SURF_FRC_SETTINGS/ surf_frc_type, interp_bulk_frc, check_bulk_frc_units, interp_flux_frc,&

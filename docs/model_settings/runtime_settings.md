@@ -152,8 +152,8 @@ Optional: without the group there is no surface forcing (`surf_frc_type = 'none'
 | `interp_bulk_frc` | Interpolate bulk forcing from a 2x coarser input grid if .true. (default `.false.`) |
 | `check_bulk_frc_units` | Perform a check that bulk input files have expected units if .true. (default `.false.`) |
 | `interp_flux_frc` | Interpolate flux forcing from a 2x coarser input grid if .true. (default `.false.`) |
-| `bulk_tair_height` | Height, in m, of the input air temperature `Tair` (default `10.0`). ERA5's `t2m` is at 2 m. Must be between 0.5 and 100 |
-| `bulk_qair_height` | Height, in m, of the input specific humidity `qair` (default `10.0`). Humidity computed from ERA5's 2 m dewpoint `d2m` is at 2 m. Must be between 0.5 and 100 |
+| `bulk_tair_height` | Height, in m, of the input air temperature `Tair` (default `2.0`, the height in surface forcing from roms-tools: ERA5's `t2m`, CONUS404's `T2`). Set `10.0` for forcing with temperature at 10 m (JRA55-do, CORE) or to reproduce a run made before 2 m became the default. Must be between 0.5 and 100 |
+| `bulk_qair_height` | Height, in m, of the input specific humidity `qair` (default `2.0`, the height in surface forcing from roms-tools: humidity from the 2 m dewpoint of ERA5 or CONUS404). Set `10.0` for forcing with humidity at 10 m or to reproduce a run made before 2 m became the default. Must be between 0.5 and 100 |
 
 `uwnd` and `vwnd` must be 10 m winds (as in ERA5 and CONUS404 forcing from roms-tools). The bulk formulae, MARBL's `u10_sqr`, CDR_LITE's gas exchange and the current-feedback stress all take them as 10 m winds.
 
