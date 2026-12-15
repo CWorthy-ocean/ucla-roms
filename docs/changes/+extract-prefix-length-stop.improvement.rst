@@ -1,0 +1,1 @@
+When a nesting file's prefix (child name) is longer than 20 characters, C-Star's cap, ROMS now stops with a message naming the prefix, when boundary extraction starts at the end of the first step, instead of silently cutting it in builds without ParallelIO.
