@@ -55,8 +55,7 @@ module tracer_adv_mod
   ! save are cheap there. A larger value may pay off where messages are
   ! expensive (high network latency, many ranks per tracer row).
   !
-  ! Diagnostics of the limiter, all off by default and none changing the
-  ! model state:
+  ! Diagnostic of the limiter, off by default, not changing the model state:
   !   posdef_report      once a model day, per limited tracer and separately
   !                      for advection and lateral diffusion: the cells with
   !                      R < 1 per third of the levels, how many of them were
@@ -66,16 +65,7 @@ module tracer_adv_mod
   !                      smallest R (report_posdef_limit). Counted by
   !                      posdef_tally in its own pass over R after
   !                      posdef_ratio, which is the same with it on or off.
-  !   posdef_output_3d   where and how often the limiter acts on the advection
-  !                      fluxes, per cell of each output tracer, over each
-  !                      output period: the fraction of steps with R < 1, the
-  !                      mean of 1-R and the fraction of steps the cell
-  !                      entered empty. Summed by accum_posdef_3d, written to
-  !                      <root>_posdef by posdef_output.
-  !   wimp_output_3d     in the same file, the share of the vertical transport
-  !                      that is implicit (adaptive implicit advection, Wi of
-  !                      omega), from posdef_output. Needs no limiter.
-  ! Nothing is allocated for a diagnostic that is off.
+  ! Nothing is allocated for it when it is off.
 
 #include "set_global_definitions.h"
   use namelist_open_mod, only: open_namelist_file
@@ -93,9 +83,7 @@ module tracer_adv_mod
 
   public :: read_nml_tracer_adv, init_tracer_adv, record_tracer_adv_settings
   public :: posdef_ratio, exchange_posdef_ratio, posdef_tally, report_posdef_limit
-  public :: accum_posdef_3d, posdef_output_3d, output_period_posdef, nrpf_posdef, wimp_output_3d
   public :: LIM_ADV, LIM_DIFF
-  public :: npd, pd_trc, pd_nstep, pd_frac, pd_1mr, pd_empty
   public :: scheme, vscheme, split_flux, posdef_limit, mpdata_iters, mpdata_plain
   public :: first_thickness_aware
   public :: split_slot, split_flush, batch_trc, nslot
@@ -113,7 +101,6 @@ module tracer_adv_mod
   ! Limiter paths, for posdef_report: advection, lateral diffusion
   integer(kind=4), parameter :: LIM_ADV = 1, LIM_DIFF = 2
 
-  integer(kind=4), parameter :: max_listed = 200
   integer(kind=4), parameter :: max_batch = 1    ! split tracers per batch (slots)
   character(len=15) :: module_name = "tracer_adv_mod"
 
@@ -132,20 +119,11 @@ module tracer_adv_mod
   integer(kind=4)   :: mpdata_iters = 1       ! antidiffusive corrections (MPDATA)
   logical           :: mpdata_plain = .false. ! MPDATA without the third-order
                                               ! terms and the beta-ratio limiter
-  ! Limiter diagnostics (see above): the daily report; the 3-D output file
-  ! <root>_posdef, its period (s), records per file and tracers (default:
-  ! the autotroph pools and NO3, NH4, PO4, Fe, SiO3); and, in the same file,
-  ! the implicit share of the vertical transport
+  ! Limiter diagnostic (see above): the daily report in the log
   logical           :: posdef_report = .false.
-  logical           :: posdef_output_3d = .false.
-  real(kind=8)      :: output_period_posdef = 86400._8
-  integer(kind=4)   :: nrpf_posdef = 30
-  character(len=32) :: posdef_output_tracers(max_listed) = ''
-  logical           :: wimp_output_3d = .false.
   namelist /TRACER_ADVECTION_SETTINGS/ ts_horizontal, ts_vertical,&
   &bgc_horizontal, bgc_vertical, bgc_posdef_limit, mpdata_iters, mpdata_plain,&
-  &posdef_report, posdef_output_3d, output_period_posdef, nrpf_posdef,&
-  &posdef_output_tracers, wimp_output_3d
+  &posdef_report
 
   integer(kind=4), allocatable :: scheme(:), vscheme(:)
   logical, allocatable :: split_flux(:), posdef_limit(:)
@@ -177,16 +155,6 @@ module tracer_adv_mod
   real(kind=8), allocatable :: lim_wh(:,:), lim_rmin(:,:)
   integer(kind=4), allocatable :: kband(:)
   integer(kind=4) :: lim_nstep = 0
-
-  ! posdef_output_3d: the npd output tracers pd_trc(n) (pd_idx: n of a
-  ! tracer, 0 if not output), their steps since the last write and, per cell
-  ! (0:nx+1, 0:ny+1 so the written slices can include the domain-edge
-  ! ghosts, which stay 0), the number of steps with R < 1, the sum of 1-R and
-  ! the number of steps entered empty
-  integer(kind=4) :: npd = 0
-  integer(kind=4), allocatable :: pd_trc(:), pd_idx(:)
-  integer(kind=8), allocatable :: pd_nstep(:)
-  real(kind=8), allocatable :: pd_frac(:,:,:,:), pd_1mr(:,:,:,:), pd_empty(:,:,:,:)
 
 contains
 
@@ -221,8 +189,6 @@ contains
     call add_setting('mpdata_iters', mpdata_iters)
     call add_setting('mpdata_plain', mpdata_plain)
     call add_setting('posdef_report', posdef_report)
-    call add_setting('posdef_output_3d', posdef_output_3d)
-    call add_setting('wimp_output_3d', wimp_output_3d)
   end subroutine record_tracer_adv_settings
 
 !------------------------------------------------------------------------------
@@ -300,9 +266,9 @@ contains
         rlim = 1._8                     ! halo stays 1 at the domain edges
       endif
     endif
-    if ((posdef_report .or. posdef_output_3d) .and. .not. bgc_posdef_limit) then
+    if (posdef_report .and. .not. bgc_posdef_limit) then
       call error_log%raise_global(context=module_name//"/"//sr_name,&
-      &info="TRACER_ADVECTION_SETTINGS: posdef_report and posdef_output_3d need bgc_posdef_limit = .true.")
+      &info="TRACER_ADVECTION_SETTINGS: posdef_report needs bgc_posdef_limit = .true.")
     endif
     if (posdef_report .and. any(posdef_limit)) then
       allocate(lim_ncell(3,nt,2), lim_nempty(nt,2), lim_wh(nt,2), lim_rmin(nt,2), kband(nz))
@@ -311,11 +277,6 @@ contains
         kband(k) = min(3, 1 + (3*(nz-k))/nz)
       enddo
     endif
-    if (output_period_posdef <= 0._8 .or. nrpf_posdef < 1) then
-      call error_log%raise_global(context=module_name//"/"//sr_name,&
-      &info="TRACER_ADVECTION_SETTINGS: output_period_posdef must be > 0 and nrpf_posdef >= 1")
-    endif
-    call init_posdef_output_3d
 
     if (mynode == 0) then
       if (lowcase(trim(adjustl(ts_vertical))) == 'default' .and.&
@@ -337,10 +298,6 @@ contains
           if (posdef_report) write(*,'(3x,A)') 'positivity limiter: daily report (posdef_report)'
         endif
       endif
-      if (posdef_output_3d) write(*,'(3x,A,I0,A,F10.1,A)') 'positivity limiter: 3-D output of ',&
-      &npd, ' tracers (posdef_output_3d), every ', output_period_posdef, ' s'
-      if (wimp_output_3d) write(*,'(3x,A,F10.1,A)') 'implicit share of the vertical transport: '//&
-      &'3-D output (wimp_output_3d), every ', output_period_posdef, ' s'
       if (any_mpdata) then
         if (mpdata_plain) then
           write(*,'(3x,A,I0,A)') 'MPDATA: plain (no third-order terms, no beta-ratio limiter), ',&
@@ -621,118 +578,6 @@ contains
     lim_rmin = 1._8
 
   end subroutine report_posdef_limit
-
-!------------------------------------------------------------------------------
-  subroutine init_posdef_output_3d
-    ! posdef_output_3d: resolve the output tracers and allocate their sums.
-    ! Default: the autotroph pools and NO3, NH4, PO4, Fe, SiO3 (all limited
-    ! when bgc_posdef_limit is on, as they are BGC tracers).
-    character(len=4), parameter :: nutr(5) = [character(len=4) :: 'no3', 'nh4', 'po4', 'fe', 'sio3']
-    character(len=*), parameter :: ctx = "tracer_adv_mod/init_posdef_output_3d"
-    integer(kind=4) :: itrc, n
-    logical :: sel(nt), found
-
-    if (.not. posdef_output_3d) return
-    sel = .false.
-    if (all(len_trim(posdef_output_tracers) == 0)) then
-      do itrc = 1, nt
-        sel(itrc) = posdef_limit(itrc) .and. (is_autotroph_pool(itrc) .or.&
-        &any(lowcase(trim(t_vname(itrc))) == nutr))
-      enddo
-    else
-      do n = 1, max_listed
-        if (len_trim(posdef_output_tracers(n)) == 0) cycle
-        found = .false.
-        do itrc = 1, nt
-          if (lowcase(trim(posdef_output_tracers(n))) /= lowcase(trim(t_vname(itrc)))) cycle
-          found = .true.
-          if (.not. posdef_limit(itrc)) then
-            call error_log%raise_global(context=ctx, info="TRACER_ADVECTION_SETTINGS: "//&
-            &"posdef_output_tracers: '"//trim(t_vname(itrc))//"' is not limited (temperature "//&
-            &"and salinity never are)")
-          endif
-          sel(itrc) = .true.
-        enddo
-        if (.not. found) then
-          call error_log%raise_global(context=ctx, info="TRACER_ADVECTION_SETTINGS: "//&
-          &"unknown tracer '"//trim(posdef_output_tracers(n))//"' in posdef_output_tracers")
-        endif
-      enddo
-    endif
-    npd = count(sel)
-    if (npd == 0) then
-      call error_log%raise_global(context=ctx, info="TRACER_ADVECTION_SETTINGS: "//&
-      &"posdef_output_3d is on but none of its tracers is limited")
-      return
-    endif
-    allocate(pd_trc(npd), pd_idx(nt), pd_nstep(npd))
-    pd_idx = 0
-    n = 0
-    do itrc = 1, nt
-      if (.not. sel(itrc)) cycle
-      n = n + 1
-      pd_trc(n) = itrc
-      pd_idx(itrc) = n
-    enddo
-    pd_nstep = 0
-    allocate(pd_frac(0:nx+1,0:ny+1,nz,npd), pd_1mr(0:nx+1,0:ny+1,nz,npd), pd_empty(0:nx+1,0:ny+1,nz,npd))
-    pd_frac = 0._8; pd_1mr = 0._8; pd_empty = 0._8
-
-  end subroutine init_posdef_output_3d
-
-!------------------------------------------------------------------------------
-  logical function is_autotroph_pool(itrc)
-    ! MARBL names the pools of autotroph type <p> <p>C, <p>Chl, <p>Fe, <p>P,
-    ! <p>Si and <p>CaCO3 (those it has), and every type has Chl: tracer itrc
-    ! is a pool if it is <p><pool> and a tracer <p>Chl exists.
-    integer(kind=4), intent(in) :: itrc
-    character(len=5), parameter :: pool(6) = [character(len=5) :: 'c', 'chl', 'fe', 'p', 'si', 'caco3']
-    character(len=:), allocatable :: name
-    integer(kind=4) :: ichl, l, p
-
-    is_autotroph_pool = .false.
-    name = lowcase(trim(t_vname(itrc)))
-    do ichl = 1, nt
-      l = len_trim(t_vname(ichl))
-      if (l <= 3) cycle
-      if (lowcase(t_vname(ichl)(l-2:l)) /= 'chl') cycle
-      do p = 1, size(pool)
-        if (name == lowcase(t_vname(ichl)(1:l-3))//trim(pool(p))) is_autotroph_pool = .true.
-      enddo
-    enddo
-
-  end function is_autotroph_pool
-
-!------------------------------------------------------------------------------
-  subroutine accum_posdef_3d(slots, trcs, C)
-    ! posdef_output_3d: add one advection step of the output tracers among
-    ! trcs (slots) to the sums, with the R the fluxes are scaled by. C is
-    ! the tracer content array (t of the time level being updated).
-    integer(kind=4), intent(in) :: slots(:), trcs(:)
-    real(kind=8), intent(in)    :: C(1-bf:,1-bf:,:,:)
-    integer(kind=4) :: n, ip, s, i, j, k
-    real(kind=8) :: r
-
-    if (npd == 0) return
-    do n = 1, size(slots)
-      ip = pd_idx(trcs(n))
-      if (ip == 0) cycle
-      s = slots(n)
-      pd_nstep(ip) = pd_nstep(ip) + 1
-      do k = 1, nz
-        do j = 1, ny
-          do i = 1, nx
-            r = rlim(i,j,k,s)
-            pd_frac(i,j,k,ip) = pd_frac(i,j,k,ip) + merge(1._8, 0._8, r < 1._8)
-            pd_1mr(i,j,k,ip) = pd_1mr(i,j,k,ip) + (1._8 - r)
-            pd_empty(i,j,k,ip) = pd_empty(i,j,k,ip)&
-            &+ merge(rmask(i,j), 0._8, C(i,j,k,trcs(n)) <= 0._8)
-          enddo
-        enddo
-      enddo
-    enddo
-
-  end subroutine accum_posdef_3d
 
 !------------------------------------------------------------------------------
   subroutine exchange_posdef_ratio(slots)

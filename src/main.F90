@@ -531,7 +531,6 @@ contains
     use step2d_mod, only: step2d
     use step3d_t_mod, only: step3d_t
     use tracer_adv_mod, only: report_posdef_limit
-    use posdef_output, only: wrt_posdef, accum_wimp
     use step3d_uv_mod, only: step3d_uv1, step3d_uv2
     use visc3d_mod, only: visc3d => visc3d_s
     use scalars, only: visc_on, diff_on
@@ -721,7 +720,6 @@ contains
     call reg_tic(rg_step3d_t)
     call step3d_t(0, tstep=iic)
     call reg_toc(rg_step3d_t)
-    call accum_wimp     ! wimp_output_3d (TRACER_ADVECTION_SETTINGS); no-op when off
 !GOOD
     if (diff_on) then
       call reg_tic(rg_t3dmix)
@@ -792,7 +790,6 @@ contains
     if (do_cdr_gas_exch_output) call wrt_cdr_gas
 #endif
     if (do_zslice) call wrt_zslice
-    call wrt_posdef     ! posdef_output_3d, wimp_output_3d; no-op when off
     if (wrt_frc)    call wrt_frc_output
 
 #ifdef MARBL

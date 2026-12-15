@@ -245,10 +245,6 @@ ROMS stops at start-up on a value not in the lists below, on `mpdata_iters` belo
 | `mpdata_iters` | Antidiffusive passes of MPDATA, at least 1 (default `1`) |
 | `mpdata_plain` | `.true.`: MPDATA without the third-order terms and the beta-ratio limiter, which is cheaper and still positive definite, but not monotone (default `.false.`) |
 | `posdef_report` | `.true.`: once a model day, the log reports per limited tracer, separately for advection and lateral diffusion, the cells the limiter scaled (by thirds of the vertical levels), how many of them were already empty, the content withheld and the smallest factor. Needs `bgc_posdef_limit` (default `.false.`) |
-| `posdef_output_3d` | `.true.`: writes the file `<root>_posdef` with, for each output tracer, 3-D means over each output period of the fraction of advection steps the limiter scaled a cell (`<tracer>_limfrac`), the mean of 1 minus its factor (`<tracer>_lim1mR`) and the fraction of steps a cell started empty (`<tracer>_limempty`). Needs `bgc_posdef_limit` (default `.false.`) |
-| `output_period_posdef`, `nrpf_posdef` | Averaging and output period of `<root>_posdef` in seconds (default `86400`), and records per file (default `30`). The means are not carried across a restart |
-| `posdef_output_tracers` | Tracers written by `posdef_output_3d`, by name; they must be limited (default: the autotroph pools and NO3, NH4, PO4, Fe, SiO3) |
-| `wimp_output_3d` | `.true.`: also writes to `<root>_posdef`, at w-points, the mean share of the vertical transport carried by the adaptive implicit vertical advection (`wimp_frac`) and the fraction of steps it is active (`wimp_on`). Works without the limiter (default `.false.`) |
 
 HSIMT and MPDATA use the explicit vertical velocity only; the implicit part (adaptive implicit vertical advection) is solved together with vertical mixing, as for every other tracer. Their predictor step keeps the block's `default` vertical scheme. `upstream_ts_land_curv` applies only to `'u3'` horizontally.
 

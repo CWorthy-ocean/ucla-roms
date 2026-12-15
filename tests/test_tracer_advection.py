@@ -19,10 +19,9 @@ or check the output directly.
 - Conservation: in the closed analytical box of test_cdr_box.py, the inventory
   of two passive tracers with fronts and empty cells stays constant to roundoff
   (2e-16 relative over 24 steps) under every scheme, with and without the
-  limiter, which acts here except under the monotone HSIMT.
-- The limiter diagnostics (posdef_report, posdef_output_3d, wimp_output_3d)
-  leave the model output bit-identical and write sensible means to
-  <root>_posdef.
+  limiter, which acts here under every scheme.
+- The limiter's log report (posdef_report) leaves the model output
+  bit-identical.
 - Settings that cannot work stop ROMS at start-up.
 """
 import shutil
@@ -250,36 +249,15 @@ def test_limiter_keeps_tracer_non_negative(tmp_path, tadv_conf, input_dir):
 
 
 def test_limiter_diagnostics(tmp_path, tadv_conf, input_dir):
-    """The diagnostics only read the limiter's factor: the history and BGC output
-    are bit-identical with them on, and <root>_posdef holds fractions in [0, 1],
-    with limiting where the MARBL case starts with empty cells."""
+    """The log report only reads the limiter's factor: the history and BGC output
+    are bit-identical with it on."""
     limited = {"bgc_posdef_limit": True}
-    diags = {**limited, "posdef_report": True, "posdef_output_3d": True,
-             "output_period_posdef": 100, "wimp_output_3d": True,
-             "posdef_output_tracers": ["NO3", "spChl", "Fe"]}
     off = _variable_hashes(tadv_conf, _with_settings(_marbl_nml(input_dir), limited),
                            tmp_path / "off")
-    on = _variable_hashes(tadv_conf, _with_settings(_marbl_nml(input_dir), diags),
+    on = _variable_hashes(tadv_conf, _with_settings(_marbl_nml(input_dir),
+                                                    {**limited, "posdef_report": True}),
                           tmp_path / "on")
     assert on == off
-    pieces = sorted((tmp_path / "on").glob("roms_posdef.*.?.nc"))
-    assert pieces, "no <root>_posdef file"
-    prefix = pieces[0].name.rsplit(".", 2)[0]
-    path = get_summary_value(tmp_path / "on", prefix=prefix).path
-    with xr.open_dataset(path) as ds:
-        assert ds.sizes["time"] == 2  # 10 steps of 20 s, a record every 100 s
-        names = [f"{t}{s}" for t in ("NO3", "spChl", "Fe")
-                 for s in ("_limfrac", "_lim1mR", "_limempty")] + ["wimp_frac", "wimp_on"]
-        for name in names:
-            values = ds[name].values
-            assert np.all((values >= 0) & (values <= 1)), name
-        # The test case starts with empty spChl cells, which the limiter stops
-        # (R = 0); NO3 and Fe are not limited in 10 steps, and the implicit
-        # vertical advection does not switch on here.
-        assert float(ds["spChl_limfrac"].max()) > 0
-        assert float(ds["spChl_limempty"].max()) > 0
-        for t in ("NO3", "spChl", "Fe"):
-            assert np.all(ds[f"{t}_lim1mR"].values <= ds[f"{t}_limfrac"].values), t
 
 
 # name: settings of the conservation test (the limiter acts on the passive tracers)
@@ -309,7 +287,8 @@ def box_conf(tmp_path_factory) -> ROMSConfiguration:
 
 def _inventories(run_dir: Path) -> dict:
     """{tracer: inventory sum(Hz*t*area) at each output record}, from the history
-    (tracers) and the random output (Hz) written at the same steps."""
+    (tracers) and the random output (Hz) written at the same steps, and the
+    passive fields themselves."""
     his = join_output(run_dir, sorted({p.name.rsplit(".", 2)[0] for p in run_dir.glob("roms_his.*.0.nc")})[0])
     rnd = join_output(run_dir, sorted({p.name.rsplit(".", 2)[0] for p in run_dir.glob("roms_rnd.*.0.nc")})[0])
     with xr.open_dataset(his, decode_times=False) as h, xr.open_dataset(rnd, decode_times=False) as r:
@@ -319,17 +298,18 @@ def _inventories(run_dir: Path) -> dict:
             c = h[f"passive_tracer{n}"].values[-hz.shape[0]:, :, 1:-1, 1:-1]
             out[n] = (hz * c).sum(axis=(1, 2, 3))
             out[f"min{n}"] = float(c.min())
+            out[f"field{n}"] = c
     return out
 
 
-@pytest.mark.parametrize("name", list(BOX_SCHEMES))
-def test_box_conservation(tmp_path, box_conf, input_dir, name):
-    """Closed box, CDR releases driving the flow (their water carries no passive
-    tracer), lateral diffusion on: the passive inventories stay constant to roundoff,
-    and with the limiter the tracers stay non-negative and the limiter acts
-    (except with HSIMT, which needs it nowhere). The default scheme takes one of the
-    tracers below zero here, so the box tests the limiter where it matters."""
-    cdr_file = _write_box_cdr_file(tmp_path, n_tracers=2 + N_PASSIVE)
+# {name of an unlimited BOX_SCHEMES case: its _inventories}, filled by test_box_conservation
+_BOX_UNLIMITED = {}
+
+
+def _box_run(box_conf, input_dir, run_dir: Path, settings: dict) -> dict:
+    """One run of the closed box with ``settings``; its _inventories."""
+    run_dir.mkdir(exist_ok=True)
+    cdr_file = _write_box_cdr_file(run_dir, n_tracers=2 + N_PASSIVE)
     nml = box_namelist(input_dir, cdr_file)
     nml["PARAM_SETTINGS"]["nt_passive"] = N_PASSIVE
     nml["TS_OUTPUT_SETTINGS"]["wrt_passive"] = True
@@ -338,27 +318,42 @@ def test_box_conservation(tmp_path, box_conf, input_dir, name):
     nml["BASIC_OUTPUT_SETTINGS"].update({"output_period_his": period, "nrpf_his": 10})
     nml["RANDOM_OUTPUT_SETTINGS"] = {"do_random": True, "output_period_random": period,
                                      "nrpf_random": 10}
-    settings = dict(BOX_SCHEMES[name])
-    if settings.get("bgc_posdef_limit"):
-        settings.update({"posdef_output_3d": True, "output_period_posdef": NSTEPS * DT,
-                         "posdef_output_tracers": [f"passive_tracer{n}" for n in range(1, N_PASSIVE + 1)]})
     _with_settings(nml, settings)
-    box_conf.run(nml, cwd=tmp_path)
+    box_conf.run(nml, cwd=run_dir)
+    return _inventories(run_dir)
 
-    inv = _inventories(tmp_path)
+
+@pytest.mark.parametrize("name", list(BOX_SCHEMES))
+def test_box_conservation(tmp_path, box_conf, input_dir, name):
+    """Closed box, CDR releases driving the flow (their water carries no passive
+    tracer), lateral diffusion on: the passive inventories stay constant to roundoff,
+    and with the limiter the tracers stay non-negative and the limiter acts: the
+    passive fields differ from the same scheme without it. (With HSIMT it acts only
+    on the lateral diffusion of the first steps, which is evaluated from t(nrhs) and
+    applied after the advection.) The default scheme takes one of the tracers below
+    zero here, so the box tests the limiter where it matters."""
+    settings = BOX_SCHEMES[name]
+    inv = _box_run(box_conf, input_dir, tmp_path, settings)
+    limited = settings.get("bgc_posdef_limit", False)
+    if not limited:
+        _BOX_UNLIMITED[name] = inv
+
     for n in range(1, N_PASSIVE + 1):
         rel = np.abs(inv[n] / inv[n][0] - 1.0).max()
         assert rel < 1e-12, f"passive_tracer{n}: inventory changed by {rel:.2e} (relative)"
     if name == "default":
         assert min(inv[f"min{n}"] for n in range(1, N_PASSIVE + 1)) < 0.0, "no undershoot to test"
-    if settings.get("bgc_posdef_limit"):
+    if limited:
         assert min(inv[f"min{n}"] for n in range(1, N_PASSIVE + 1)) >= 0.0
-        pdef = join_output(tmp_path, sorted({p.name.rsplit(".", 2)[0]
-                                             for p in tmp_path.glob("roms_posdef.*.0.nc")})[0])
-        with xr.open_dataset(pdef, decode_times=False) as ds:
-            acted = float(ds["passive_tracer1_limfrac"].max()) > 0
-        # HSIMT is monotone: it never draws a cell below zero, so the limiter idles
-        assert acted == (settings.get("bgc_horizontal") != "hsimt"), f"limiter acted: {acted}"
+        unlimited_settings = {k: v for k, v in settings.items() if k != "bgc_posdef_limit"}
+        unlimited_name = next((k for k, v in BOX_SCHEMES.items() if v == unlimited_settings),
+                              f"unlimited_{name}")
+        if unlimited_name not in _BOX_UNLIMITED:
+            _BOX_UNLIMITED[unlimited_name] = _box_run(box_conf, input_dir, tmp_path / "unlimited",
+                                                      unlimited_settings)
+        ref = _BOX_UNLIMITED[unlimited_name]
+        assert not all(np.array_equal(inv[f"field{n}"], ref[f"field{n}"])
+                       for n in range(1, N_PASSIVE + 1)), "the limiter did not act"
 
 
 # case: (settings, other namelist changes, stable substrings of the message)
@@ -382,13 +377,7 @@ STOPS = {
     "ts_mpdata": ({"ts_horizontal": "mpdata"}, {},
                   ["ts_horizontal = 'mpdata'", "bgc_horizontal"]),
     "report_without_limiter": ({"posdef_report": True}, {},
-                               ["posdef_report and posdef_output_3d need bgc_posdef_limit"]),
-    "output_unknown_tracer": ({"bgc_posdef_limit": True, "posdef_output_3d": True,
-                               "posdef_output_tracers": ["XYZ"]}, {},
-                              ["unknown tracer 'XYZ' in posdef_output_tracers"]),
-    "output_temperature": ({"bgc_posdef_limit": True, "posdef_output_3d": True,
-                            "posdef_output_tracers": ["temp"]}, {},
-                           ["'temp' is not limited"]),
+                               ["posdef_report needs bgc_posdef_limit"]),
 }
 
 
