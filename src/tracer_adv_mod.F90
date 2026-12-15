@@ -41,21 +41,10 @@ module tracer_adv_mod
   ! tracer from above (not monotone), so it does not damp extrema. It is
   ! offered for the passive block only: temperature can be negative.
   !
-  ! Batches: the split tracers are processed in batches of up to max_batch
-  ! tracers, each with its own slot (slab of the 3-D flux arrays fx3, fe3, fc3
-  ! and of rlim). step3d_t fills a slot per tracer; after the last tracer of a
-  ! batch the batch is finished together (tracer_adv_schemes_mod), so the halo
-  ! exchanges of the limiting factor R (and of the MPDATA intermediate field)
-  ! are packed into one message set per batch. Each tracer sees exactly the
-  ! operations of a one-tracer-at-a-time update, so the results do not depend
-  ! on max_batch. Memory: about 4 tile-sized 3-D arrays per slot (5 with
-  ! MPDATA), 1.6 MB per slot for a 21 x 42 x 40 tile. max_batch = 1 (one
-  ! exchange per tracer, as before) is the fastest measured: on one 128-core
-  ! node (CCS 16 km, 64 ranks bound to cores, 32 tracers) batches of 4 or 8
-  ! made the limiter run ~35% and HSIMT ~10% slower, because a batch's flux
-  ! slabs leave the cache before they are applied, while the exchanges they
-  ! save are cheap there. A larger value may pay off where messages are
-  ! expensive (high network latency, many ranks per tracer row).
+  ! The split tracers are processed one at a time: step3d_t stores a
+  ! tracer's horizontal fluxes in fx3, fe3, and tracer_adv_schemes_mod adds
+  ! the vertical fluxes (fc3), limits them (R in rlim) and applies them.
+  ! Memory: about 4 tile-sized 3-D arrays (5 with MPDATA).
   !
   ! Diagnostic of the limiter, off by default, not changing the model state:
   !   posdef_report      once a model day, per limited tracer and separately
@@ -88,7 +77,6 @@ module tracer_adv_mod
   public :: LIM_ADV, LIM_DIFF
   public :: scheme, vscheme, split_flux, posdef_limit, mpdata_iters, mpdata_plain
   public :: first_thickness_aware
-  public :: split_slot, split_flush, batch_trc, nslot
   public :: SCHEME_DEFAULT, SCHEME_MPDATA, SCHEME_HSIMT
   public :: VSCHEME_U3, VSCHEME_C4, VSCHEME_SPLINE
   public :: any_split, any_hsimt, any_mpdata, fx3, fe3, fc3, rlim
@@ -103,7 +91,6 @@ module tracer_adv_mod
   ! Limiter paths, for posdef_report: advection, lateral diffusion
   integer(kind=4), parameter :: LIM_ADV = 1, LIM_DIFF = 2
 
-  integer(kind=4), parameter :: max_batch = 1    ! split tracers per batch (slots)
   character(len=15) :: module_name = "tracer_adv_mod"
 
   ! Namelist TRACER_ADVECTION_SETTINGS (any case).
@@ -134,21 +121,15 @@ module tracer_adv_mod
   integer(kind=4) :: first_thickness_aware = 1
   logical :: any_split = .false.                 ! some tracer is split_flux
   logical :: any_hsimt = .false., any_mpdata = .false.   ! some tracer has that scheme
-  ! Batches: slot of each split tracer, whether the batch ends with it, and
-  ! the tracer in each slot of the current batch
-  integer(kind=4) :: nslot = 0
-  integer(kind=4), allocatable :: split_slot(:), batch_trc(:)
-  logical, allocatable :: split_flush(:)
 
-  ! Corrector flux scratch, one slab per slot (one tile per rank: indices
-  ! 1:nx, 1:ny), allocated once and only if some tracer is split.
+  ! Corrector flux scratch of the tracer being updated (one tile per rank:
+  ! indices 1:nx, 1:ny), allocated once and only if some tracer is split.
   ! Faces: fx3(i) between cells i-1 and i, fe3(j) between j-1 and j,
   ! fc3(k) between k and k+1, with fc3(:,:,0) = fc3(:,:,nz) = 0.
-  real(kind=8), allocatable :: fx3(:,:,:,:), fe3(:,:,:,:), fc3(:,:,:,:)
-  ! Limiting factor of each cell, one slab per slot, with a halo of 1 for the
-  ! donor lookup of the faces on the tile edge (shape expected by
-  ! exchange_xxx: 1-bf:n+bf).
-  real(kind=8), allocatable :: rlim(:,:,:,:)
+  real(kind=8), allocatable :: fx3(:,:,:), fe3(:,:,:), fc3(:,:,:)
+  ! Limiting factor of each cell, with a halo of 1 for the donor lookup of
+  ! the faces on the tile edge (shape expected by exchange_xxx: 1-bf:n+bf).
+  real(kind=8), allocatable :: rlim(:,:,:)
 
   ! posdef_report: sums since the last report, (.., itrc, path): cells with
   ! R < 1 per third of the levels (1 top, 2 middle, 3 bottom; kband(k)), of
@@ -200,7 +181,7 @@ contains
     use numerics_settings_mod, only: adv_isoneutral, parabolic_splines
     use diagnostics, only: diag_trc
     use upscale_output, only: do_upscale
-    integer(kind=4) :: itrc, n, last, k
+    integer(kind=4) :: itrc, k
     integer(kind=4) :: active_scheme, active_vscheme, passive_scheme, passive_vscheme
     character(len=15) :: sr_name = "init_tracer_adv"
 
@@ -228,24 +209,6 @@ contains
       split_flux(itrc) = (scheme(itrc) /= SCHEME_DEFAULT) .or. posdef_limit(itrc)
     enddo
     any_split = any(split_flux)
-    ! Slots: the n-th split tracer goes to slot mod(n-1,max_batch)+1, and a
-    ! batch ends when the slots are full or with the last split tracer
-    allocate(split_slot(nt), split_flush(nt))
-    split_slot = 0
-    split_flush = .false.
-    nslot = min(max_batch, count(split_flux))
-    n = 0
-    last = 0
-    do itrc = 1, nt
-      if (.not. split_flux(itrc)) cycle
-      n = n + 1
-      split_slot(itrc) = mod(n-1, max_batch) + 1
-      split_flush(itrc) = (split_slot(itrc) == max_batch)
-      last = itrc
-    enddo
-    if (last > 0) split_flush(last) = .true.
-    allocate(batch_trc(max(nslot,1)))
-    batch_trc = 0
     any_hsimt = any(scheme == SCHEME_HSIMT)
     any_mpdata = any(scheme == SCHEME_MPDATA)
     if (mpdata_iters < 1) then
@@ -270,10 +233,10 @@ contains
         &"do not work with adv_isoneutral (NUMERICS_SETTINGS), diag_trc (DIAGNOSTICS_SETTINGS) "//&
         &"or do_upscale (UPSCALE_SETTINGS); use 'u3' and passive_posdef_limit = .false. or switch those off")
       endif
-      allocate(fx3(1:nx+1,1:ny,nz,nslot), fe3(1:nx,1:ny+1,nz,nslot), fc3(1:nx,1:ny,0:nz,nslot))
+      allocate(fx3(1:nx+1,1:ny,nz), fe3(1:nx,1:ny+1,nz), fc3(1:nx,1:ny,0:nz))
       fx3 = 0._8; fe3 = 0._8; fc3 = 0._8
       if (any(posdef_limit)) then
-        allocate(rlim(1-bf:nx+bf,1-bf:ny+bf,nz,nslot))
+        allocate(rlim(1-bf:nx+bf,1-bf:ny+bf,nz))
         rlim = 1._8                     ! halo stays 1 at the domain edges
       endif
     endif
@@ -423,14 +386,12 @@ contains
 
 
 !------------------------------------------------------------------------------
-  ! Positivity-only limiter, in three steps so that the halo exchange of R can
-  ! be shared by a batch of tracers: posdef_ratio (per tracer), then
-  ! exchange_posdef_ratio (per batch), then each flux is scaled by the R of
-  ! its donor cell where the flux divergence is applied
-  ! (tracer_adv_schemes_mod, finish_batch; for the lateral diffusion
-  ! fluxes, t3dmix_mod).
+  ! Positivity-only limiter, in three steps per tracer: posdef_ratio, then
+  ! exchange_posdef_ratio, then each flux is scaled by the R of its donor
+  ! cell where the flux divergence is applied (tracer_adv_schemes_mod,
+  ! apply_split_corrector; for the lateral diffusion fluxes, t3dmix_mod).
   !
-  ! The face fluxes FX, FE, FC of slot s (fx3, fe3, fc3) are scaled so that
+  ! The face fluxes FX, FE, FC (fx3, fe3, fc3) are scaled so that
   ! the explicit update
   !   C -= dt*pm*pn*(FX(i+1)-FX(i) + FE(j+1)-FE(j) + FC(k)-FC(k-1))
   ! cannot make any cell negative. C is the cell content (Hz*tracer plus the
@@ -442,11 +403,10 @@ contains
   ! scaled by the R of its donor cell. At the domain edge the donor ghost has
   ! R = 1 (inflow carries data values); land cells have R = 1 (their fluxes
   ! are zero except river faces, which bring water in and are not limited).
-  subroutine posdef_ratio(s, C, hz)
-    ! R of every interior cell of slot s from its final fluxes and content C.
+  subroutine posdef_ratio(C, hz)
+    ! R of every interior cell from its final fluxes and content C.
     ! With hz (lateral diffusion, t3dmix): the fluxes are horizontal only
     ! (fc3 is not used) and C is a concentration, the content being C*hz.
-    integer(kind=4), intent(in) :: s
     real(kind=8), intent(in)    :: C(1-bf:nx+bf,1-bf:ny+bf,nz)
     real(kind=8), intent(in), optional :: hz(1-bf:nx+bf,1-bf:ny+bf,nz)
     integer(kind=4) :: i, j, k
@@ -464,13 +424,13 @@ contains
         do j = 1, ny
           do i = 1, nx
             cff = dt*pm(i,j)*pn(i,j)
-            q = cff*( max(fx3(i+1,j,k,s),0._8) + max(-fx3(i,j,k,s),0._8)&
-            &       + max(fe3(i,j+1,k,s),0._8) + max(-fe3(i,j,k,s),0._8) )
+            q = cff*( max(fx3(i+1,j,k),0._8) + max(-fx3(i,j,k),0._8)&
+            &       + max(fe3(i,j+1,k),0._8) + max(-fe3(i,j,k),0._8) )
             cpos = max(C(i,j,k)*hz(i,j,k),0._8)*posdef_margin
             if (q <= cpos .or. rmask(i,j) == 0._8) then
-              rlim(i,j,k,s) = 1._8
+              rlim(i,j,k) = 1._8
             else
-              rlim(i,j,k,s) = cpos/q
+              rlim(i,j,k) = cpos/q
             endif
           enddo
         enddo
@@ -482,14 +442,14 @@ contains
       do j = 1, ny
         do i = 1, nx
           cff = dt*pm(i,j)*pn(i,j)
-          q = cff*( max(fx3(i+1,j,k,s),0._8) + max(-fx3(i,j,k,s),0._8)&
-          &       + max(fe3(i,j+1,k,s),0._8) + max(-fe3(i,j,k,s),0._8)&
-          &       + max(fc3(i,j,k,s),0._8)   + max(-fc3(i,j,k-1,s),0._8) )
+          q = cff*( max(fx3(i+1,j,k),0._8) + max(-fx3(i,j,k),0._8)&
+          &       + max(fe3(i,j+1,k),0._8) + max(-fe3(i,j,k),0._8)&
+          &       + max(fc3(i,j,k),0._8)   + max(-fc3(i,j,k-1),0._8) )
           cpos = max(C(i,j,k),0._8)*posdef_margin
           if (q <= cpos .or. rmask(i,j) == 0._8) then
-            rlim(i,j,k,s) = 1._8
+            rlim(i,j,k) = 1._8
           else
-            rlim(i,j,k,s) = cpos/q
+            rlim(i,j,k) = cpos/q
           endif
         enddo
       enddo
@@ -498,14 +458,14 @@ contains
   end subroutine posdef_ratio
 
 !------------------------------------------------------------------------------
-  subroutine posdef_tally(s, itrc, path)
-    ! posdef_report: add the cells of slot s (tracer itrc) that posdef_ratio
+  subroutine posdef_tally(itrc, path)
+    ! posdef_report: add the cells of tracer itrc that posdef_ratio
     ! limited to the sums of the daily report, for path LIM_ADV (advection,
     ! fx3, fe3, fc3) or LIM_DIFF (lateral diffusion, fx3, fe3). Its own pass
     ! over R, so posdef_ratio is the same with the report on or off; the
     ! outgoing flux is recomputed for the limited cells only. No-op when the
     ! report is off.
-    integer(kind=4), intent(in) :: s, itrc, path
+    integer(kind=4), intent(in) :: itrc, path
     integer(kind=4) :: i, j, k
     integer(kind=8) :: nk, nek
     real(kind=8) :: r, q, whk, rmn
@@ -518,13 +478,13 @@ contains
       rmn = 1._8
       do j = 1, ny
         do i = 1, nx
-          r = rlim(i,j,k,s)
+          r = rlim(i,j,k)
           if (r < 1._8) then
             nk = nk + 1
             if (r == 0._8) nek = nek + 1          ! R = 0 only for content <= 0
-            q = max(fx3(i+1,j,k,s),0._8) + max(-fx3(i,j,k,s),0._8)&
-            & + max(fe3(i,j+1,k,s),0._8) + max(-fe3(i,j,k,s),0._8)
-            if (path == LIM_ADV) q = q + max(fc3(i,j,k,s),0._8) + max(-fc3(i,j,k-1,s),0._8)
+            q = max(fx3(i+1,j,k),0._8) + max(-fx3(i,j,k),0._8)&
+            & + max(fe3(i,j+1,k),0._8) + max(-fe3(i,j,k),0._8)
+            if (path == LIM_ADV) q = q + max(fc3(i,j,k),0._8) + max(-fc3(i,j,k-1),0._8)
             whk = whk + (1._8 - r)*dt*q          ! (1-R)*Q*area: Q is per area
             rmn = min(rmn, r)
           endif
@@ -591,20 +551,15 @@ contains
   end subroutine report_posdef_limit
 
 !------------------------------------------------------------------------------
-  subroutine exchange_posdef_ratio(slots)
-    ! The faces on the tile edge need the R of the neighbouring tile: one
-    ! exchange for all the given slots; ghosts at the domain edge are 1
-    integer(kind=4), intent(in) :: slots(:)
-    integer(kind=4) :: m
+  subroutine exchange_posdef_ratio
+    ! The faces on the tile edge need the R of the neighbouring tile; ghosts
+    ! at the domain edge are 1
 
-    if (size(slots) == 0) return
-    call exchange_xxx(rlim, slots, exch_bf=1, do_corn=.false.)
-    do m = 1, size(slots)
-      if (WESTERN_EDGE) rlim(0,:,:,slots(m)) = 1._8
-      if (EASTERN_EDGE) rlim(nx+1,:,:,slots(m)) = 1._8
-      if (SOUTHERN_EDGE) rlim(:,0,:,slots(m)) = 1._8
-      if (NORTHERN_EDGE) rlim(:,ny+1,:,slots(m)) = 1._8
-    enddo
+    call exchange_xxx(rlim, exch_bf=1, do_corn=.false.)
+    if (WESTERN_EDGE) rlim(0,:,:) = 1._8
+    if (EASTERN_EDGE) rlim(nx+1,:,:) = 1._8
+    if (SOUTHERN_EDGE) rlim(:,0,:) = 1._8
+    if (NORTHERN_EDGE) rlim(:,ny+1,:) = 1._8
 
   end subroutine exchange_posdef_ratio
 

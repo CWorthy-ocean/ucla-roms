@@ -56,7 +56,7 @@ contains
   use surf_flux, only: stflx, srflx
   use tracers, only: t, itands, wrt_t_dia, exchange_tracers
   use advection, only: t_vadv_pre, t_vadv_cor, t_vadv_reset_cache
-  use tracer_adv_mod, only: split_flux, split_slot, fx3, fe3, scheme, SCHEME_DEFAULT, SCHEME_HSIMT,&
+  use tracer_adv_mod, only: split_flux, fx3, fe3, scheme, SCHEME_DEFAULT, SCHEME_HSIMT,&
   &any_hsimt, any_mpdata, any_split
   use tracer_adv_schemes_mod, only: prepare_schemes_step, hsimt_hflux, upstream_hflux,&
   &apply_split_corrector
@@ -707,10 +707,9 @@ contains
   endif ! cdr_source
 
 ! Split-flux tracers (tracer_adv_mod): the horizontal fluxes were stored above
-! instead of applied, in the tracer's batch slot. The tracer joins the current
-! batch; after the batch's last tracer the batch is finished: vertical fluxes,
-! optional limiter, then the divergences (see apply_split_corrector). The
-! vertical fluxes are then not applied in the row loop below. The cost scales
+! instead of applied. The tracer is finished here: vertical fluxes, optional
+! limiter, then the divergences (see apply_split_corrector). The vertical
+! fluxes are then not applied in the row loop below. The cost scales
 ! with the number of split tracers. The work is in a separate routine so that
 ! this loop, and with it the arithmetic of the default tracers, compiles
 ! exactly as without split tracers.

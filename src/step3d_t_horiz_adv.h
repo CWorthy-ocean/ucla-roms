@@ -30,16 +30,16 @@
 #endif
 
       if (split_flux(itrc)) then
-        ! Split-flux tracer: keep the final horizontal fluxes of this level in
-        ! the tracer's batch slot for the 3-D update (step3d_t_mod)
+        ! Split-flux tracer: keep the final horizontal fluxes of this level
+        ! for the 3-D update (step3d_t_mod)
         do j=jstr,jend
           do i=istr,iend+1
-            fx3(i,j,k,split_slot(itrc))=FX(i,j)
+            fx3(i,j,k)=FX(i,j)
           enddo
         enddo
         do j=jstr,jend+1
           do i=istr,iend
-            fe3(i,j,k,split_slot(itrc))=FE(i,j)
+            fe3(i,j,k)=FE(i,j)
           enddo
         enddo
       else

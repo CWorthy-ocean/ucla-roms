@@ -62,11 +62,10 @@ module tracer_adv_schemes_mod
   !
   ! Halo exchanges per step: HSIMT none (t(nstp) and the transports are
   ! valid on entry in a halo of 2; hzx uses Wi, valid there as well).
-  ! MPDATA: one exchange of the intermediate fields per batch of split
-  ! tracers (width 2, with corners; see tracer_adv_mod for the batches) and,
-  ! with mpdata_iters > 1, per tracer and pass, one of the intermediate field
-  ! and one of the three antidiffusive velocities. Scratch is tile sized and
-  ! allocated once; the intermediate field has one slab per batch slot.
+  ! MPDATA: one exchange of the intermediate field per tracer (width 2,
+  ! with corners) and, with mpdata_iters > 1, per tracer and pass, one of
+  ! the intermediate field and one of the three antidiffusive velocities.
+  ! Scratch is tile sized and allocated once.
   !
   ! mpdata_plain: the antidiffusive velocity without the third-order terms,
   ! X/(1-|A|) (Rutgers mpdata_adiff without MPDATA_HOT; X is the
@@ -84,8 +83,7 @@ module tracer_adv_schemes_mod
   use open_boundary_mod, only: ew_periodic, ns_periodic   ! in WESTERN_EDGE etc.
   use tracer_adv_mod, only: any_hsimt, any_mpdata, mpdata_iters, mpdata_plain, scheme,&
   &posdef_limit, fx3, fe3, fc3, rlim, posdef_ratio, exchange_posdef_ratio,&
-  &posdef_tally, LIM_ADV,&
-  &split_slot, split_flush, batch_trc, nslot, SCHEME_MPDATA, SCHEME_HSIMT
+  &posdef_tally, LIM_ADV, SCHEME_MPDATA, SCHEME_HSIMT
   use advection, only: t_vadv_cor, t_vadv_reset_cache
 
   implicit none
@@ -109,12 +107,12 @@ module tracer_adv_schemes_mod
 
   ! Thickness left by the explicit transport and its inverse (all schemes)
   real(kind=8), allocatable :: hzx(:,:,:), ohz(:,:,:)
-  ! MPDATA: physical Courant numbers; intermediate field (one slab per batch
-  ! slot); its vertical gradient; vertical-gradient terms of the u and v
+  ! MPDATA: physical Courant numbers; intermediate field; its vertical
+  ! gradient; vertical-gradient terms of the u and v
   ! faces of one level; two sets of antidiffusive (pseudo-)velocities; beta
   ! ratios; antidiffusive fluxes
   real(kind=8), allocatable :: cu0(:,:,:), cv0(:,:,:), cw0(:,:,:)
-  real(kind=8), allocatable :: tas(:,:,:,:), gz(:,:,:), czu(:,:), czv(:,:)
+  real(kind=8), allocatable :: tas(:,:,:), gz(:,:,:), czu(:,:), czv(:,:)
   ! 0 on water, huge on land: added to a neighbour's value in the minimum of
   ! the beta ratio, so that land neighbours drop out of it
   real(kind=8), allocatable :: landbig(:,:)
@@ -128,145 +126,92 @@ contains
 !------------------------------------------------------------------------------
   subroutine apply_split_corrector(itrc, istr, iend, jstr, jend, FC)
     ! Corrector of a split-flux tracer, called by step3d_t after the
-    ! tracer's horizontal fluxes (in slot split_slot(itrc) of fx3, fe3) and
-    ! its sources so far (in t(nnew)). The tracer joins the current batch;
-    ! the batch is finished (finish_batch) after its last tracer. Until then
-    ! t(nnew) of the tracer is left alone. FC is step3d_t's row scratch.
+    ! tracer's horizontal fluxes (in fx3, fe3) and its sources so far (in
+    ! t(nnew)): vertical fluxes into fc3 (MPDATA also corrects fx3, fe3), the
+    ! optional limiter and the three flux divergences applied to t(nnew). FC
+    ! is step3d_t's row scratch.
     integer(kind=4), intent(in) :: itrc, istr, iend, jstr, jend
     real(kind=8), intent(inout) :: FC(istr-2:iend+2,0:nz)
-
-    batch_trc(split_slot(itrc)) = itrc
-    if (split_flush(itrc)) call finish_batch(split_slot(itrc), istr, iend, jstr, jend, FC)
-
-  end subroutine apply_split_corrector
-
-!------------------------------------------------------------------------------
-  subroutine finish_batch(nb, istr, iend, jstr, jend, FC)
-    ! For the nb tracers of the batch (slot m holds tracer batch_trc(m)):
-    ! vertical fluxes into fc3 (MPDATA also corrects fx3, fe3), the optional
-    ! limiter and the three flux divergences applied to t(nnew). Every tracer
-    ! gets exactly the operations it would get alone; only the halo
-    ! exchanges are shared by the batch, and the rows are the outer loop of
-    ! the vertical fluxes so that the per-row factors of t_vadv_cor are
-    ! computed once per row and batch.
-    integer(kind=4), intent(in) :: nb, istr, iend, jstr, jend
-    real(kind=8), intent(inout) :: FC(istr-2:iend+2,0:nz)
-    integer(kind=4) :: m, itrc, i, j, k, nm, nl
-    integer(kind=4) :: mlist(nb), llist(nb)
+    integer(kind=4) :: i, j, k
     ! limited vertical fluxes through the faces below and above level k
     real(kind=8) :: fdn(istr:iend,jstr:jend), fup(istr:iend,jstr:jend)
 
-    nm = 0
-    nl = 0
-    do m = 1, nb
-      if (scheme(batch_trc(m)) == SCHEME_MPDATA) then
-        nm = nm + 1
-        mlist(nm) = m
-      endif
-      if (posdef_limit(batch_trc(m))) then
-        nl = nl + 1
-        llist(nl) = m
-      endif
-    enddo
-
-    ! Vertical fluxes of the HSIMT and default-scheme tracers
-    if (nm < nb) then
+    if (scheme(itrc) == SCHEME_MPDATA) then
+      ! Donor-cell step and intermediate field, its halo, then the
+      ! antidiffusive passes
+      call mpdata_donor(itrc, tas, fx3, fe3, fc3)
+      call exchange_xxx(tas)
+      call mpdata_passes(itrc, tas, fx3, fe3, fc3)
+    else
+      ! Vertical fluxes of the HSIMT and default-scheme tracers
       call t_vadv_reset_cache
       do j = jstr, jend
-        do m = 1, nb
-          itrc = batch_trc(m)
-          if (scheme(itrc) == SCHEME_MPDATA) cycle
-          if (scheme(itrc) == SCHEME_HSIMT) then
-            call hsimt_vflux(FC, istr, iend, j, itrc)
-          else
-            call t_vadv_cor(FC, istr, iend, j, itrc)
-          endif
-          do k = 0, nz
-            do i = istr, iend
-              fc3(i,j,k,m) = FC(i,k)
-            enddo
+        if (scheme(itrc) == SCHEME_HSIMT) then
+          call hsimt_vflux(FC, istr, iend, j, itrc)
+        else
+          call t_vadv_cor(FC, istr, iend, j, itrc)
+        endif
+        do k = 0, nz
+          do i = istr, iend
+            fc3(i,j,k) = FC(i,k)
           enddo
         enddo
       enddo
-    endif
-
-    ! MPDATA: donor-cell step and intermediate fields, one exchange for the
-    ! batch, then the antidiffusive passes
-    if (nm > 0) then
-      do i = 1, nm
-        m = mlist(i)
-        call mpdata_donor(batch_trc(m), tas(:,:,:,m), fx3(:,:,:,m), fe3(:,:,:,m), fc3(:,:,:,m))
-      enddo
-      call exchange_xxx(tas, mlist(1:nm))
-      do i = 1, nm
-        m = mlist(i)
-        call mpdata_passes(batch_trc(m), tas(:,:,:,m), fx3(:,:,:,m), fe3(:,:,:,m), fc3(:,:,:,m))
-      enddo
-    endif
-
-    ! Positivity-only limiter: R of each limited tracer, one exchange for
-    ! the batch (the fluxes are scaled by R in the update below). The
-    ! diagnostic posdef_report only reads R; it returns at once when off.
-    if (nl > 0) then
-      do i = 1, nl
-        m = llist(i)
-        call posdef_ratio(m, t(:,:,:,nnew,batch_trc(m)))
-        call posdef_tally(m, batch_trc(m), LIM_ADV)
-      enddo
-      call exchange_posdef_ratio(llist(1:nl))
     endif
 
     ! Flux divergences. A limited face flux is the flux times the R of its
-    ! donor cell (the flux sign decides the donor); top and bottom faces are
-    ! zero and not limited. (merge with plain operands keeps the loops
-    ! vectorizable; the products are those of scaling each flux first.)
-    do m = 1, nb
-      itrc = batch_trc(m)
-      if (posdef_limit(itrc)) then
+    ! donor cell (the flux sign decides the donor), with R from posdef_ratio
+    ! and its halo exchanged; top and bottom faces are zero and not limited.
+    ! The diagnostic posdef_report only reads R; it returns at once when off.
+    ! (merge with plain operands keeps the loops vectorizable; the products
+    ! are those of scaling each flux first.)
+    if (posdef_limit(itrc)) then
+      call posdef_ratio(t(:,:,:,nnew,itrc))
+      call posdef_tally(itrc, LIM_ADV)
+      call exchange_posdef_ratio
+      do j = jstr, jend
+        do i = istr, iend
+          fdn(i,j) = fc3(i,j,0)
+        enddo
+      enddo
+      do k = 1, nz
+        if (k < nz) then
+          do j = jstr, jend
+            do i = istr, iend
+              fup(i,j) = fc3(i,j,k)*merge(rlim(i,j,k), rlim(i,j,k+1), fc3(i,j,k) > 0._8)
+            enddo
+          enddo
+        else
+          do j = jstr, jend
+            do i = istr, iend
+              fup(i,j) = fc3(i,j,nz)
+            enddo
+          enddo
+        endif
         do j = jstr, jend
           do i = istr, iend
-            fdn(i,j) = fc3(i,j,0,m)
+            t(i,j,k,nnew,itrc) = t(i,j,k,nnew,itrc) - dt*pm(i,j)*pn(i,j)*(&
+            &fx3(i+1,j,k)*merge(rlim(i,j,k), rlim(i+1,j,k), fx3(i+1,j,k) > 0._8)&
+            &-fx3(i,j,k)*merge(rlim(i-1,j,k), rlim(i,j,k), fx3(i,j,k) > 0._8)&
+            &+fe3(i,j+1,k)*merge(rlim(i,j,k), rlim(i,j+1,k), fe3(i,j+1,k) > 0._8)&
+            &-fe3(i,j,k)*merge(rlim(i,j-1,k), rlim(i,j,k), fe3(i,j,k) > 0._8)&
+            &+fup(i,j)-fdn(i,j))
+            fdn(i,j) = fup(i,j)
           enddo
         enddo
-        do k = 1, nz
-          if (k < nz) then
-            do j = jstr, jend
-              do i = istr, iend
-                fup(i,j) = fc3(i,j,k,m)*merge(rlim(i,j,k,m), rlim(i,j,k+1,m), fc3(i,j,k,m) > 0._8)
-              enddo
-            enddo
-          else
-            do j = jstr, jend
-              do i = istr, iend
-                fup(i,j) = fc3(i,j,nz,m)
-              enddo
-            enddo
-          endif
-          do j = jstr, jend
-            do i = istr, iend
-              t(i,j,k,nnew,itrc) = t(i,j,k,nnew,itrc) - dt*pm(i,j)*pn(i,j)*(&
-              &fx3(i+1,j,k,m)*merge(rlim(i,j,k,m), rlim(i+1,j,k,m), fx3(i+1,j,k,m) > 0._8)&
-              &-fx3(i,j,k,m)*merge(rlim(i-1,j,k,m), rlim(i,j,k,m), fx3(i,j,k,m) > 0._8)&
-              &+fe3(i,j+1,k,m)*merge(rlim(i,j,k,m), rlim(i,j+1,k,m), fe3(i,j+1,k,m) > 0._8)&
-              &-fe3(i,j,k,m)*merge(rlim(i,j-1,k,m), rlim(i,j,k,m), fe3(i,j,k,m) > 0._8)&
-              &+fup(i,j)-fdn(i,j))
-              fdn(i,j) = fup(i,j)
-            enddo
+      enddo
+    else
+      do k = 1, nz
+        do j = jstr, jend
+          do i = istr, iend
+            t(i,j,k,nnew,itrc) = t(i,j,k,nnew,itrc) - dt*pm(i,j)*pn(i,j)*(&
+            &fx3(i+1,j,k)-fx3(i,j,k)+fe3(i,j+1,k)-fe3(i,j,k)+fc3(i,j,k)-fc3(i,j,k-1))
           enddo
         enddo
-      else
-        do k = 1, nz
-          do j = jstr, jend
-            do i = istr, iend
-              t(i,j,k,nnew,itrc) = t(i,j,k,nnew,itrc) - dt*pm(i,j)*pn(i,j)*(&
-              &fx3(i+1,j,k,m)-fx3(i,j,k,m)+fe3(i,j+1,k,m)-fe3(i,j,k,m)+fc3(i,j,k,m)-fc3(i,j,k-1,m))
-            enddo
-          enddo
-        enddo
-      endif
-    enddo
+      enddo
+    endif
 
-  end subroutine finish_batch
+  end subroutine apply_split_corrector
 
 !------------------------------------------------------------------------------
   subroutine init_tracer_adv_schemes
@@ -284,7 +229,7 @@ contains
     hzx = 1._8; ohz = 1._8
     if (any_mpdata) then
       allocate(cu0(-1:nx+2,-1:ny+2,nz), cv0(-1:nx+2,-1:ny+2,nz), cw0(-1:nx+2,-1:ny+2,0:nz))
-      allocate(tas(-1:nx+2,-1:ny+2,nz,nslot))
+      allocate(tas(-1:nx+2,-1:ny+2,nz))
       allocate(gz(-1:nx+2,-1:ny+2,nz), czu(-1:nx+2,-1:ny+2), czv(-1:nx+2,-1:ny+2))
       allocate(ua(-1:nx+2,-1:ny+2,nz), va(-1:nx+2,-1:ny+2,nz), wa(-1:nx+2,-1:ny+2,0:nz))
       allocate(fxa(-1:nx+2,-1:ny+2,nz), fea(-1:nx+2,-1:ny+2,nz), fca(-1:nx+2,-1:ny+2,0:nz))

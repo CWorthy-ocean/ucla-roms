@@ -12,36 +12,22 @@ contains
     use tracers, only: exchange_tracers
     use scalars, only: nnew
     use private_scratch, only: a2d
-    use tracer_adv_mod, only: posdef_limit, nslot, exchange_posdef_ratio
+    use tracer_adv_mod, only: posdef_limit, exchange_posdef_ratio
     implicit none
     integer(kind=4),save:: tile=0
-    integer(kind=4) itrc, nb, m, last
-    integer(kind=4), allocatable, save :: lim_trc(:)
+    integer(kind=4) itrc
 
 # include "compute_tile_bounds.h"
     ! Tracers with the positivity-only limiter (tracer_adv_mod): the lateral
     ! diffusion fluxes are limited too (they are evaluated from t(nrhs) but
     ! applied to t(nnew), so a cell emptied by the limited advection could
-    ! otherwise be driven negative), in batches that share the halo
-    ! exchange of the limiting factor. Other tracers are unchanged.
-    if (.not. allocated(lim_trc)) allocate(lim_trc(max(nslot,1)))
-    last = 0
-    do itrc=1,nt
-      if (posdef_limit(itrc)) last = itrc
-    enddo
-    nb = 0
+    ! otherwise be driven negative), with one halo exchange of the limiting
+    ! factor per tracer. Other tracers are unchanged.
     do itrc=1,nt
       if (posdef_limit(itrc)) then
-        nb = nb + 1
-        lim_trc(nb) = itrc
-        call t3dmix_s_lim_fluxes (istr,iend,jstr,jend, itrc, nb)
-        if (nb == nslot .or. itrc == last) then
-          call exchange_posdef_ratio([(m, m=1,nb)])
-          do m=1,nb
-            call t3dmix_s_lim_apply (istr,iend,jstr,jend, lim_trc(m), m)
-          enddo
-          nb = 0
-        endif
+        call t3dmix_s_lim_fluxes (istr,iend,jstr,jend, itrc)
+        call exchange_posdef_ratio
+        call t3dmix_s_lim_apply (istr,iend,jstr,jend, itrc)
       else
         call t3dmix_s_tile (istr,iend,jstr,jend, itrc, A2d(1,1),&
         &A2d(1,2), A2d(1,3))
@@ -50,10 +36,10 @@ contains
     call exchange_tracers(nnew)   ! four tracers per MPI exchange
   end subroutine t3dmix_s
 
-  subroutine t3dmix_s_lim_fluxes (istr,iend,jstr,jend, itrc, s)
+  subroutine t3dmix_s_lim_fluxes (istr,iend,jstr,jend, itrc)
     ! Laplacian diffusion fluxes of t3dmix_s_tile for every level, NEGATED
     ! (advective sign: positive = towards +xi/+eta, update t -= div), into
-    ! slot s of fx3, fe3, and the limiting factor R of each cell for them,
+    ! fx3, fe3, and the limiting factor R of each cell for them,
     ! with the content Hz*t(nnew)
     use grid, only: nz, umask, pmon_u, vmask, pnom_v
     use mixing, only: diff2
@@ -62,12 +48,12 @@ contains
     use tracers, only: t
     use tracer_adv_mod, only: fx3, fe3, posdef_ratio, posdef_tally, LIM_DIFF
     implicit none
-    integer(kind=4) istr,iend,jstr,jend, itrc, s, i,j,k
+    integer(kind=4) istr,iend,jstr,jend, itrc, i,j,k
 
     do k=1,nz
       do j=jstr,jend
         do i=istr,iend+1
-          fx3(i,j,k,s)=-(0.25_8*(diff2(i,j,itrc)+diff2(i-1,j,itrc))&
+          fx3(i,j,k)=-(0.25_8*(diff2(i,j,itrc)+diff2(i-1,j,itrc))&
           &*pmon_u(i,j)*(Hz(i,j,k)+Hz(i-1,j,k))*(&
           &t(i,j,k,nrhs,itrc)-t(i-1,j,k,nrhs,itrc)&
           &)&
@@ -76,7 +62,7 @@ contains
       enddo
       do j=jstr,jend+1
         do i=istr,iend
-          fe3(i,j,k,s)=-(0.25_8*(diff2(i,j,itrc)+diff2(i,j-1,itrc))&
+          fe3(i,j,k)=-(0.25_8*(diff2(i,j,itrc)+diff2(i,j-1,itrc))&
           &*pnom_v(i,j)*(Hz(i,j,k)+Hz(i,j-1,k))*(&
           &t(i,j,k,nrhs,itrc)-t(i,j-1,k,nrhs,itrc)&
           &)&
@@ -84,12 +70,12 @@ contains
         enddo
       enddo
     enddo
-    call posdef_ratio(s, t(:,:,:,nnew,itrc), Hz)
-    call posdef_tally(s, itrc, LIM_DIFF)         ! posdef_report; no-op when off
+    call posdef_ratio(t(:,:,:,nnew,itrc), Hz)
+    call posdef_tally(itrc, LIM_DIFF)         ! posdef_report; no-op when off
   end subroutine t3dmix_s_lim_fluxes
 
-  subroutine t3dmix_s_lim_apply (istr,iend,jstr,jend, itrc, s)
-    ! Apply the fluxes of slot s, each scaled by the R of its donor cell
+  subroutine t3dmix_s_lim_apply (istr,iend,jstr,jend, itrc)
+    ! Apply the fluxes of fx3, fe3, each scaled by the R of its donor cell
     ! (exchanged by the caller); with R = 1 this is exactly the update of
     ! t3dmix_s_tile
     use grid, only: nz, pn, pm
@@ -98,16 +84,16 @@ contains
     use tracers, only: t
     use tracer_adv_mod, only: fx3, fe3, rlim
     implicit none
-    integer(kind=4) istr,iend,jstr,jend, itrc, s, i,j,k
+    integer(kind=4) istr,iend,jstr,jend, itrc, i,j,k
 
     do k=1,nz
       do j=jstr,jend
         do i=istr,iend
           t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc)-dt*pm(i,j)*pn(i,j)&
-          &*(fx3(i+1,j,k,s)*merge(rlim(i,j,k,s), rlim(i+1,j,k,s), fx3(i+1,j,k,s) > 0._8)&
-          &-fx3(i,j,k,s)*merge(rlim(i-1,j,k,s), rlim(i,j,k,s), fx3(i,j,k,s) > 0._8)&
-          &+fe3(i,j+1,k,s)*merge(rlim(i,j,k,s), rlim(i,j+1,k,s), fe3(i,j+1,k,s) > 0._8)&
-          &-fe3(i,j,k,s)*merge(rlim(i,j-1,k,s), rlim(i,j,k,s), fe3(i,j,k,s) > 0._8))&
+          &*(fx3(i+1,j,k)*merge(rlim(i,j,k), rlim(i+1,j,k), fx3(i+1,j,k) > 0._8)&
+          &-fx3(i,j,k)*merge(rlim(i-1,j,k), rlim(i,j,k), fx3(i,j,k) > 0._8)&
+          &+fe3(i,j+1,k)*merge(rlim(i,j,k), rlim(i,j+1,k), fe3(i,j+1,k) > 0._8)&
+          &-fe3(i,j,k)*merge(rlim(i,j-1,k), rlim(i,j,k), fe3(i,j,k) > 0._8))&
           &/Hz(i,j,k)
         enddo
       enddo
