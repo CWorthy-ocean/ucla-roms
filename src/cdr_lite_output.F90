@@ -480,11 +480,11 @@ contains
 
   subroutine calc_average
     implicit none
-    real :: coef
+    real(kind=8) :: coef
     integer :: k, ioae, idor, itrc
     if (navg == 0) avg_begin_time = time - dt
     navg = navg+1
-    coef = 1./navg
+    coef = 1._8/navg
     if (coef==1 .and. mynode==0) then
       if (cdr_lite_monthly_averages) then
         print *, 'cdr_lite :: started monthly averaging.'
