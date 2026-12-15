@@ -156,7 +156,21 @@ def _tendency_limit_report(stdout: str) -> dict:
     if cons:
         items = cons[-1].split()
         rep["cons"] = {items[n]: float(items[n + 1]) for n in range(0, len(items), 2)}
+    num = r"([-+0-9.Ee]+)"
+    export = re.findall(r"export taken out below scaled cells \(mol C, N, P, Si\):" + 4 * (r"\s+" + num), stdout)
+    if export:
+        rep["export"] = [float(v) for v in export[-1]]
+    not_buried = re.findall(r"POC no longer buried \(mol C\):\s+" + num, stdout)
+    if not_buried:
+        rep["not_buried"] = float(not_buried[-1])
     return rep
+
+
+def _marbl_setting(path: Path, name: str) -> float:
+    """The value of the (scalar, numeric) setting ``name`` in the MARBL settings file ``path``."""
+    found = re.findall(rf"^\s*{re.escape(name)}\s*=\s*([-+0-9.EeDd]+)", path.read_text(), re.MULTILINE)
+    assert len(found) == 1, f"{name} is not set once in {path}"
+    return float(found[0].replace("D", "E").replace("d", "e"))
 
 
 class TestTendencyLimit:
@@ -201,6 +215,41 @@ class TestTendencyLimit:
         assert set(rep["cons"]) == {"C", "N", "P", "Si", "Fe", "ALK*"}
         bad = {k: v for k, v in rep["cons"].items() if not v < 1e-12}
         assert not bad, f"column totals not conserved: {bad}"
+        # The conservation check holds whatever share of the missing export the cells below
+        # take out (the rest is booked as not buried), so it cannot see a wrong correction.
+        # The share not buried can: at the bottom cell it is MARBL's burial fraction, at most
+        # POM_bury_frac_max, and remineralization above the bottom cell only lowers it. With
+        # no correction at all (r = 0) it would be 1.
+        bury_max = _marbl_setting(ADDITIONAL_FILES / "marbl_in", "POM_bury_frac_max")
+        assert rep["export"][0] > 0
+        share = rep["not_buried"] / rep["export"][0]
+        assert share < bury_max, (
+            f"{share:.3f} of the POC correction is booked as not buried, above POM_bury_frac_max {bury_max}"
+        )
+
+    NUTRIENTS = ["NO3", "NH4", "PO4", "SiO3", "Fe"]
+
+    @pytest.mark.parametrize("mode", ["cell", "count", "none"])
+    def test_scaling_keeps_nutrients_positive(self, tmp_path, marbl_conf, input_dir, mode):
+        """With the tracer sponge off (its diffusion runs after MARBL and can take a cell
+        the limiter left at roundoff above zero slightly below it), 'cell' leaves no
+        nutrient negative in the output. 'none' and 'count' (which only reports) make
+        NO3 negative on the same case, so the test fails if the limiter stops acting."""
+        nml = self._nml(input_dir, tmp_path, mode)
+        nml["V_SPONGE_SETTINGS"]["v_sponge_trc"] = 0.0
+        stdout = marbl_conf.run(nml, cwd=tmp_path, capture_output=True)
+        if mode != "none":
+            rep = _tendency_limit_report(stdout)
+            assert rep["columns"] > 0, "nothing would be scaled, so the case tests nothing"
+        with xr.open_dataset(join_output(tmp_path, "roms_bgc.20100101000000"), decode_times=False) as ds:
+            last = ds[self.NUTRIENTS].isel(time=-1).load()
+        with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
+            wet = grid["mask_rho"].values > 0
+        nneg = {v: int((last[v].values[:, wet] < 0).sum()) for v in self.NUTRIENTS}
+        if mode == "cell":
+            assert not any(nneg.values()), f"negative nutrients after 'cell' scaling: {nneg}"
+        else:
+            assert nneg["NO3"] > 0, f"'{mode}' leaves no negative NO3, so the case does not test 'cell'"
 
     def test_count_changes_nothing(self, tmp_path, marbl_conf, input_dir):
         """'count' reports the cells 'cell' would scale and leaves the run as
