@@ -1,0 +1,1 @@
+The documentation has a new page on CDR-LiTE (the ``CDR_LITE`` tracers): what the tracers are, where the carbonate sensitivities come from, how to set up a run, and the paper that describes the method, `Loose et al. (2026) <https://cdrxiv.org/preprint/567>`__.
