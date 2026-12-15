@@ -155,11 +155,17 @@ module extract_data
   character(len=5), dimension(4), parameter :: child_bnd_name =&
   &(/'north','south','east ','west '/)
 
+  ! Longest set name (nesting file prefix) ROMS keeps whole: C-Star's cap on
+  ! child names. read_extraction_objects stops on a longer one. Object names
+  ! (<set>_<bnd>_<grid>, up to 28 characters) also fill len=30 buffers
+  ! (preamb, obj_name in the write routines): widen them to raise this.
+  integer, parameter :: max_set_len = 20
+
   type extract_object  ! contains all information for a data_extraction object
 
     ! needed as input
     character(len=60) :: obj_name                   ! name of object
-    character(len=20) :: set                        ! name of set that the object belongs to
+    character(len=max_set_len) :: set               ! name of set that the object belongs to
     character(len=20) :: bnd                        ! name of boundary (for bry type data)
     integer(kind=4)   :: ichd = 1                   ! child domain (index of its extract_file)
     character(:),allocatable :: pre                 ! preamble for vars and dims
@@ -532,14 +538,15 @@ contains
     integer(kind=4)               :: iobj,ncid,ic,iv,nv,jobj
     integer(kind=4),dimension(2)  :: dimids
     character(len=max_name_size) :: dname     ! <prefix>_eta_rho and the like
-    character(len=30) :: objname, prefix
+    character(len=max_name_size) :: objname, prefix
+    character(len=8) :: nstr
     character(len=:), allocatable :: prefix_hint
     character(len=150) :: variables
     real(kind=8),dimension(:,:),allocatable :: object
     integer(kind=4)               :: n1,n2,i0,i1,lstr
     integer(kind=4) ierr,sidx,sidx2
     integer(kind=4) :: cxr, cer
-    logical :: shared_prefix
+    logical :: shared_prefix, long_set
 
     ! This should be very quick to read even serially, so for simplicity
     ! just have each rank open the file and read what it needs.
@@ -605,13 +612,14 @@ contains
 
       call error_log%abort_check()
 
+      long_set = .false.
       do iv = 1,nv
       iobj = iobj+1
       obj(iobj)%ichd = ic
       ierr = nf90_inquire_variable(ncid,iv,name=objname,dimids=dimids)
       call error_log%check_netcdf_status(netcdf_status=ierr,&
       &context=module_name//"/"//sr_name,&
-      &info="error during inquire,  variable:"//objname)
+      &info="error during inquire,  variable:"//trim(objname))
 
       ierr = nf90_inquire_dimension(ncid,dimids(1),name=dname,len=n1)
       call error_log%check_netcdf_status(netcdf_status=ierr,&
@@ -643,6 +651,21 @@ contains
 
       obj(iobj)%obj_name = objname
       lstr = len(trim(objname))
+      ! C-Star caps child names at max_set_len. Without PIO obj%set holds
+      ! that many characters, so a longer name would be cut and could mix up
+      ! children; with PIO a 21- or 22-character name worked, but it is
+      ! rejected in every build.
+      ! (once per file: all its objects share the prefix)
+      if (.not. findstr(objname,'_',sidx)) sidx = lstr+1
+      if (sidx-1 > max_set_len .and. .not. long_set) then
+        long_set = .true.
+        write(nstr,'(I0)') max_set_len
+        call error_log%raise_global(&
+        &context=module_name//"/"//sr_name,&
+        &info="the prefix "//objname(1:sidx-1)//" of "//trim(extract_file(ic))//&
+        &" is longer than "//trim(nstr)//" characters, the most ROMS keeps "//&
+        &"(C-Star's cap on child names): use a shorter make_nesting_info prefix")
+      endif
       if (findstr(objname,'_',sidx) ) then
         obj(iobj)%set = objname(1:sidx-1)
         if (findstr(objname(sidx+1:lstr),'_',sidx2) ) then
@@ -741,7 +764,7 @@ contains
 !      endif
       deallocate(object)
     enddo
-
+      call error_log%abort_check()   ! a prefix too long (every rank reads the file)
 
       ierr = nf90_close(ncid)
     enddo ! ic
