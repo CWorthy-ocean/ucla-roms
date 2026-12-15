@@ -397,7 +397,7 @@ contains
     rw = 1._8
     do l=1,nlev-1
       do ip=1,np_pool-1
-        den = fx(l,ip) + 0.5_8*pr(l,ip)*dz(l)
+        den = fx(l,ip) + 0.5_8*max(0._8, pr(l,ip))*dz(l) ! net production can be negative
         if (den > 0._8) rw(l,ip) = min(1._8, max(0._8, rm(l,ip)*dz(l)/den))
       end do
       if (fx(l,6) > 0._8) rw(l,6) = min(1._8, max(0._8, rm(l,6)*dz(l)/fx(l,6)))
@@ -539,7 +539,7 @@ contains
     real(kind=8), intent(in) :: dtm
     logical, intent(in) :: last_call
     integer(kind=4) :: m, nt, ncalls_day
-    character(len=1024) :: line
+    character(len=4096) :: line
     character(len=64) :: item
 
     if (tl_mode == tl_none) return
