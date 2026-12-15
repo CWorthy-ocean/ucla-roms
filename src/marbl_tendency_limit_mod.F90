@@ -61,8 +61,10 @@ module marbl_tendency_limit_mod
     logical :: have(ne_cons) = .false.
     ! diagnostics of the cells' own sources and sinks of the elements
     integer(kind=4) :: id_nfix = 0, id_denit = 0, id_seddenit = 0, id_dust = 0, id_fesed = 0
-    ! particle fluxes into each cell, their remineralization, burial (the pools, then PON)
-    integer(kind=4) :: id_flux(np_pool) = 0, id_remin(np_pool,2) = 0, id_sed(np_pool+1) = 0
+    ! particle fluxes into each cell, their remineralization, burial (the pools, then PON),
+    ! production (the pools but P_iron)
+    integer(kind=4) :: id_flux(np_pool) = 0, id_remin(np_pool,2) = 0, id_sed(np_pool+1) = 0,&
+    &id_prod(np_pool-1) = 0
     ! remineralization products
     integer(kind=4) :: it_dic = 0, it_dic_alt = 0, it_alk = 0, it_alk_alt = 0, it_docr = 0,&
     &it_nh4 = 0, it_donr = 0, it_po4 = 0, it_dopr = 0, it_sio3 = 0, it_fe = 0, it_o2 = 0
@@ -129,6 +131,8 @@ contains
     character(len=24), parameter :: rname(np_pool,2) = reshape([character(len=24) ::&
     &'POC_REMIN_DIC', 'POP_REMIN_PO4', 'CaCO3_REMIN', 'CaCO3_ALT_CO2_REMIN', 'SiO2_REMIN', 'P_iron_REMIN',&
     &'POC_REMIN_DOCr', 'POP_REMIN_DOPr', '', '', '', ''], [np_pool,2])
+    character(len=24), parameter :: pname(np_pool-1) = [character(len=24) :: 'POC_PROD', 'POP_PROD',&
+    &'CaCO3_PROD', 'CaCO3_ALT_CO2_PROD', 'SiO2_PROD']
     character(len=32) :: sn
     integer(kind=4) :: n, ip
 
@@ -178,6 +182,9 @@ contains
     end do
     do ip=1,np_pool+1
       ix%id_sed(ip) = diag_index(mi, sname(ip))
+    end do
+    do ip=1,np_pool-1
+      ix%id_prod(ip) = diag_index(mi, pname(ip))
     end do
     ix%it_dic = tracer_index(mi, 'DIC'); ix%it_dic_alt = tracer_index(mi, 'DIC_ALT_CO2')
     ix%it_alk = tracer_index(mi, 'ALK'); ix%it_alk_alt = tracer_index(mi, 'ALK_ALT_CO2')
@@ -318,10 +325,19 @@ contains
 !     export is X = flux_in(k+1) - flux_in(k) (MARBL's *_FLUX_IN diagnostics),
 !     and (1-f(k))*X is followed down the column as the flux it would have
 !     been: each cell below gives up the share of it that MARBL remineralizes
-!     of the real flux there (remin*dz/flux_in, at most 1), and the bottom
-!     cell the share it remineralizes (in the water and as sediment return)
-!     of what reaches it; the rest would have been buried, so it simply is
-!     not (the column keeps it). The
+!     of the flux arriving there, and the bottom cell the share it
+!     remineralizes (in the water and as sediment return) of what reaches it;
+!     the rest would have been buried, so it simply is not (the column keeps
+!     it). In a cell above the bottom, MARBL's remin also holds the
+!     remineralization of the cell's own production, about half of which a
+!     thin cell remineralizes, so the share is r = remin*dz/(flux_in +
+!     prod*dz/2), in [0,1], with each pool's own production (MARBL's *_PROD;
+!     MARBL itself remineralizes POC_PROD less its ballast part, which
+!     changes r by under 1%). P_iron's remin is tied to POC's, not to its own
+!     flux: its share is remin*dz/flux_in times POC's ratio of the two
+!     estimates in that cell. The bottom cell's share is its average burial
+!     fraction, not the marginal one, so it takes out a little too much there
+!     (and books too little as not buried). The
 !     reductions go to the products as MARBL splits them: POC to DIC (and
 !     DIC_ALT_CO2) and DOCr, its nitrogen (Q*POC) to NH4 and DONr, POP to PO4
 !     and DOPr, CaCO3 to DIC and 2x ALK, SiO2 to SiO3, P_iron to Fe; ALK
@@ -354,6 +370,7 @@ contains
     real(kind=8), intent(out) :: bur(ne_cons), fcell(nlev)
     real(kind=8) :: xr, r, sh, flo, carry(ix%nt)
     real(kind=8) :: dremin(nlev,np_pool), fx(nlev,np_pool), rm(nlev,np_pool), dz(nlev)
+    real(kind=8) :: pr(nlev,np_pool-1), rw(nlev,np_pool), den, rup
     real(kind=8) :: corr(ix%nt), rb(ix%nt), dbot(np_pool), dnbot, sed(np_pool+1)
     real(kind=8) :: x, c, a, b, fk
     integer(kind=4) :: ip, k, l, m
@@ -365,6 +382,9 @@ contains
         rm(:,ip) = D(ix%id_remin(ip,1))%field_3d(1:nlev,1)
         if (ix%id_remin(ip,2) > 0) rm(:,ip) = rm(:,ip) + D(ix%id_remin(ip,2))%field_3d(1:nlev,1)
       end do
+      do ip=1,np_pool-1
+        pr(:,ip) = D(ix%id_prod(ip))%field_3d(1:nlev,1)
+      end do
       ! MARBL's P_iron_REMIN also holds the Fe released by dust dissolution and the
       ! sediment Fe flux; only the remineralization of sinking P_iron is wanted here
       rm(:,6) = rm(:,6) - D(ix%id_dust)%field_3d(1:nlev,1)*dust_to_Fe - D(ix%id_fesed)%field_3d(1:nlev,1)/dz
@@ -373,6 +393,18 @@ contains
         sed(ip) = D(ix%id_sed(ip))%field_2d(1)
       end do
     end associate
+    ! share of the flux arriving at a cell above the bottom that MARBL remineralizes there
+    rw = 1._8
+    do l=1,nlev-1
+      do ip=1,np_pool-1
+        den = fx(l,ip) + 0.5_8*pr(l,ip)*dz(l)
+        if (den > 0._8) rw(l,ip) = min(1._8, max(0._8, rm(l,ip)*dz(l)/den))
+      end do
+      if (fx(l,6) > 0._8) rw(l,6) = min(1._8, max(0._8, rm(l,6)*dz(l)/fx(l,6)))
+      rup = 1._8 ! POC's share without its own production
+      if (fx(l,1) > 0._8) rup = min(1._8, max(0._8, rm(l,1)*dz(l)/fx(l,1)))
+      if (rup > 0._8) rw(l,6) = min(1._8, rw(l,6)*rw(l,1)/rup)
+    end do
     dremin = 0._8
     dbot = (fx(nlev,:) - sed(1:np_pool))/dz(nlev)
     dnbot = (Q*fx(nlev,1) - sed(np_pool+1))/dz(nlev)
@@ -429,8 +461,7 @@ contains
           if (x == 0._8) cycle
           xr = x
           do l=k+1,nlev-1 ! cells above the bottom: MARBL's remineralized fraction of the flux in
-            r = 1._8
-            if (fx(l,ip) > 0._8) r = min(1._8, max(0._8, rm(l,ip)*dz(l)/fx(l,ip)))
+            r = rw(l,ip)
             dremin(l,ip) = dremin(l,ip) - xr*r/dz(l)
             if (ip == 1) st%wcmol = st%wcmol + xr*r*area*dtm*1.e-3_8
             xr = xr*(1._8 - r)
