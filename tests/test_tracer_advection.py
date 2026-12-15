@@ -379,6 +379,10 @@ STOPS = {
                   ["active_horizontal = 'mpdata'", "passive_horizontal"]),
     "report_without_limiter": ({"posdef_report": True}, {},
                                ["posdef_report needs passive_posdef_limit"]),
+    "cdr_lite_limiter": ({"passive_posdef_limit": True}, {"PARAM_SETTINGS": {"nt_cdr_dor": 1}},
+                         ["CDR_LITE"]),
+    "cdr_lite_mpdata": ({"passive_horizontal": "mpdata"}, {"PARAM_SETTINGS": {"nt_cdr_oae": 1}},
+                        ["CDR_LITE"]),
 }
 
 

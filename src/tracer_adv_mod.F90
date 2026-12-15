@@ -74,7 +74,7 @@ module tracer_adv_mod
   use error_handling_mod, only: error_log
   use scalars, only: nt, dt
   use tracers, only: t_vname, iTandS
-  use param, only: mynode, np_xi, np_eta, ocean_grid_comm
+  use param, only: mynode, np_xi, np_eta, ocean_grid_comm, nt_cdr_oae, nt_cdr_dor
   use dimensions, only: nx, ny, nz, bf, inode, jnode
   use grid, only: pm, pn, rmask
   use roms_mpi, only: exchange_xxx
@@ -251,6 +251,15 @@ contains
     if (mpdata_iters < 1) then
       call error_log%raise_global(context=module_name//"/"//sr_name,&
       &info="TRACER_ADVECTION_SETTINGS: mpdata_iters must be >= 1")
+    endif
+    ! The limiter and MPDATA need non-negative fields; the CDR_LITE tracers are
+    ! signed anomalies that must move exactly like DIC
+    if ((nt_cdr_oae + nt_cdr_dor) > 0 .and.&
+       &(passive_posdef_limit .or. passive_scheme == SCHEME_MPDATA)) then
+      call error_log%raise_global(context=module_name//"/"//sr_name,&
+      &info="TRACER_ADVECTION_SETTINGS: passive_posdef_limit and passive_horizontal = 'mpdata' "//&
+      &"need non-negative tracers, and the CDR_LITE tracers (nt_cdr_oae, nt_cdr_dor in PARAM_SETTINGS) "//&
+      &"are signed anomalies; use 'u3' or 'hsimt' without the limiter, or run without CDR_LITE tracers")
     endif
 
     if (any_split) then

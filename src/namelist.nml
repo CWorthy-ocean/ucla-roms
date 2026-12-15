@@ -220,13 +220,16 @@ uv_cor = .true.                 ! T: Coriolis force in the momentum equations
 !   'hsimt' (Wu and Zhu 2010): third order, monotone (TVD), horizontal and vertical;
 !   'mpdata' (Smolarkiewicz): positive definite, horizontal and vertical, the most
 !   diffusive and expensive option; passive_horizontal only, as it needs non-negative
-!   fields and temperature in degC can be below zero.
+!   fields and temperature in degC can be below zero. With CDR_LITE tracers, 'u3'
+!   moves them exactly like DIC; 'hsimt' is nonlinear, so only approximately.
 ! *_vertical (with 'u3' only): 'default' = 'u3', or 'spline' with parabolic_splines;
 !   'u3' C4 predictor, U3 corrector; 'c4' C4 in both steps (no upwind diffusion);
 !   'spline' parabolic splines. 'u3' or 'c4' with parabolic_splines stops the run.
 ! passive_posdef_limit: scales the outgoing fluxes of each cell (advection and lateral
 !   diffusion, including the sponge) so it stays non-negative; exactly
 !   conservative, not monotone (Skamarock 2006). Works with any of the schemes.
+! passive_posdef_limit and 'mpdata' assume non-negative tracers: ROMS stops if CDR_LITE
+!   tracers (nt_cdr_oae, nt_cdr_dor), which are signed anomalies, are present.
 ! hsimt, mpdata and passive_posdef_limit add work per step, and stop the run at start
 ! with adv_isoneutral, diag_trc or do_upscale.
 !-------------------------
