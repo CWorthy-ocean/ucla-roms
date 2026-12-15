@@ -361,7 +361,7 @@ Optional, and read in every build: without the group, `use_marbl` is `.false.`. 
 | Setting | Description |
 |--------|-------------|
 | `use_marbl` | Run MARBL (default `.false.`). Needs a build made with `make MARBL=yes`, and `nt_bgc` in `PARAM_SETTINGS` must then be MARBL's tracer count; with `.false.`, `nt_bgc` must be 0, and a MARBL build runs as one without MARBL. ROMS stops otherwise, and with `.true.` and `salinity = .false.`. `do_cdr_output`, `do_cdr_gas_exch_output`, `restore_dic_alk`, `cdr_forcing_type = '3d'` and BGC extraction need it |
-| `marbl_config_file` | MARBL configuration file (default `"marbl_in"`) |
+| `marbl_config_file` | MARBL settings file (default `"marbl_in"`; `""` runs MARBL with its own defaults). It must be in mks units: ROMS starts MARBL with `unit_system_opt = 'mks'`, and MARBL uses the values in the file as given, with no unit conversion. Generate it with `python $MARBL_ROOT/MARBL_tools/MARBL_generate_settings_file.py -u mks -o marbl_in` (the generator's default is `-u cgs`), or start from `src/marbl_in`. ROMS stops if `parm_POC_diss` is over 2000 m, which means a file in cgs units |
 | `marbl_tracers_to_write` | Comma-separated (string) list of MARBL tracers to include in BGC output (default empty: every tracer) |
 | `marbl_diagnostics_to_write` | Comma-separated (string) list of MARBL diagnostics to include in BGC diagnostics output (default empty: none) |
 | `marbl_timestep` | Desired MARBL timestep (seconds). ROMS solves BGC every `max(1, int(marbl_timestep/dt))` model steps (rounding `marbl_timestep` to that whole multiple of `dt`, max 10800 s); on other steps BGC tracers are advected/diffused but not updated by MARBL. Set `= dt` to update every step. Default `3600.0` |
