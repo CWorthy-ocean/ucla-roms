@@ -2,9 +2,11 @@ module tracer_adv_mod
 
   ! Tracer advection schemes and the positivity limiter, chosen at runtime in
   ! the TRACER_ADVECTION_SETTINGS namelist group (see namelist.nml) for two
-  ! blocks of tracers: temperature and salinity (ts_*), and every tracer after
-  ! them, BGC and passive (bgc_*). The BGC tracers exchange mass with each
-  ! other, so they always share one treatment.
+  ! blocks of tracers: the active tracers, temperature and salinity
+  ! (active_*), which change the density, and the passive tracers, every
+  ! other tracer (passive_*): the dye tracers passive_tracer<n> (nt_passive),
+  ! the CDR_LITE tracers and the MARBL tracers. The MARBL tracers exchange
+  ! mass with each other, so they always share one treatment.
   !
   ! This module is the single owner of the per-tracer decision. Consumers
   ! (step3d_t, advection, t3dmix) read the arrays scheme, vscheme, split_flux
@@ -37,7 +39,7 @@ module tracer_adv_mod
   ! donor cell, so a face flux removed from one cell is added unchanged to its
   ! neighbour and the tracer is conserved exactly. It does not bound the
   ! tracer from above (not monotone), so it does not damp extrema. It is
-  ! offered for the BGC block only: temperature can be negative.
+  ! offered for the passive block only: temperature can be negative.
   !
   ! Batches: the split tracers are processed in batches of up to max_batch
   ! tracers, each with its own slot (slab of the 3-D flux arrays fx3, fe3, fc3
@@ -105,24 +107,24 @@ module tracer_adv_mod
   character(len=15) :: module_name = "tracer_adv_mod"
 
   ! Namelist TRACER_ADVECTION_SETTINGS (any case).
-  ! *_horizontal: 'u3' (default), 'hsimt' or 'mpdata'; 'mpdata' for bgc only,
+  ! *_horizontal: 'u3' (default), 'hsimt' or 'mpdata'; 'mpdata' for passive only,
   !               as MPDATA needs non-negative fields and temperature in degC
   !               can be below zero.
   ! *_vertical:   'default' (U3, or splines with parabolic_splines in
   !               NUMERICS_SETTINGS), 'u3', 'c4' or 'spline'; only 'default'
   !               with hsimt or mpdata, which advect vertically themselves.
-  character(len=16) :: ts_horizontal = 'u3'
-  character(len=16) :: ts_vertical = 'default'
-  character(len=16) :: bgc_horizontal = 'u3'
-  character(len=16) :: bgc_vertical = 'default'
-  logical           :: bgc_posdef_limit = .false.
+  character(len=16) :: active_horizontal = 'u3'
+  character(len=16) :: active_vertical = 'default'
+  character(len=16) :: passive_horizontal = 'u3'
+  character(len=16) :: passive_vertical = 'default'
+  logical           :: passive_posdef_limit = .false.
   integer(kind=4)   :: mpdata_iters = 1       ! antidiffusive corrections (MPDATA)
   logical           :: mpdata_plain = .false. ! MPDATA without the third-order
                                               ! terms and the beta-ratio limiter
   ! Limiter diagnostic (see above): the daily report in the log
   logical           :: posdef_report = .false.
-  namelist /TRACER_ADVECTION_SETTINGS/ ts_horizontal, ts_vertical,&
-  &bgc_horizontal, bgc_vertical, bgc_posdef_limit, mpdata_iters, mpdata_plain,&
+  namelist /TRACER_ADVECTION_SETTINGS/ active_horizontal, active_vertical,&
+  &passive_horizontal, passive_vertical, passive_posdef_limit, mpdata_iters, mpdata_plain,&
   &posdef_report
 
   integer(kind=4), allocatable :: scheme(:), vscheme(:)
@@ -181,11 +183,11 @@ contains
   subroutine record_tracer_adv_settings
     ! Add the group to the settings record of the output files (main.F90)
     use settings_record_mod, only: add_setting
-    call add_setting('ts_horizontal', trim(lowcase(ts_horizontal)))
-    call add_setting('ts_vertical', trim(lowcase(ts_vertical)))
-    call add_setting('bgc_horizontal', trim(lowcase(bgc_horizontal)))
-    call add_setting('bgc_vertical', trim(lowcase(bgc_vertical)))
-    call add_setting('bgc_posdef_limit', bgc_posdef_limit)
+    call add_setting('active_horizontal', trim(lowcase(active_horizontal)))
+    call add_setting('active_vertical', trim(lowcase(active_vertical)))
+    call add_setting('passive_horizontal', trim(lowcase(passive_horizontal)))
+    call add_setting('passive_vertical', trim(lowcase(passive_vertical)))
+    call add_setting('passive_posdef_limit', passive_posdef_limit)
     call add_setting('mpdata_iters', mpdata_iters)
     call add_setting('mpdata_plain', mpdata_plain)
     call add_setting('posdef_report', posdef_report)
@@ -199,22 +201,22 @@ contains
     use diagnostics, only: diag_trc
     use upscale_output, only: do_upscale
     integer(kind=4) :: itrc, n, last, k
-    integer(kind=4) :: ts_scheme, ts_vscheme, bgc_scheme, bgc_vscheme
+    integer(kind=4) :: active_scheme, active_vscheme, passive_scheme, passive_vscheme
     character(len=15) :: sr_name = "init_tracer_adv"
 
     allocate(scheme(nt), vscheme(nt), split_flux(nt), posdef_limit(nt))
 
-    call resolve_block('ts', ts_horizontal, ts_vertical, ts_scheme, ts_vscheme)
-    call resolve_block('bgc', bgc_horizontal, bgc_vertical, bgc_scheme, bgc_vscheme)
+    call resolve_block('active', active_horizontal, active_vertical, active_scheme, active_vscheme)
+    call resolve_block('passive', passive_horizontal, passive_vertical, passive_scheme, passive_vscheme)
     do itrc = 1, nt
       if (itrc <= iTandS) then
-        scheme(itrc) = ts_scheme
-        vscheme(itrc) = ts_vscheme
+        scheme(itrc) = active_scheme
+        vscheme(itrc) = active_vscheme
         posdef_limit(itrc) = .false.
       else
-        scheme(itrc) = bgc_scheme
-        vscheme(itrc) = bgc_vscheme
-        posdef_limit(itrc) = bgc_posdef_limit
+        scheme(itrc) = passive_scheme
+        vscheme(itrc) = passive_vscheme
+        posdef_limit(itrc) = passive_posdef_limit
       endif
     enddo
     first_thickness_aware = nt + 1
@@ -255,9 +257,9 @@ contains
       ! The split corrector skips the code paths of these switches
       if (adv_isoneutral .or. diag_trc .or. do_upscale) then
         call error_log%raise_global(context=module_name//"/"//sr_name,&
-        &info="TRACER_ADVECTION_SETTINGS: hsimt, mpdata and bgc_posdef_limit "//&
+        &info="TRACER_ADVECTION_SETTINGS: hsimt, mpdata and passive_posdef_limit "//&
         &"do not work with adv_isoneutral (NUMERICS_SETTINGS), diag_trc (DIAGNOSTICS_SETTINGS) "//&
-        &"or do_upscale (UPSCALE_SETTINGS); use 'u3' and bgc_posdef_limit = .false. or switch those off")
+        &"or do_upscale (UPSCALE_SETTINGS); use 'u3' and passive_posdef_limit = .false. or switch those off")
       endif
       allocate(fx3(1:nx+1,1:ny,nz,nslot), fe3(1:nx,1:ny+1,nz,nslot), fc3(1:nx,1:ny,0:nz,nslot))
       fx3 = 0._8; fe3 = 0._8; fc3 = 0._8
@@ -266,9 +268,9 @@ contains
         rlim = 1._8                     ! halo stays 1 at the domain edges
       endif
     endif
-    if (posdef_report .and. .not. bgc_posdef_limit) then
+    if (posdef_report .and. .not. passive_posdef_limit) then
       call error_log%raise_global(context=module_name//"/"//sr_name,&
-      &info="TRACER_ADVECTION_SETTINGS: posdef_report needs bgc_posdef_limit = .true.")
+      &info="TRACER_ADVECTION_SETTINGS: posdef_report needs passive_posdef_limit = .true.")
     endif
     if (posdef_report .and. any(posdef_limit)) then
       allocate(lim_ncell(3,nt,2), lim_nempty(nt,2), lim_wh(nt,2), lim_rmin(nt,2), kband(nz))
@@ -279,8 +281,8 @@ contains
     endif
 
     if (mynode == 0) then
-      if (lowcase(trim(adjustl(ts_vertical))) == 'default' .and.&
-         &lowcase(trim(adjustl(bgc_vertical))) == 'default') then
+      if (lowcase(trim(adjustl(active_vertical))) == 'default' .and.&
+         &lowcase(trim(adjustl(passive_vertical))) == 'default') then
         if (parabolic_splines) then
           write(*,*) 'Vertical tracer advection: parabolic splines (parabolic_splines)'
         else
@@ -289,11 +291,11 @@ contains
         endif
       endif
       write(*,'(/1x,A)') 'Tracer advection (TRACER_ADVECTION_SETTINGS):'
-      write(*,'(3x,A,A)') 'temperature, salinity: ', describe(ts_scheme, ts_vscheme)
+      write(*,'(3x,A,A)') 'active tracers (temperature, salinity): ', describe(active_scheme, active_vscheme)
       if (nt > iTandS) then
-        write(*,'(3x,A,A)') 'BGC and passive tracers: ', describe(bgc_scheme, bgc_vscheme)
-        if (bgc_posdef_limit) then
-          write(*,'(3x,A)') 'BGC and passive tracers: positivity limiter on the advection '//&
+        write(*,'(3x,A,A)') 'passive tracers (dye, CDR_LITE, MARBL): ', describe(passive_scheme, passive_vscheme)
+        if (passive_posdef_limit) then
+          write(*,'(3x,A)') 'passive tracers: positivity limiter on the advection '//&
           &'and lateral diffusion (tnu2, sponge) fluxes'
           if (posdef_report) write(*,'(3x,A)') 'positivity limiter: daily report (posdef_report)'
         endif
@@ -323,7 +325,7 @@ contains
       v = trim(adjustl(lowcase(vkey)))
       ctx = module_name//"/"//sr_name
       allowed = "'u3', 'hsimt', 'mpdata'"
-      if (block == 'ts') allowed = "'u3', 'hsimt'"
+      if (block == 'active') allowed = "'u3', 'hsimt'"
       hcode = SCHEME_DEFAULT
       vcode = VSCHEME_U3
       if (parabolic_splines) vcode = VSCHEME_SPLINE
@@ -333,14 +335,14 @@ contains
       case ('hsimt')
         hcode = SCHEME_HSIMT
       case ('mpdata')
-        if (block == 'ts') then
+        if (block == 'active') then
           ! MPDATA gives a face an antidiffusive velocity only where the field is
           ! positive on both sides, so it falls back to first-order upwind where
           ! temperature is at or below 0 degC
           call error_log%raise_global(context=ctx, info="TRACER_ADVECTION_SETTINGS: "//&
-          &"ts_horizontal = 'mpdata' is not supported: MPDATA is for non-negative fields "//&
+          &"active_horizontal = 'mpdata' is not supported: MPDATA is for non-negative fields "//&
           &"and falls back to first-order upwind where a field is zero or negative, as "//&
-          &"temperature in degC can be; use 'u3' or 'hsimt' ('mpdata' is for bgc_horizontal)")
+          &"temperature in degC can be; use 'u3' or 'hsimt' ('mpdata' is for passive_horizontal)")
         endif
         hcode = SCHEME_MPDATA
       case default

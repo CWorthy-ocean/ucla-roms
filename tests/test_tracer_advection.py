@@ -1,5 +1,6 @@
 """Tracer advection schemes and the positivity limiter (TRACER_ADVECTION_SETTINGS),
-chosen for temperature and salinity (ts_*) and for the BGC tracers (bgc_*).
+chosen for the active tracers, temperature and salinity (active_*), and for the
+passive tracers, every other tracer (passive_*).
 
 One MARBL build serves every test. ``test_scheme_reference`` runs the realistic
 MARBL case of test_bgc.py with each scheme and checks it against the reference
@@ -48,13 +49,13 @@ GROUP = "TRACER_ADVECTION_SETTINGS"
 
 # name: settings of TRACER_ADVECTION_SETTINGS
 SCHEMES = {
-    "hsimt": {"bgc_horizontal": "hsimt"},
-    "mpdata": {"bgc_horizontal": "mpdata"},
-    "mpdata_plain": {"bgc_horizontal": "mpdata", "mpdata_plain": True, "mpdata_iters": 2},
-    "posdef_limit": {"bgc_posdef_limit": True},
-    "mpdata_posdef_limit": {"bgc_horizontal": "mpdata", "bgc_posdef_limit": True},
-    "c4": {"ts_vertical": "c4", "bgc_vertical": "c4"},
-    "ts_hsimt": {"ts_horizontal": "hsimt"},
+    "hsimt": {"passive_horizontal": "hsimt"},
+    "mpdata": {"passive_horizontal": "mpdata"},
+    "mpdata_plain": {"passive_horizontal": "mpdata", "mpdata_plain": True, "mpdata_iters": 2},
+    "posdef_limit": {"passive_posdef_limit": True},
+    "mpdata_posdef_limit": {"passive_horizontal": "mpdata", "passive_posdef_limit": True},
+    "c4": {"active_vertical": "c4", "passive_vertical": "c4"},
+    "ts_hsimt": {"active_horizontal": "hsimt"},
 }
 
 
@@ -102,16 +103,16 @@ def test_empty_group_is_no_group(tmp_path, tadv_conf, input_dir):
         if label == "absent":
             del nml[GROUP]
         elif label == "listed":
-            _with_settings(nml, {"bgc_posdef_limit": True, "bgc_vertical": "C4"})
+            _with_settings(nml, {"passive_posdef_limit": True, "passive_vertical": "C4"})
         tadv_conf.run(nml, cwd=run_dir)
         runs[label] = _outputs(run_dir)
     for prefix in ("roms_his", "roms_bgc"):
         assert _hashes(runs["empty"][prefix]) == _hashes(runs["absent"][prefix]), prefix
     with xr.open_dataset(runs["listed"]["roms_his"].path) as ds:
         settings = ds.attrs["settings"]
-    assert "bgc_posdef_limit=.true." in settings
-    assert "bgc_vertical='c4'" in settings
-    assert "ts_horizontal='u3'" in settings
+    assert "passive_posdef_limit=.true." in settings
+    assert "passive_vertical='c4'" in settings
+    assert "active_horizontal='u3'" in settings
 
 
 def _variable_hashes(conf, nml: dict, run_dir: Path) -> dict:
@@ -123,18 +124,18 @@ def _variable_hashes(conf, nml: dict, run_dir: Path) -> dict:
 
 def test_vertical_choices(tmp_path, tadv_conf, input_dir):
     """'spline' for both blocks is parabolic_splines = .true., bit for bit, and
-    differs from the default; 'c4' on the BGC block changes the BGC tracers, and on
+    differs from the default; 'c4' on the passive block changes the BGC tracers, and on
     temperature and salinity changes them."""
     base = _variable_hashes(tadv_conf, _marbl_nml(input_dir), tmp_path / "u3")
     nml = _marbl_nml(input_dir)
     nml.setdefault("NUMERICS_SETTINGS", {})["parabolic_splines"] = True
     global_spline = _variable_hashes(tadv_conf, nml, tmp_path / "parabolic_splines")
     block_spline = _variable_hashes(
-        tadv_conf, _with_settings(_marbl_nml(input_dir), {"ts_vertical": "spline", "bgc_vertical": "spline"}),
+        tadv_conf, _with_settings(_marbl_nml(input_dir), {"active_vertical": "spline", "passive_vertical": "spline"}),
         tmp_path / "spline")
-    bgc_c4 = _variable_hashes(tadv_conf, _with_settings(_marbl_nml(input_dir), {"bgc_vertical": "c4"}),
+    bgc_c4 = _variable_hashes(tadv_conf, _with_settings(_marbl_nml(input_dir), {"passive_vertical": "c4"}),
                               tmp_path / "bgc_c4")
-    ts_c4 = _variable_hashes(tadv_conf, _with_settings(_marbl_nml(input_dir), {"ts_vertical": "c4"}),
+    ts_c4 = _variable_hashes(tadv_conf, _with_settings(_marbl_nml(input_dir), {"active_vertical": "c4"}),
                              tmp_path / "ts_c4")
     assert global_spline == block_spline
     assert global_spline["roms_his:temp"] != base["roms_his:temp"]
@@ -243,7 +244,7 @@ def test_limiter_keeps_tracer_non_negative(tmp_path, tadv_conf, input_dir):
     not, with lateral diffusion on as well."""
     default_min = _front_minimum(tadv_conf, input_dir, tmp_path / "default", {})
     limited_min = _front_minimum(tadv_conf, input_dir, tmp_path / "limited",
-                                 {"bgc_posdef_limit": True})
+                                 {"passive_posdef_limit": True})
     assert default_min < 0, f"the default scheme should undershoot here (min {default_min})"
     assert limited_min >= 0, f"the limited tracer went negative (min {limited_min})"
 
@@ -251,7 +252,7 @@ def test_limiter_keeps_tracer_non_negative(tmp_path, tadv_conf, input_dir):
 def test_limiter_diagnostics(tmp_path, tadv_conf, input_dir):
     """The log report only reads the limiter's factor: the history and BGC output
     are bit-identical with it on."""
-    limited = {"bgc_posdef_limit": True}
+    limited = {"passive_posdef_limit": True}
     off = _variable_hashes(tadv_conf, _with_settings(_marbl_nml(input_dir), limited),
                            tmp_path / "off")
     on = _variable_hashes(tadv_conf, _with_settings(_marbl_nml(input_dir),
@@ -263,12 +264,12 @@ def test_limiter_diagnostics(tmp_path, tadv_conf, input_dir):
 # name: settings of the conservation test (the limiter acts on the passive tracers)
 BOX_SCHEMES = {
     "default": {},
-    "posdef_limit": {"bgc_posdef_limit": True},
-    "c4_posdef_limit": {"bgc_vertical": "c4", "bgc_posdef_limit": True},
-    "hsimt": {"bgc_horizontal": "hsimt"},
-    "hsimt_posdef_limit": {"bgc_horizontal": "hsimt", "bgc_posdef_limit": True},
-    "mpdata": {"bgc_horizontal": "mpdata"},
-    "mpdata_posdef_limit": {"bgc_horizontal": "mpdata", "bgc_posdef_limit": True},
+    "posdef_limit": {"passive_posdef_limit": True},
+    "c4_posdef_limit": {"passive_vertical": "c4", "passive_posdef_limit": True},
+    "hsimt": {"passive_horizontal": "hsimt"},
+    "hsimt_posdef_limit": {"passive_horizontal": "hsimt", "passive_posdef_limit": True},
+    "mpdata": {"passive_horizontal": "mpdata"},
+    "mpdata_posdef_limit": {"passive_horizontal": "mpdata", "passive_posdef_limit": True},
 }
 N_PASSIVE = 2
 
@@ -334,7 +335,7 @@ def test_box_conservation(tmp_path, box_conf, input_dir, name):
     zero here, so the box tests the limiter where it matters."""
     settings = BOX_SCHEMES[name]
     inv = _box_run(box_conf, input_dir, tmp_path, settings)
-    limited = settings.get("bgc_posdef_limit", False)
+    limited = settings.get("passive_posdef_limit", False)
     if not limited:
         _BOX_UNLIMITED[name] = inv
 
@@ -345,7 +346,7 @@ def test_box_conservation(tmp_path, box_conf, input_dir, name):
         assert min(inv[f"min{n}"] for n in range(1, N_PASSIVE + 1)) < 0.0, "no undershoot to test"
     if limited:
         assert min(inv[f"min{n}"] for n in range(1, N_PASSIVE + 1)) >= 0.0
-        unlimited_settings = {k: v for k, v in settings.items() if k != "bgc_posdef_limit"}
+        unlimited_settings = {k: v for k, v in settings.items() if k != "passive_posdef_limit"}
         unlimited_name = next((k for k, v in BOX_SCHEMES.items() if v == unlimited_settings),
                               f"unlimited_{name}")
         if unlimited_name not in _BOX_UNLIMITED:
@@ -358,26 +359,26 @@ def test_box_conservation(tmp_path, box_conf, input_dir, name):
 
 # case: (settings, other namelist changes, stable substrings of the message)
 STOPS = {
-    "unknown_horizontal": ({"bgc_horizontal": "weno"}, {}, ["bgc_horizontal = 'weno'"]),
-    "unknown_vertical": ({"ts_vertical": "quick"}, {}, ["ts_vertical = 'quick'"]),
-    "hsimt_with_vertical": ({"bgc_horizontal": "hsimt", "bgc_vertical": "c4"}, {},
-                            ["bgc_horizontal = 'hsimt'", "advects vertically"]),
-    "c4_with_parabolic_splines": ({"ts_vertical": "c4"},
+    "unknown_horizontal": ({"passive_horizontal": "weno"}, {}, ["passive_horizontal = 'weno'"]),
+    "unknown_vertical": ({"active_vertical": "quick"}, {}, ["active_vertical = 'quick'"]),
+    "hsimt_with_vertical": ({"passive_horizontal": "hsimt", "passive_vertical": "c4"}, {},
+                            ["passive_horizontal = 'hsimt'", "advects vertically"]),
+    "c4_with_parabolic_splines": ({"active_vertical": "c4"},
                                   {"NUMERICS_SETTINGS": {"parabolic_splines": True}},
-                                  ["ts_vertical = 'c4'", "parabolic_splines"]),
-    "mpdata_iters": ({"bgc_horizontal": "mpdata", "mpdata_iters": 0}, {},
+                                  ["active_vertical = 'c4'", "parabolic_splines"]),
+    "mpdata_iters": ({"passive_horizontal": "mpdata", "mpdata_iters": 0}, {},
                      ["mpdata_iters must be >= 1"]),
-    "adv_isoneutral": ({"bgc_posdef_limit": True},
+    "adv_isoneutral": ({"passive_posdef_limit": True},
                        {"NUMERICS_SETTINGS": {"adv_isoneutral": True}},
                        ["do not work with adv_isoneutral"]),
-    "diag_trc": ({"bgc_horizontal": "hsimt"}, {"DIAGNOSTICS_SETTINGS": {"diag_trc": True}},
+    "diag_trc": ({"passive_horizontal": "hsimt"}, {"DIAGNOSTICS_SETTINGS": {"diag_trc": True}},
                  ["do not work with adv_isoneutral"]),
-    "do_upscale": ({"bgc_horizontal": "mpdata"}, {"UPSCALE_SETTINGS": {"do_upscale": True}},
+    "do_upscale": ({"passive_horizontal": "mpdata"}, {"UPSCALE_SETTINGS": {"do_upscale": True}},
                    ["do not work with adv_isoneutral"]),
-    "ts_mpdata": ({"ts_horizontal": "mpdata"}, {},
-                  ["ts_horizontal = 'mpdata'", "bgc_horizontal"]),
+    "ts_mpdata": ({"active_horizontal": "mpdata"}, {},
+                  ["active_horizontal = 'mpdata'", "passive_horizontal"]),
     "report_without_limiter": ({"posdef_report": True}, {},
-                               ["posdef_report needs bgc_posdef_limit"]),
+                               ["posdef_report needs passive_posdef_limit"]),
 }
 
 
