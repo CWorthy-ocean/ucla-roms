@@ -118,7 +118,7 @@ contains
     ! after MARBL's init: allocate the counters and, for 'cell', resolve every
     ! tracer and diagnostic index the scaling uses (stops if one is missing)
     use marbl_settings_mod, only: autotroph_cnt, autotroph_settings, zooplankton_cnt,&
-    &zooplankton_settings, Q, Qfe_zoo
+    &zooplankton_settings, Q, Qfe_zoo, ciso_on
     use marbl_pft_mod, only: Qp_zoo
     type(marbl_interface_class), intent(in) :: mi
     logical, intent(in) :: use_constant_Fe
@@ -138,6 +138,13 @@ contains
     call st%reset()
     if (use_constant_Fe) ix%m_skip = tracer_index(mi, 'Fe', .false.)
     if (tl_mode /= tl_cell) return
+
+    if (ciso_on) then
+      call error_log%raise_global(context=module_name//'/tl_init',&
+      &info="marbl_tendency_limit = 'cell' does not support MARBL's carbon isotope tracers"//&
+      &" (ciso_on = .true. in the MARBL settings file): they would be scaled without the export correction")
+      return
+    end if
 
     ! the weight of each tracer in each element
     call add(1, 'DIC', 1._8); call add(1, 'DOC', 1._8); call add(1, 'DOCr', 1._8)

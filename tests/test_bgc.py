@@ -304,6 +304,24 @@ class TestTendencyLimit:
                 assert "MARBL tendency limit" not in stdout
         xr.testing.assert_identical(out["none"], out["count"])
 
+    def test_cell_rejects_ciso(self, tmp_path, marbl_conf, input_dir):
+        """'cell' does not follow MARBL's carbon isotope tracers' export, so it stops
+        at startup with them on (before the tracer count is checked)."""
+        text = (ADDITIONAL_FILES / "marbl_in").read_text()
+        text, n = re.subn(r"^ciso_on\s*=.*$", "ciso_on = .true.", text, flags=re.MULTILINE)
+        assert n == 1
+        marbl_in = tmp_path / "marbl_in"
+        marbl_in.write_text(text)
+        nml = _marbl_nml(input_dir)
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"].update(
+            {"marbl_tendency_limit": "cell", "marbl_config_file": str(marbl_in)}
+        )
+        assert_run_rejected(
+            marbl_conf, nml, tmp_path,
+            ["marbl_tendency_limit = 'cell' does not support MARBL's carbon isotope tracers"],
+            label="marbl_tendency_limit with ciso_on",
+        )
+
     def test_unknown_value_rejected(self, tmp_path, marbl_conf, input_dir):
         nml = _marbl_nml(input_dir)
         nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["marbl_tendency_limit"] = "clip"
