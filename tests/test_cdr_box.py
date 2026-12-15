@@ -8,6 +8,7 @@ checks. The tests compare runs with each other or with values computed
 here, so they need no reference hashes.
 """
 import copy
+import datetime
 import shutil
 import subprocess
 
@@ -418,6 +419,7 @@ K = 5                              # steps from the retimed start to the month s
 TM = 31 * 86400.0                  # 2000-02-01 00:00:00 [s since the reference date]
 RST_STAMP = "20000201000000"       # the monthly restart is named by Tm
 HIS_STAMP_END = "20000201000500"   # Tm + K * DT
+REF_2040 = datetime.datetime(2040, 1, 1)   # past 2**31 s since 1970 (2038-01-19)
 CARBONATE_SENSITIVITY = {"ddic_dco2": 0.05, "ddic_dalk": 0.85}   # beta (> 0) and eta
 
 
@@ -491,7 +493,8 @@ def _cdr_lite_avg_records(run_dir) -> list:
 def monthly_runs(box_conf, input_dir, tmp_path_factory):
     """Runs from retimed restarts, all with monthly restarts and monthly CDR_LITE
     averages: ``straight`` (2K steps from Tm-K*DT), ``continued`` (K steps from the
-    monthly restart of ``straight``, so from Tm) and ``late`` (K steps from Tm-DT)."""
+    monthly restart of ``straight``, so from Tm), ``late`` (K steps from Tm-DT) and
+    ``y2040`` (``straight`` with the reference date REF_2040)."""
     base = tmp_path_factory.mktemp("monthly_restarts")
     sens = _write_sensitivity_pieces(base)
     cdr_file = _write_box_cdr_file(base, n_tracers=4)   # T, S and the OAE ALK and DIC
@@ -509,7 +512,7 @@ def monthly_runs(box_conf, input_dir, tmp_path_factory):
     (rst,) = {p.name.rsplit(".", 2)[0] for p in seed.glob("roms_rst.*.0.nc")}
     assert len(_ocean_times(seed, rst)) == 2
 
-    def start_from(label, last_time, ntimes, inifile=None):
+    def start_from(label, last_time, ntimes, inifile=None, reference_date=None):
         run_dir = base / label
         run_dir.mkdir()
         if inifile is None:
@@ -517,6 +520,9 @@ def monthly_runs(box_conf, input_dir, tmp_path_factory):
             _retime(seed / rst, base / f"{label}_start", last_time)
         nml = _monthly_namelist(input_dir, cdr_file, sens, ntimes)
         nml["INITIAL_CONDITIONS"]["inifile"] = str(inifile)
+        if reference_date is not None:
+            nml["TIME_STEPPING"]["reference_date"] = [reference_date.year, reference_date.month,
+                                                      reference_date.day]
         box_conf.run(nml, cwd=run_dir)
         runs[label] = run_dir
 
@@ -525,6 +531,7 @@ def monthly_runs(box_conf, input_dir, tmp_path_factory):
     stems = sorted({p.name.rsplit(".", 2)[0] for p in runs["straight"].glob("roms_rst.*.0.nc")})
     start_from("continued", None, K, inifile=runs["straight"] / f"{stems[0]}.nc")
     start_from("late", TM - DT, K)
+    start_from("y2040", TM - K * DT, 2 * K, reference_date=REF_2040)
     return runs
 
 
@@ -565,3 +572,20 @@ def test_cdr_lite_monthly_average_window(monthly_runs):
     run continued from the monthly restart (starting at Tm) writes no record."""
     assert _cdr_lite_avg_records(monthly_runs["straight"]) == [(TM, TM - K * DT)]
     assert not _cdr_lite_avg_records(monthly_runs["continued"])
+
+
+def test_dates_after_2038(monthly_runs):
+    """With a reference date in 2040, whose seconds since 1970 overflow 32 bits, the
+    monthly restart is still written at the month start and named by it, the
+    CDR_LITE monthly average closes there, and the history files carry the 2040
+    dates."""
+    def stamp(seconds):
+        return (REF_2040 + datetime.timedelta(seconds=seconds)).strftime("%Y%m%d%H%M%S")
+
+    run_dir = monthly_runs["y2040"]
+    stems = sorted({p.name.rsplit(".", 2)[0] for p in run_dir.glob("roms_rst.*.0.nc")})
+    assert stems == [f"roms_rst.{stamp(TM)}"]          # roms_rst.20400201000000
+    assert _ocean_times(run_dir, stems[0]) == [TM - DT, TM]
+    his = sorted({p.name.rsplit(".", 2)[0] for p in run_dir.glob("roms_his.*.0.nc")})
+    assert his[-1] == f"roms_his.{stamp(TM + K * DT)}"
+    assert _cdr_lite_avg_records(run_dir) == [(TM, TM - K * DT)]
