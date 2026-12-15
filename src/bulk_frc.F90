@@ -71,6 +71,7 @@ contains
     integer(kind=4) ::  namelist_unit, ios
     character(len=20) :: sr_name = "read_nml_surf_frc"
     character(len=512) :: msg = ""
+    character(len=10) :: hstr
     ! Read namelist
     surf_frc_type = 'bulk'
     call open_namelist_file(namelist_unit)
@@ -97,6 +98,17 @@ contains
       call error_log%raise_global(context = module_name//'/'//sr_name,&
       &info="SURF_FRC_SETTINGS surf_frc_type = '"//trim(surf_frc_type)//"' is not a choice:"&
       &//" use 'bulk', 'flux' or 'none'")
+    end if
+    ! Catches unit slips (cm for m); the NaN-safe form stops on NaN too
+    if (.not. (bulk_tair_height >= 0.5_8 .and. bulk_tair_height <= 100.0_8)) then
+      write(hstr,'(F10.2)') bulk_tair_height
+      msg = 'SURF_FRC_SETTINGS bulk_tair_height = '//trim(adjustl(hstr))//' is not between 0.5 and 100 (m)'
+      call error_log%raise_global(context = module_name//'/'//sr_name, info=trim(msg))
+    end if
+    if (.not. (bulk_qair_height >= 0.5_8 .and. bulk_qair_height <= 100.0_8)) then
+      write(hstr,'(F10.2)') bulk_qair_height
+      msg = 'SURF_FRC_SETTINGS bulk_qair_height = '//trim(adjustl(hstr))//' is not between 0.5 and 100 (m)'
+      call error_log%raise_global(context = module_name//'/'//sr_name, info=trim(msg))
     end if
     if (mynode == 0) write(*,'(/1x,3A)') "SURF_FRC_SETTINGS: surf_frc_type = '", trim(surf_frc_type), "'"
     if (mynode == 0 .and. bulk_frc_on) write(*,'(1x,A,2(1x,F0.2))')&
