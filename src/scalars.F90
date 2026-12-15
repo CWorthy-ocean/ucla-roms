@@ -100,12 +100,14 @@ module scalars
   ! and lmd_bkpp add the KPP surface and bottom boundary layers, lmd_nonlocal the
   ! nonlocal flux of the surface layer, lmd_rimix the interior mixing by shear
   ! instability (gradient Richardson number) and lmd_convec a convective adjustment
-  ! (needs lmd_rimix). Without lmd_mixing, Akv and Akt are Akv_bak and Akt_bak, or
-  ! come from ana_vmix.h. After read_nml_scalars these hold the settings in effect:
-  ! the other five are .false. without lmd_mixing, and lmd_nonlocal is .false.
-  ! without lmd_kpp.
+  ! (needs lmd_rimix). lmd_vsmooth applies a vertical 1-2-1 filter to the interior
+  ! viscosity and diffusivities (not a former cpp key: always on before it). Without
+  ! lmd_mixing, Akv and Akt are Akv_bak and Akt_bak, or come from ana_vmix.h. After
+  ! read_nml_scalars these hold the settings in effect: the other six are .false.
+  ! without lmd_mixing, and lmd_nonlocal is .false. without lmd_kpp.
   logical :: lmd_mixing = .true., lmd_kpp = .true., lmd_bkpp = .true.
   logical :: lmd_nonlocal = .true., lmd_rimix = .true., lmd_convec = .false.
+  logical :: lmd_vsmooth = .true.
 
   ! BOTTOM_DRAG_SETTINGS linear_drag: the linear drag rdrg only (no
   ! quadratic or log-layer drag; compute_rd_bott_drag.h)
@@ -264,14 +266,17 @@ contains
       &        //" lmd_rimix = .true.: the convective adjustment acts where the gradient Richardson"&
       &        //" number of lmd_rimix is negative")
     end if
-    mpi_master_only write(*,'(1x,A,2A,5(A,L1))') 'VERTICAL_MIXING_SETTINGS:', &
+    mpi_master_only write(*,'(1x,A,2A,6(A,L1))') 'VERTICAL_MIXING_SETTINGS:', &
     &    ' vmix_scheme = ', trim(vmix_scheme), ', lmd_kpp = ', lmd_kpp, ', lmd_bkpp = ', lmd_bkpp, &
-    &    ', lmd_nonlocal = ', lmd_nonlocal, ', lmd_rimix = ', lmd_rimix, ', lmd_convec = ', lmd_convec
+    &    ', lmd_nonlocal = ', lmd_nonlocal, ', lmd_rimix = ', lmd_rimix, ', lmd_convec = ', lmd_convec, &
+    &    ', lmd_vsmooth = ', lmd_vsmooth
     if (.not. lmd_mixing) then
-      if (lmd_kpp .or. lmd_bkpp .or. lmd_nonlocal .or. lmd_rimix) then
-        mpi_master_only write(*,'(3x,A)') "vmix_scheme /= 'lmd': lmd_kpp, lmd_bkpp, lmd_nonlocal and lmd_rimix are not used"
+      if (lmd_kpp .or. lmd_bkpp .or. lmd_nonlocal .or. lmd_rimix .or. lmd_vsmooth) then
+        mpi_master_only write(*,'(3x,A)') "vmix_scheme /= 'lmd': lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix"&
+        &  //" and lmd_vsmooth are not used"
       end if
       lmd_kpp = .false.; lmd_bkpp = .false.; lmd_nonlocal = .false.; lmd_rimix = .false.
+      lmd_vsmooth = .false.
     else if (lmd_nonlocal .and. .not. lmd_kpp) then
       mpi_master_only write(*,'(3x,A)') 'lmd_kpp = F: lmd_nonlocal (the nonlocal flux of the KPP surface layer) is not used'
       lmd_nonlocal = .false.
@@ -425,7 +430,7 @@ contains
     real(kind=8) :: akv_bak
     real(kind=8), allocatable :: akt_bak(:)
     namelist /VERTICAL_MIXING_SETTINGS/ akv_bak, akt_bak, vmix_scheme,&
-    &  lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix, lmd_convec
+    &  lmd_kpp, lmd_bkpp, lmd_nonlocal, lmd_rimix, lmd_convec, lmd_vsmooth
 
     akv_bak = akv
     allocate(akt_bak(max(max_nml_tracers, size(akt))))

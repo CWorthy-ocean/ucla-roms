@@ -71,7 +71,8 @@ contains
     use param, only:&
     &ieast, isalt, itemp, iwest, jnorth, jsouth, np_xi, np_eta, salinity
     use ocean_vars, only: z_r, u, v, z_w
-    use scalars, only: nz, akv_bak, pi, akt_bak, lmd_kpp, lmd_bkpp, lmd_rimix, lmd_convec
+    use scalars, only: nz, akv_bak, pi, akt_bak, lmd_kpp, lmd_bkpp, lmd_rimix, lmd_convec,&
+    &  lmd_vsmooth
     use dimensions, only: inode, jnode
 
     implicit none
@@ -282,7 +283,8 @@ do k=1,nz-1
 enddo
 
 ! Pad out surface and bottom values: the vertical smoothing below
-! reads k=0 and k=nz, and so do the lmd_kpp_tile boundary layers.
+! (lmd_vsmooth) reads k=0 and k=nz, and so do the lmd_kpp_tile boundary
+! layers, with or without lmd_vsmooth.
 ! The interior values used here may not be the best values to
 ! use for the padding. The pads are unsmoothed values without the
 ! background; the background is added once, after smoothing.
@@ -301,6 +303,7 @@ do j=jstr,jend
 enddo
 
 if (lmd_kpp .or. lmd_bkpp) then
+if (lmd_vsmooth) then
  ! Vertical 1-2-1 smoothing of interior mixing, in place. Kv_km1 etc. hold
  ! the unsmoothed value at k-1, so every level is filtered from unsmoothed
  ! neighbours and the background is added exactly once. Upstream UCLA ROMS
@@ -336,12 +339,37 @@ do j=jstr,jend
     endif
   enddo
 enddo
+else
+ ! lmd_vsmooth = F: no smoothing, only the background, added once.
+do k=1,nz-1
+  do j=jstr,jend
+    do i=istr,iend
+      Kv(i,j,k)=Kv(i,j,k) + Akv_bak
+      Kt(i,j,k)=Kt(i,j,k) + Akt_bak(itemp)
+      Ks(i,j,k)=Ks(i,j,k) + akt_bak_s
+    enddo
+  enddo
+enddo
+do j=jstr,jend
+  do i=istr,iend                     ! padded values, as with lmd_vsmooth
+    Kv(i,j,nz)=Kv(i,j,nz) + Akv_bak
+    Kt(i,j,nz)=Kt(i,j,nz) + Akt_bak(itemp)
+    Kv(i,j,0)=Kv(i,j,0) + Akv_bak
+    Kt(i,j,0)=Kt(i,j,0) + Akt_bak(itemp)
+    if (with_salt) then
+      Ks(i,j,nz)=Ks(i,j,nz) + Akt_bak(isalt)
+      Ks(i,j,0)=Ks(i,j,0) + Akt_bak(isalt)
+    endif
+  enddo
+enddo
+endif  ! <-- lmd_vsmooth
 else  ! no kpp at all
 
 ! Finalize: Copy everything into shared arrays. The pads at k=0 and nz
 ! exclude the background, so it is added once at every level, k=1 and
-! nz-1 included.
+! nz-1 included. With lmd_vsmooth, vertical 1-2-1 smoothing on the way.
 
+if (lmd_vsmooth) then
 do k=1,nz-1
   do j=jstr,jend
     do i=istr,iend
@@ -354,6 +382,17 @@ do k=1,nz-1
     enddo
   enddo
 enddo
+else
+do k=1,nz-1
+  do j=jstr,jend
+    do i=istr,iend
+      AKv(i,j,k)=Kv(i,j,k) + Akv_bak
+      AKt(i,j,k,itemp)=Kt(i,j,k) + Akt_bak(itemp)
+      if (with_salt) AKt(i,j,k,isalt)=Ks(i,j,k) + Akt_bak(isalt)
+    enddo
+  enddo
+enddo
+endif  ! <-- lmd_vsmooth
 
  !! Do we really need to exchange the mixing coefficients?
 if (with_salt) then

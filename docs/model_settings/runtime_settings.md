@@ -257,6 +257,7 @@ Optional: without the group the defaults apply (the vertical mixing of Large, Mc
 | `lmd_nonlocal` | With `lmd_kpp`, the nonlocal flux of heat and salt in the surface boundary layer (default `.true.`; not used without `lmd_kpp`). Replaces the cpp key `LMD_NONLOCAL` |
 | `lmd_rimix` | With `vmix_scheme = 'lmd'`, interior mixing by shear instability, from the gradient Richardson number (default `.true.`). Replaces the cpp key `LMD_RIMIX` |
 | `lmd_convec` | Convective adjustment where the Richardson number is negative (default `.false.`). Needs `vmix_scheme = 'lmd'` and `lmd_rimix`: the run stops otherwise. Replaces the cpp key `LMD_CONVEC` |
+| `lmd_vsmooth` | With `vmix_scheme = 'lmd'`, a vertical 1-2-1 filter of the interior viscosity and diffusivities, before the KPP boundary layers are added (default `.true.`, the behaviour of earlier releases). `.false.` leaves them unfiltered: the filter spreads interior mixing by shear instability onto the levels above and below, also below the boundary layer. The background values `akv_bak` and `akt_bak` are added once either way |
 
 ROMS prints the settings at start-up, with a line naming those not used. A case built without one of the former cpp keys `LMD_KPP`, `LMD_BKPP`, `LMD_NONLOCAL` or `LMD_RIMIX` must set the matching setting to `.false.`, and one built without `LMD_MIXING` must set `vmix_scheme = 'background'`, since the defaults are on; the `hbls` and `hbbl` output and restart variables exist only with `lmd_kpp` and `lmd_bkpp`.
 

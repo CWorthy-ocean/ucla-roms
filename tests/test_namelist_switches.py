@@ -337,6 +337,18 @@ def test_linear_eos_without_scoef_and_salinity(physics_conf, input_dir, tmp_path
     assert squeezed("EOS_SETTINGS: eos = 'linear'") in log
 
 
+def test_lmd_vsmooth_without_lmd_mixing(physics_conf, input_dir, tmp_path):
+    """lmd_vsmooth, like lmd_rimix, is not used without vmix_scheme = 'lmd': the run goes
+    on, prints the line naming the settings not used, and records lmd_vsmooth=.false., the
+    setting in effect, in the "Settings:" line."""
+    nml = _namelist(input_dir)
+    nml["VERTICAL_MIXING_SETTINGS"].update(vmix_scheme="background", lmd_vsmooth=True)
+    log = squeezed(physics_conf.run(nml, cwd=tmp_path, capture_output=True))
+    assert squeezed("lmd_rimix and lmd_vsmooth are not used") in log
+    assert squeezed("lmd_vsmooth=.false.") in log
+    assert squeezed(RUN_END) in log
+
+
 def test_cartesian_setting_with_spherical_grid(physics_conf, input_dir, tmp_path):
     """spherical = .false. with a spherical grid file stops when the grid is read,
     naming the setting (before, a build without the cpp key SPHERICAL stopped there)."""
