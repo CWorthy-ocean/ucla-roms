@@ -130,6 +130,8 @@ module marbl_driver
 !     was passed to the cell below
   real(kind=8) :: tl_burmol = 0._8
   integer(kind=8) :: tl_npass = 0
+!     export correction: POC taken out of the cells above the bottom cell (mol C)
+  real(kind=8) :: tl_wcmol = 0._8
 !     the element totals: tl_nw pairs of MARBL tracer index (tl_it), element
 !     (tl_ie) and weight (tl_w); elements checked (tl_have); MARBL diagnostic
 !     indices of the cells' own sources and sinks
@@ -1822,6 +1824,7 @@ contains
             r = 1._8
             if (fx(l,ip) > 0._8) r = min(1._8, max(0._8, rm(l,ip)*dz(l)/fx(l,ip)))
             dremin(l,ip) = dremin(l,ip) - xr*r/dz(l)
+            if (ip == 1) tl_wcmol = tl_wcmol + xr*r*area*dtm*1.e-3_8
             xr = xr*(1._8 - r)
             if (xr == 0._8) exit
           end do
@@ -1948,6 +1951,8 @@ contains
     &ocean_grid_comm, ierr)
     call mpi_allreduce(mpi_in_place, tl_burmol, 1, mpi_double_precision, mpi_sum,&
     &ocean_grid_comm, ierr)
+    call mpi_allreduce(mpi_in_place, tl_wcmol, 1, mpi_double_precision, mpi_sum,&
+    &ocean_grid_comm, ierr)
     call mpi_allreduce(mpi_in_place, tl_npass, 1, mpi_integer8, mpi_sum,&
     &ocean_grid_comm, ierr)
     call mpi_allreduce(mpi_in_place, tl_bmol, 1, mpi_double_precision, mpi_sum,&
@@ -1988,6 +1993,8 @@ contains
       if (tendency_limit_mode == tl_cell) write(*,'(A,ES11.3,A,I0)')&
       &'   export correction: POC no longer buried (mol C):', tl_burmol,&
       &'; tracer-cells passing a correction down: ', tl_npass
+      if (tendency_limit_mode == tl_cell) write(*,'(A,ES11.3)')&
+      &'   export correction: POC taken out above the bottom cell (mol C):', tl_wcmol
       if (tendency_limit_mode == tl_cell .and. tl_worst(1) > 0._8) write(*,'(A,ES11.3,A,I0,A,I0,A,I0,A,I0,A,F9.2,A,F9.2,A,L1)')&
       &'   that column: error', tl_worst(1), ' ('//trim(tl_ename(nint(tl_worst(2))))//') at i ',&
       &nint(tl_worst(3)), ' j ', nint(tl_worst(4)),&
@@ -1997,7 +2004,7 @@ contains
     tl_nlim = 0; tl_nneg = 0; tl_nin = 0
     tl_ncol = 0; tl_ncell = 0; tl_ncols_seen = 0; tl_fmin = 1._8
     tl_xmol = 0._8; tl_nneg_corr = 0; tl_cons = 0._8; tl_worst = 0._8; tl_bmol = 0._8
-    tl_burmol = 0._8; tl_npass = 0; tl_calls_rep = tl_calls
+    tl_burmol = 0._8; tl_npass = 0; tl_wcmol = 0._8; tl_calls_rep = tl_calls
   end subroutine marbldrv_report_tendency_limit
 !-----------------------------------------------------------------------
 

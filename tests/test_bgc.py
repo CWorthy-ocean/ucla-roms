@@ -163,6 +163,9 @@ def _tendency_limit_report(stdout: str) -> dict:
     not_buried = re.findall(r"POC no longer buried \(mol C\):\s+" + num, stdout)
     if not_buried:
         rep["not_buried"] = float(not_buried[-1])
+    water_column = re.findall(r"POC taken out above the bottom cell \(mol C\):\s+" + num, stdout)
+    if water_column:
+        rep["water_column"] = float(water_column[-1])
     return rep
 
 
@@ -225,6 +228,40 @@ class TestTendencyLimit:
         share = rep["not_buried"] / rep["export"][0]
         assert share < bury_max, (
             f"{share:.3f} of the POC correction is booked as not buried, above POM_bury_frac_max {bury_max}"
+        )
+
+    def test_cell_corrects_in_the_water_column(self, tmp_path, marbl_conf, input_dir):
+        """With a 10 m remineralization length scale, the cells between a scaled cell
+        and the bottom cell remineralize most of the export it no longer makes, so they
+        must take most of the correction out, and little is left to be booked as not
+        buried. In test_cell_conserves (MARBL's lengths as read, see below) almost all
+        of the correction goes through the bottom cell instead."""
+        # ROMS runs MARBL in mks units, but the marbl_in of the tests holds MARBL's cgs
+        # values, so its lengths are read 100 times too long (parm_POC_diss = 1e4 is
+        # 10 km). The lengths set here are in m; the file's other lengths stay as they are
+        # until the file is converted.
+        lengths = {"parm_POC_diss": 10.0, "parm_SiO2_diss": 65.0, "parm_CaCO3_diss": 50.0,
+                   **{f"parm_scalelen_vals({n})": 1.0 for n in range(1, 5)}}
+        text = (ADDITIONAL_FILES / "marbl_in").read_text()
+        for name, value in lengths.items():
+            text, n = re.subn(rf"^{re.escape(name)}\s*=.*$", f"{name} = {value!r}", text, flags=re.MULTILINE)
+            assert n == 1, f"{name} is not set once in marbl_in"
+        marbl_in = tmp_path / "marbl_in"
+        marbl_in.write_text(text)
+        nml = self._nml(input_dir, tmp_path, "cell")
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["marbl_config_file"] = str(marbl_in)
+        stdout = marbl_conf.run(nml, cwd=tmp_path, capture_output=True)
+        rep = _tendency_limit_report(stdout)
+        assert rep["columns"] > 0, "nothing was scaled, so the check would be empty"
+        bad = {k: v for k, v in rep["cons"].items() if not v < 1e-12}
+        assert not bad, f"column totals not conserved: {bad}"
+        export = rep["export"][0]
+        assert export > 0
+        assert rep["water_column"] / export > 0.5, (
+            f"only {rep['water_column'] / export:.3f} of the POC correction was taken out above the bottom cell"
+        )
+        assert rep["not_buried"] / export < 0.2, (
+            f"{rep['not_buried'] / export:.3f} of the POC correction is booked as not buried"
         )
 
     NUTRIENTS = ["NO3", "NH4", "PO4", "SiO3", "Fe"]
