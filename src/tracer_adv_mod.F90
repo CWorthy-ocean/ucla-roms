@@ -46,6 +46,12 @@ module tracer_adv_mod
   ! the vertical fluxes (fc3), limits them (R in rlim) and applies them.
   ! Memory: about 4 tile-sized 3-D arrays (5 with MPDATA).
   !
+  ! Cost: besides the arithmetic, the limiter adds one halo exchange of R
+  ! per limited tracer and step (exchange_posdef_ratio), plus one with
+  ! lateral diffusion (t3dmix), so it grows with the number of passive
+  ! tracers and of ranks.
+  ! TODO(timing): Anvil Pacific 12 km, 384 ranks, limiter on vs off: +X% wall time
+  !
   ! Diagnostic of the limiter, off by default, not changing the model state:
   !   posdef_report      once a model day, per limited tracer and separately
   !                      for advection and lateral diffusion: the cells with

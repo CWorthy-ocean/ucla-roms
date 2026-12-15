@@ -2,4 +2,4 @@ The new ``TRACER_ADVECTION_SETTINGS`` namelist group chooses the tracer advectio
 - ``active_horizontal`` takes ``u3`` (default) or ``hsimt``, and ``passive_horizontal`` ``u3``, ``hsimt`` or ``mpdata`` (positive definite, so for the passive tracers only); ``active_vertical`` and ``passive_vertical`` take ``default``, ``u3``, ``c4`` or ``spline``; namelists without the group run exactly as before.
 - ``passive_posdef_limit`` keeps the passive tracers non-negative through advection and lateral diffusion, conserving them exactly; ``posdef_report`` reports where it acts in the log once a model day.
 - ROMS stops at startup if ``passive_posdef_limit`` or ``passive_horizontal = 'mpdata'`` is set with CDR_LITE tracers, which can be negative.
-- Settings that cannot work together, such as ``c4`` with ``parabolic_splines = .true.`` or ``hsimt`` with ``adv_isoneutral``, stop the run at startup.
+- Settings that cannot work together, such as ``active_horizontal = 'mpdata'``, ``c4`` with ``parabolic_splines = .true.`` or ``hsimt`` with ``adv_isoneutral``, stop the run at startup.
