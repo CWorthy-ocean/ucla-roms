@@ -741,24 +741,27 @@ enddo     !<-- itrc (horizontal advection and sources)
 
 
 
-    do k=1,nz
-      do i=istr,iend
-        if (.not. split_flux(itrc)) then   ! split tracers: already applied
+    if (.not. split_flux(itrc)) then   ! split tracers: already applied
+      do k=1,nz
+        do i=istr,iend
           t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc) -dt*pm(i,j)*pn(i,j)&
           &*(FC(i,k)-FC(i,k-1))
-        endif
+        enddo
+      enddo
+    endif
 
-        if (pipe_source) then
-          if (pipe_idx(i,j)>0._8) then                           ! pipe_source parameter will
-            pidx = pipe_idx(i,j)                                 ! remove branching if false
+    if (pipe_source) then
+      do k=1,nz
+        do i=istr,iend
+          if (pipe_idx(i,j)>0._8) then
+            pidx = pipe_idx(i,j)
             t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc)&
             &+dt*pm(i,j)*pn(i,j)*&
             &pipe_flx(i,j)*pipe_prf(pidx,k)*pipe_trc(pidx,itrc)
           endif
-        endif
-
+        enddo
       enddo
-    enddo
+    endif
 
     ! Add in the heat of rain water: with bulk forcing at the 2 m air temperature,
     ! otherwise at the local water temperature
