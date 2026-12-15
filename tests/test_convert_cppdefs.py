@@ -958,7 +958,7 @@ def _group_keys(nml):
 
 # keys added to src/namelist.nml after 0.17.1, which converted older namelists leave
 # out (ROMS uses their defaults)
-ADDED_SINCE_0_17_1 = {"surf_frc_settings": {"bulk_wind_height", "bulk_tair_height", "bulk_qair_height"}}
+ADDED_SINCE_0_17_1 = {"surf_frc_settings": {"bulk_tair_height", "bulk_qair_height"}}
 
 
 def test_namelist_only_main_since_0_16_0(tmp_path):
