@@ -309,7 +309,7 @@ class TestTendencyLimit:
         nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["marbl_tendency_limit"] = "clip"
         assert_run_rejected(
             marbl_conf, nml, tmp_path,
-            ["marbl_tendency_limit must be 'none', 'count', 'column' or 'cell', got 'clip'"],
+            ["marbl_tendency_limit must be 'none', 'count' or 'cell', got 'clip'"],
             label="marbl_tendency_limit",
         )
 

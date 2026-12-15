@@ -81,10 +81,6 @@ module marbl_driver
 !     'none'   MARBL's tendencies are applied as computed (default)
 !     'count'  as 'none', plus a daily count of the cells that MARBL's
 !              tendencies would make negative (nothing is scaled)
-!     'column' where a tendency would make a tracer negative, every interior
-!              tendency of the column is scaled by one factor, so the column's
-!              budget (production, export of sinking particles, remineralization,
-!              bottom fluxes) stays balanced
 !     'cell'   each cell's tendencies are scaled by that cell's own factor (as
 !              PISCES does). MARBL sinks the particles a cell exports, and
 !              remineralizes them below, within the same call, so the export a
@@ -93,7 +89,7 @@ module marbl_driver
 !              Si, Fe and alkalinity are conserved
 !     Surface fluxes are never scaled. See marbldrv_limit_interior_tendencies.
   character(len=8), public :: marbl_tendency_limit = 'none'
-  integer(kind=4), parameter :: tl_none = 0, tl_count = 1, tl_column = 2, tl_cell = 3
+  integer(kind=4), parameter :: tl_none = 0, tl_count = 1, tl_cell = 2
   integer(kind=4) :: tendency_limit_mode = tl_none
 !     Counts for the daily report: cells where tracer m limited the factor,
 !     cells where tracer m would go negative, cells where tracer m arrived
@@ -289,14 +285,12 @@ contains
       tendency_limit_mode = tl_none
     case ('count')
       tendency_limit_mode = tl_count
-    case ('column')
-      tendency_limit_mode = tl_column
     case ('cell')
       tendency_limit_mode = tl_cell
     case default
       call error_log%raise_global(&
       &context=module_name//'/'//sr_name,&
-      &info="marbl_tendency_limit must be 'none', 'count', 'column' or 'cell', got '"&
+      &info="marbl_tendency_limit must be 'none', 'count' or 'cell', got '"&
       &//trim(marbl_tendency_limit)//"'")
     end select
     mpi_master_only write(*,'(1x,A,A)')&
@@ -1488,8 +1482,7 @@ contains
 !     f = min over tracers of c / (-tend*dt_marbl), taken over the tracers with
 !     c > 0 that the full tendency would make negative (c is the state MARBL
 !     saw: after transport and the surface fluxes), clipped to [0,1].
-!     'column' scales the whole column's tendencies by the smallest f of the
-!     column; 'cell' scales each cell's tendencies by its own f; 'count' only
+!     'cell' scales each cell's tendencies by its own f; 'count' only
 !     counts; 'cell' is done by marbldrv_cell_scale_conservative, which also
 !     takes the particle export the scaled cells no longer make out of the
 !     remineralization below them. Tracers that arrive non-positive (from transport) are not used
@@ -1538,9 +1531,6 @@ contains
     tl_fmin = min(tl_fmin, fcol)
 
     select case (tendency_limit_mode)
-    case (tl_column)
-      if (fcol < 1._8) marbl_instance%interior_tendencies(:,1:nlev) =&
-      &fcol*marbl_instance%interior_tendencies(:,1:nlev)
     case (tl_cell)
       if (fcol < 1._8) then
         call element_tendencies(e0, a0s, src)
