@@ -164,7 +164,16 @@ def _repoint(value, old: str, new: str):
     return value
 
 
-@pytest.mark.parametrize("name", ["hsimt", "mpdata", "posdef_limit", "mpdata_posdef_limit", "ts_hsimt"])
+# name: settings of the tiling test; the multi-pass MPDATA cases exercise the
+# exchanges of the intermediate field and the antidiffusive velocities between passes
+TILING = {
+    **{name: SCHEMES[name] for name in
+       ("hsimt", "mpdata", "mpdata_plain", "posdef_limit", "mpdata_posdef_limit", "ts_hsimt")},
+    "mpdata_iters_2": {"passive_horizontal": "mpdata", "mpdata_iters": 2},
+}
+
+
+@pytest.mark.parametrize("name", list(TILING))
 def test_tiling_invariance(tmp_path, tadv_conf, input_dir, name):
     """The same output on 1 x 1 as on 2 x 2, to roundoff: a wrong halo (of the
     limiting factor, or of the MPDATA/HSIMT stencils) gives differences of the
@@ -175,7 +184,7 @@ def test_tiling_invariance(tmp_path, tadv_conf, input_dir, name):
     for npx, npy in ((2, 2), (1, 1)):
         run_dir = tmp_path / f"{npx}x{npy}"
         run_dir.mkdir()
-        nml = _with_settings(_marbl_nml(input_dir), SCHEMES[name])
+        nml = _with_settings(_marbl_nml(input_dir), TILING[name])
         nml["PARAM_SETTINGS"]["NP_XI"] = npx
         nml["PARAM_SETTINGS"]["NP_ETA"] = npy
         if npx == 1:
