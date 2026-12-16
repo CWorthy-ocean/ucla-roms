@@ -50,7 +50,6 @@ module tracer_adv_mod
   ! per limited tracer and step (exchange_posdef_ratio), plus one with
   ! lateral diffusion (t3dmix), so it grows with the number of passive
   ! tracers and of ranks.
-  ! TODO(timing): Anvil Pacific 12 km, 384 ranks, limiter on vs off: +X% wall time
   !
   ! Diagnostic of the limiter, off by default, not changing the model state:
   !   posdef_report      once a model day, per limited tracer and separately
