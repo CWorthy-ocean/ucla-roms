@@ -387,18 +387,35 @@ class TestFileNames:
         stdout = marbl_conf.run(nml, cwd=tmp_path, capture_output=True)
         assert 'marbl_config_file = "": using default MARBL settings' in stdout
 
-    def test_cgs_marbl_config_file_rejected(self, tmp_path, marbl_conf, input_dir):
+    @pytest.mark.parametrize(
+        "cgs_values",
+        [
+            {"parm_POC_diss": "1.0e+04"},
+            # a partly fixed file: parm_POC_diss in mks, the rest still in cgs
+            {"particulate_flux_ref_depth": "1.0e+04"},
+            {"parm_scalelen_z(1)": "1.0e+04"},
+            {"parm_POC_diss": "1.0e+04", "caco3_bury_thres_depth": "3.0e+05"},
+        ],
+        ids=["POC_diss", "flux_ref_depth", "scalelen_z", "two_values"],
+    )
+    def test_cgs_marbl_config_file_rejected(
+        self, tmp_path, marbl_conf, input_dir, cgs_values
+    ):
         """ROMS runs MARBL in mks and MARBL uses the settings file's values as
-        given, so a file in cgs units (100 times too long ``parm_POC_diss``)
-        stops ROMS."""
-        mks = (ADDITIONAL_FILES / "marbl_in").read_text()
-        cgs, n = re.subn(r"(?m)^parm_POC_diss = .*$", "parm_POC_diss = 1.0e+04", mks)
-        assert n == 1
+        given, so a file with any length in cgs units (100 times too long)
+        stops ROMS, and the stop names every such setting."""
+        text = (ADDITIONAL_FILES / "marbl_in").read_text()
+        for key, value in cgs_values.items():
+            text, n = re.subn(
+                rf"(?m)^{re.escape(key)} = .*$", f"{key} = {value}", text
+            )
+            assert n == 1
         cgs_file = tmp_path / "marbl_in_cgs"
-        cgs_file.write_text(cgs)
+        cgs_file.write_text(text)
         nml = _marbl_nml(input_dir)
         nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["marbl_config_file"] = str(cgs_file)
         assert_run_rejected(marbl_conf, nml, tmp_path, [
+            *(f"{key} =" for key in cgs_values),
             "is probably in cgs units, but ROMS runs MARBL in mks",
             "MARBL_generate_settings_file.py -u mks",
         ], label="cgs marbl_in")

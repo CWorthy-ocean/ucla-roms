@@ -264,9 +264,18 @@ contains
     logical , dimension(nt)    , intent(inout) :: wrt_t, wrt_t_avg
     real(kind=8)    , dimension(nz)                    :: dummy_array
     integer(kind=4) :: marbl_settings_in, open_status, read_status, ierr
-!     Largest plausible POC dissolution length scale (m); a cgs file gives 1e4
-    real(kind=8), parameter :: max_POC_diss_mks = 2000.0_8
-    real(kind=8) :: POC_diss
+!     Largest plausible values (m) of MARBL's length settings: about 20 times the
+!     mks default, and at least 5 times below the cgs value (100 times the default)
+    integer, parameter :: n_len = 6
+    character(len=32), parameter :: len_name(n_len) = [character(len=32) ::&
+    &'parm_POC_diss', 'parm_SiO2_diss', 'parm_CaCO3_diss',&
+    &'particulate_flux_ref_depth', 'caco3_bury_thres_depth',&
+    &'parm_scalelen_z(1)']
+    real(kind=8), parameter :: len_max(n_len) = [&
+    &2000.0_8, 13000.0_8, 10000.0_8, 2000.0_8, 60000.0_8, 2000.0_8]
+    real(kind=8) :: len_val
+    character(len=400) :: len_bad
+    integer(kind=4) :: ilen
 
     dummy_array(:)=1.0_8        ! Temporary measure until we can access an allocated Hz,z_w,z_r
     marbl_settings_in = 111
@@ -378,18 +387,27 @@ contains
 
 !     Stop on a settings file in cgs units. MARBL runs in mks here and takes
 !     the file's values as given, so a cgs file (the default of
-!     MARBL_generate_settings_file.py) makes its lengths 100 times too long:
-!     parm_POC_diss is 100 m in mks and 1e4 (cm) in cgs.
-    call marbl_instance%get_setting('parm_POC_diss', POC_diss)
-    if (marbl_instance%StatusLog%labort_marbl) then
-      ! print_marbl_log needs a non-empty log, so print only on an error
-      call print_marbl_log(marbl_instance%StatusLog)
-      call error_log%abort_check()
-    end if
-    if (POC_diss > max_POC_diss_mks) then
-      write(error_info, '(A,ES10.3,A,F6.0,3A)')&
-      &'MARBL parm_POC_diss = ', POC_diss, ' m is over ', max_POC_diss_mks,&
-      &' m: the MARBL settings file ', trim(marbl_config_file),&
+!     MARBL_generate_settings_file.py) makes its lengths 100 times too long,
+!     e.g. parm_POC_diss is 100 m in mks and 1e4 (cm) in cgs. Check all the
+!     lengths: a file with only some of them converted must stop too.
+!     The iron rates are not checked: they are tuned.
+    len_bad = ''
+    do ilen=1,n_len
+      call marbl_instance%get_setting(trim(len_name(ilen)), len_val)
+      if (marbl_instance%StatusLog%labort_marbl) then
+        ! print_marbl_log needs a non-empty log, so print only on an error
+        call print_marbl_log(marbl_instance%StatusLog)
+        call error_log%abort_check()
+      end if
+      if (len_val > len_max(ilen)) then
+        write(len_bad(len_trim(len_bad)+1:), '(3A,ES10.3,A,F7.0,A)')&
+        &' ', trim(len_name(ilen)), ' = ', len_val, ' (limit ', len_max(ilen), ' m);'
+      end if
+    end do
+    if (len_trim(len_bad) > 0) then
+      write(error_info, '(5A)')&
+      &'MARBL settings over the limit for mks:', trim(len_bad),&
+      &' the MARBL settings file ', trim(marbl_config_file),&
       &' is probably in cgs units, but ROMS runs MARBL in mks. Regenerate it with'&
       &//' $MARBL_ROOT/MARBL_tools/MARBL_generate_settings_file.py -u mks'
       call error_log%raise_global(&
