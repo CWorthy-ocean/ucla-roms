@@ -51,6 +51,7 @@ contains
     use tides, only: read_nml_tides               !TIDAL_FRC_SETTINGS
     use bulk_frc, only: read_nml_surf_frc         !SURF_FRC_SETTINGS
     use tracers, only: read_nml_tracers           !TS_SETTINGS
+    use tracer_adv_mod, only: read_nml_tracer_adv !TRACER_ADVECTION_SETTINGS
     use upscale_output, only: read_nml_upscale    !UPSCALE_SETTINGS
     use zslice_output, only: read_nml_zslice      !ZSLICE_SETTINGS
     use eos_vars, only: read_nml_eos              !EOS_SETTINGS (required)
@@ -105,6 +106,7 @@ contains
    call read_nml_scoord
    call read_nml_tracers
    call read_nml_implicit_fs
+   call read_nml_tracer_adv
    call check_ndtfast(fs_on)   ! TIME_STEPPING ndtfast: required with the split free surface
    call read_nml_nhmg
    if (nhmg_on .and. fs_on) call error_log%raise_global(context=trim(module_name)//"/read_namelists",&

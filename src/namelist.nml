@@ -202,11 +202,45 @@ adv_isoneutral = .false.        ! T: isoneutral biharmonic tracer hyperdiffusion
                                 ! (not upstream) horizontal tracer advection in the corrector step
 upstream_ts_land_curv = .false. ! T: drop the curvature term of upstream tracer advection at faces whose
                                 ! stencil touches land (2nd-order centred there; ignored with adv_isoneutral)
-parabolic_splines = .false.     ! T: vertical tracer advection with parabolic splines instead of
+parabolic_splines = .false.     ! T: vertical tracer advection with parabolic splines (every tracer) instead of
                                 ! thickness-aware C4 (predictor) and U3 (corrector)
 uv_adv = .true.                 ! T: advection of momentum (with curvgrid in GRID_SETTINGS, also the
                                 ! curvilinear metric terms)
 uv_cor = .true.                 ! T: Coriolis force in the momentum equations
+/
+
+&TRACER_ADVECTION_SETTINGS                                     !tracer_adv_mod.F90
+!-------------------------
+! Tracer advection for two blocks. Active tracers: temperature and salinity
+! (active_*). Passive tracers: every other tracer (passive_*), which means the
+! passive_tracer<n> dye tracers (nt_passive counts only these), the CDR_LITE
+! tracers and the MARBL tracers. Without this group, or with these defaults,
+! advection is as without it.
+! *_horizontal: 'u3' third-order upstream (default);
+!   'hsimt' (Wu and Zhu 2010): third order, monotone (TVD), horizontal and vertical;
+!   'mpdata' (Smolarkiewicz): positive definite, horizontal and vertical, the most
+!   diffusive and expensive option; passive_horizontal only, as it needs non-negative
+!   fields and temperature in degC can be below zero. With CDR_LITE tracers, 'u3'
+!   moves them exactly like DIC; 'hsimt' is nonlinear, so only approximately.
+! *_vertical (with 'u3' only): 'default' = 'u3', or 'spline' with parabolic_splines;
+!   'u3' C4 predictor, U3 corrector; 'c4' C4 in both steps (no upwind diffusion);
+!   'spline' parabolic splines. 'u3' or 'c4' with parabolic_splines stops the run.
+! passive_posdef_limit: scales the outgoing fluxes of each cell (advection and lateral
+!   diffusion, including the sponge) so it stays non-negative; exactly
+!   conservative, not monotone (Skamarock 2006). Works with any of the schemes.
+! passive_posdef_limit and 'mpdata' assume non-negative tracers: ROMS stops if CDR_LITE
+!   tracers (nt_cdr_oae, nt_cdr_dor), which are signed anomalies, are present.
+! hsimt, mpdata and passive_posdef_limit add work per step, and stop the run at start
+! with adv_isoneutral, diag_trc or do_upscale.
+!-------------------------
+active_horizontal = 'u3'        ! Temperature and salinity: 'u3' or 'hsimt'
+active_vertical = 'default'     ! 'default', 'u3', 'c4' or 'spline'
+passive_horizontal = 'u3'       ! Passive tracers (dye, CDR_LITE, MARBL): 'u3', 'hsimt' or 'mpdata'
+passive_vertical = 'default'    ! 'default', 'u3', 'c4' or 'spline'
+passive_posdef_limit = .false.  ! T: positivity-only flux limiter on the passive tracers
+mpdata_iters = 1                ! Antidiffusive passes of MPDATA (>= 1)
+mpdata_plain = .false.          ! T: MPDATA without third-order terms and beta-ratio limiter (cheaper)
+posdef_report = .false.         ! T: daily log of the limiter's activity per tracer (needs passive_posdef_limit)
 /
 
 &BOTTOM_DRAG_SETTINGS                                                !scalars.F90
