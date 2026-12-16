@@ -1,1 +1,1 @@
-``src/marbl_in`` , which the ``Examples/`` link to, and the test copy, held MARBL's cgs values since it was added in July 2024, but ROMS runs MARBL in mks, so its lengths were 100 times too long and its iron scavenging and desorption rates 100 times too small; the file is now in mks.
+``src/marbl_in`` (which the ``Examples/`` link to) and the test copy held MARBL's cgs values since ``src/marbl_in`` was added in July 2024, but ROMS runs MARBL in mks, so its lengths were 100 times too long and its iron scavenging and desorption rates 100 times too small; the file is now in mks.
