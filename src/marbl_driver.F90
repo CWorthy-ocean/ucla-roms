@@ -39,9 +39,9 @@ module marbl_driver
   use bgc_forces                  , only: dust,iron,&
   &xco2air,xco2air_alt
   use surf_flux                   , only: srflx
-  use scalars                     , only: nstp,nnew,dt,iic,ntstart,&
+  use scalars                     , only: nstp,nnew,dt,iic,ntstart,ntimes,&
   &Cp, rho0
-  use grid                        , only : rmask
+  use grid                        , only : rmask, pm, pn
 #ifdef MPI
   use mpi_f08                     , only: MPI_CHARACTER, MPI_INTEGER, mpi_bcast
 !      use dimensions
@@ -52,6 +52,7 @@ module marbl_driver
   &xco2air_default, interp_bgc_frc
   use ocean_vars                  , only: Hz, z_r, z_w
   use error_handling_mod          , only: error_log
+  use marbl_tendency_limit_mod    , only: tl_mode, tl_none, tl_set_mode, tl_init, tl_apply, tl_report
 
 !     ----------------------------------------------------------------------
 
@@ -77,10 +78,13 @@ module marbl_driver
 !     sources and sinks (see marbldrv_impose_constant_fe)
   logical, public :: use_constant_Fe = .false.
   real(kind=8), public :: constant_Fe_value = 3.0e-3_8
+!     Positivity scaling of MARBL's interior tendencies: 'none' (default),
+!     'count' or 'cell' (see marbl_tendency_limit_mod)
+  character(len=8), public :: marbl_tendency_limit = 'none'
 
   namelist /MARBL_BIOGEOCHEMISTRY_SETTINGS/ use_marbl, marbl_config_file,&
   &marbl_timestep, marbl_tracers_to_write,&
-  &use_constant_Fe, constant_Fe_value&
+  &use_constant_Fe, constant_Fe_value, marbl_tendency_limit&
   &, marbl_diagnostics_to_write,&
   &use_xco2air_forcing, use_nox_forcing, use_nhy_forcing, xco2air_default, interp_bgc_frc
 
@@ -181,6 +185,7 @@ contains
 !     use_marbl (default .false.; a missing group leaves it off) decides
 !     whether MARBL runs; the group's other settings are used only then.
     integer(kind=4) ::  namelist_unit, ios, tidx
+    logical :: ok
     character(len=21) :: sr_name = "read_nml_marbl"
     character(len=512) :: msg = ""
     ! Read namelist
@@ -213,6 +218,14 @@ contains
         &' (use_constant_Fe)'
       end if
     end if
+
+    call tl_set_mode(marbl_tendency_limit, ok)
+    if (.not. ok) call error_log%raise_global(&
+    &context=module_name//'/'//sr_name,&
+    &info="marbl_tendency_limit must be 'none', 'count' or 'cell', got '"&
+    &//trim(marbl_tendency_limit)//"'")
+    mpi_master_only write(*,'(1x,A,A)')&
+    &'MARBL interior tendency positivity scaling (marbl_tendency_limit): ', trim(marbl_tendency_limit)
 
     close(namelist_unit)
 
@@ -365,6 +378,11 @@ contains
 
 !     Number of MARBL tracers according to MARBL
     nt_marbl=size(marbl_instance%tracer_metadata)
+
+!     marbl_tendency_limit: resolve the tracers and diagnostics it uses (stops
+!     here if one is missing, or for a combination it does not support)
+    call tl_init(marbl_instance, use_constant_Fe)
+    call error_log%abort_check()
 
 !     Check that the number of tracers in MARBL_instance agrees with ROMS' nt_bgc:
     if ( nt_marbl .ne. nt_bgc ) then
@@ -1415,6 +1433,9 @@ contains
 !     7. Compute interior tendencies using MARBL:
 !     ----------------------------------------------------------------------
         call marbldrv_compute_interior_tendency(i,j)
+!     7b. Scale the tendencies where they would make a tracer negative:
+!     ----------------------------------------------------------------------
+        if (tl_mode /= tl_none) call tl_apply(marbl_instance, dt*marbl_timestep_ratio, 1._8/(pm(i,j)*pn(i,j)))
 !     8a. Apply calculated increments to ROMS tracer array:
 !     ----------------------------------------------------------------------
         call marbldrv_update_roms_tracers_interior(i,j,tracer_array)
@@ -1428,6 +1449,8 @@ contains
       end do                 !j=jstr,jend
     end do                    ! i=istr,iend
     call error_log%abort_check()
+    if (tl_mode /= tl_none) call tl_report(marbl_instance, dt*marbl_timestep_ratio,&
+    &iic + marbl_timestep_ratio > ntstart + ntimes - 1)
   end subroutine marbldrv_column_physics
 !-----------------------------------------------------------------------
 
@@ -2141,9 +2164,10 @@ contains
     logical :: use_constant_Fe
     logical :: use_xco2air_forcing, use_nox_forcing, use_nhy_forcing, interp_bgc_frc
     real(kind=8) :: xco2air_default
+    character(len=8) :: marbl_tendency_limit
     namelist /MARBL_BIOGEOCHEMISTRY_SETTINGS/ use_marbl, marbl_config_file,&
     &marbl_timestep, marbl_tracers_to_write,&
-    &use_constant_Fe, constant_Fe_value&
+    &use_constant_Fe, constant_Fe_value, marbl_tendency_limit&
     &, marbl_diagnostics_to_write,&
     &use_xco2air_forcing, use_nox_forcing, use_nhy_forcing, xco2air_default, interp_bgc_frc
     integer(kind=4) :: namelist_unit, ios
