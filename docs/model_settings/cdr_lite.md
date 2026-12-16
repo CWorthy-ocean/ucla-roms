@@ -8,6 +8,8 @@ Use it when you want the CO2 uptake an intervention causes and do not need its e
 
 Each tracer is an anomaly: the difference the intervention makes to the ocean. The tracers start at zero unless the initial file holds them, are advected and mixed like any other tracer, and do not affect the circulation or MARBL.
 
+The tracers are passive tracers in [`TRACER_ADVECTION_SETTINGS`](runtime_settings.md#tracer_advection_settings), so they use the same advection as DIC. With the default `passive_horizontal = 'u3'`, which is linear, a tracer moves exactly as the difference of two DIC fields, one with and one without the intervention, would. `'hsimt'` is nonlinear (its limiter depends on the field), so a tracer is then only approximately that difference. The anomalies can be negative, a DOR tracer by design, so ROMS stops at start-up on `passive_posdef_limit = .true.` or `passive_horizontal = 'mpdata'` together with CDR-LiTE tracers: both assume non-negative tracers.
+
 | Intervention | Setting in [`PARAM_SETTINGS`](runtime_settings.md#param_settings) | Tracers |
 |--------|--------|-------------|
 | Ocean alkalinity enhancement (OAE) | `nt_cdr_oae` | `CDR_OAE_ALK<n>`, the added alkalinity, and `CDR_OAE_DIC<n>`, the DIC the ocean has gained in response |

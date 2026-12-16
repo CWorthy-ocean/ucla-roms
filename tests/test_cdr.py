@@ -679,6 +679,18 @@ class TestCdrLite:
             reference_results, "cdr_lite_parm", {"physics": pv, "cdrtrc": tv}
         )
 
+    def test_hsimt_runs_with_cdr_lite(self, tmp_path, cdr_lite_conf, input_dir, cdrgas_run):
+        """``passive_horizontal = 'hsimt'`` is allowed with CDR_LITE tracers: the run
+        does not stop. (The limiter and MPDATA stop at start-up with them, see
+        test_tracer_advection.py.)"""
+        for piece in sorted(cdrgas_run.glob("roms_cdrgas.20100101000000.?.nc")):
+            shutil.copy(piece, tmp_path / piece.name)
+        nml = _cdr_lite_parm_nml(input_dir)
+        nml["TIME_STEPPING"]["ntimes"] = 2
+        nml.setdefault("TRACER_ADVECTION_SETTINGS", {})["passive_horizontal"] = "hsimt"
+        stdout = cdr_lite_conf.run(nml, cwd=tmp_path, capture_output=True)
+        assert "HSIMT" in stdout
+
     def test_sensitivity_time_interpolation_switch(
         self, tmp_path, cdr_lite_conf, input_dir, cdrgas_run
     ):
