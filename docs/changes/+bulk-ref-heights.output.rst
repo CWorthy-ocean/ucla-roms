@@ -1,0 +1,1 @@
+Bulk-forced runs change: ``bulk_tair_height`` and ``bulk_qair_height`` default to 2 m, the height of ``Tair`` and ``qair`` in every surface forcing file roms-tools writes (ERA5 or CONUS404). ROMS took them as 10 m before, which weakened the turbulent heat loss.

@@ -143,6 +143,8 @@ surf_frc_type = 'bulk'         ! Surface fluxes: 'bulk' (bulk formulae), 'flux' 
 interp_bulk_frc = .false.      ! Interpolate bulk forcing from coarser input grid if T
 check_bulk_frc_units = .false. ! Check units of input vars if T (bulk forcing)
 interp_flux_frc = .false.      ! Interpolate flux forcing from coarser input grid if T
+bulk_tair_height = 2.0         ! Height (m) of the input air temperature Tair (2 m in roms-tools forcing)
+bulk_qair_height = 2.0         ! Height (m) of the input humidity qair (2 m in roms-tools forcing)
 /
 
 &SURFACE_RESTORING_SETTINGS                                        !surf_flux.F90

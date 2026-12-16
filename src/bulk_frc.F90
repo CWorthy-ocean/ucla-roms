@@ -24,13 +24,13 @@ module bulk_frc
   ! Set the name and tname of variable to match what is in the input forcing files.
   ! Use same name as bulk_frc variable name, e.g. uwnd has nc_uwnd for netcdf vars.
   type (ncforce) :: nc_uwnd  = ncforce(&
-  &vname='uwnd', tname='time' ) ! u-wind (input data in m/s at 10m)
+  &vname='uwnd', tname='time' ) ! u-wind (m/s, at 10 m)
   type (ncforce) :: nc_vwnd  = ncforce(&
-  &vname='vwnd', tname='time' ) ! v-wind (input data in m/s at 10m)
+  &vname='vwnd', tname='time' ) ! v-wind (m/s, at 10 m)
   type (ncforce) :: nc_tair  = ncforce(&
-  &vname='Tair', tname='time' ) ! Air temp (input data Degrees C at 2m)
+  &vname='Tair', tname='time' ) ! Air temp (Degrees C, at bulk_tair_height)
   type (ncforce) :: nc_Q     = ncforce(&
-  &vname='qair', tname='time' ) ! Q (Specific humidity (kg/kg)
+  &vname='qair', tname='time' ) ! Specific humidity (kg/kg), at bulk_qair_height
   type (ncforce) :: nc_prate = ncforce(&
   &vname='rain', tname='time' ) ! Precipitation rate (cm/day)
   type (ncforce) :: nc_lwrad = ncforce(&
@@ -50,9 +50,12 @@ module bulk_frc
 
   real(kind=8),public,allocatable,dimension(:,:) :: wspd_used  ! wind speed at rho point (also used in BGC routines)
   logical, public :: interp_bulk_frc = .false., check_bulk_frc_units = .false.
+  ! Heights above the sea surface (m) of the input air temperature and humidity
+  real(kind=8) :: bulk_tair_height = 2.0_8, bulk_qair_height = 2.0_8
   ! The tracers of the DIC and ALK restoring (restore_dic_alk), set by find_cflx_tracers
   integer(kind=4) :: itrc_dic=0, itrc_dic_alt=0, itrc_alk=0, itrc_alk_alt=0
-  namelist /SURF_FRC_SETTINGS/ surf_frc_type, interp_bulk_frc, check_bulk_frc_units, interp_flux_frc
+  namelist /SURF_FRC_SETTINGS/ surf_frc_type, interp_bulk_frc, check_bulk_frc_units, interp_flux_frc,&
+  &bulk_tair_height, bulk_qair_height
 
   public init_arrays_bulk_frc
   public set_bulk_frc
@@ -68,6 +71,7 @@ contains
     integer(kind=4) ::  namelist_unit, ios
     character(len=20) :: sr_name = "read_nml_surf_frc"
     character(len=512) :: msg = ""
+    character(len=10) :: hstr
     ! Read namelist
     surf_frc_type = 'bulk'
     call open_namelist_file(namelist_unit)
@@ -95,7 +99,21 @@ contains
       &info="SURF_FRC_SETTINGS surf_frc_type = '"//trim(surf_frc_type)//"' is not a choice:"&
       &//" use 'bulk', 'flux' or 'none'")
     end if
+    ! Catches unit slips (cm for m); the NaN-safe form stops on NaN too
+    if (.not. (bulk_tair_height >= 0.5_8 .and. bulk_tair_height <= 100.0_8)) then
+      write(hstr,'(F10.2)') bulk_tair_height
+      msg = 'SURF_FRC_SETTINGS bulk_tair_height = '//trim(adjustl(hstr))//' is not between 0.5 and 100 (m)'
+      call error_log%raise_global(context = module_name//'/'//sr_name, info=trim(msg))
+    end if
+    if (.not. (bulk_qair_height >= 0.5_8 .and. bulk_qair_height <= 100.0_8)) then
+      write(hstr,'(F10.2)') bulk_qair_height
+      msg = 'SURF_FRC_SETTINGS bulk_qair_height = '//trim(adjustl(hstr))//' is not between 0.5 and 100 (m)'
+      call error_log%raise_global(context = module_name//'/'//sr_name, info=trim(msg))
+    end if
     if (mynode == 0) write(*,'(/1x,3A)') "SURF_FRC_SETTINGS: surf_frc_type = '", trim(surf_frc_type), "'"
+    if (mynode == 0 .and. bulk_frc_on) write(*,'(1x,A,2(1x,F0.2))')&
+    &"SURF_FRC_SETTINGS: bulk_tair_height, bulk_qair_height (m) =",&
+    &bulk_tair_height, bulk_qair_height
 
   end subroutine read_nml_surf_frc
 
@@ -313,11 +331,11 @@ contains
     real(kind=8) hfsen,hflat,hflw,upvel
 
 
-    real(kind=8) blk_Rgas,blk_ZW,blk_ZT,blk_ZQ,blk_beta,blk_Cpa,blk_Zabl
+    real(kind=8) blk_Rgas,blk_ZW,blk_beta,blk_Cpa,blk_Zabl
     parameter (blk_Rgas=287.1_8)
-    parameter (blk_ZW=10.0_8)  ! The height at which the atm. Wind is taken
-    parameter (blk_ZT=10.0_8)  ! The height at which the atm. Temp is taken
-    parameter (blk_ZQ=10.0_8)  ! The height at which the atm. Humi.is taken
+    ! Height of the input wind (uwnd, vwnd): 10 m. MARBL's u10_sqr, CDR_LITE's k_gas and
+    ! the current feedback also take it as 10 m wind.
+    parameter (blk_ZW=10.0_8)
     parameter (blk_Zabl=600.0_8)
     parameter (blk_beta=1.2_8)
     parameter (blk_Cpa=1004.67_8)
@@ -621,7 +639,7 @@ contains
 !
 !  Compute Richardson number.
 !
-        Ct=vonKar/LOG(blk_ZT/ZoT10)  ! T transfer coefficient
+        Ct=vonKar/LOG(bulk_tair_height/ZoT10)  ! T transfer coefficient
         CC=vonKar*Ct/Cd
         Ribcu=-blk_ZW/(blk_Zabl*0.004_8*blk_beta**3)
         Ri=-g*blk_ZW*(delT+0.61_8*TairK*delQ)/&
@@ -642,10 +660,10 @@ contains
 !
         Wstar=delW*vonKar/(LOG(blk_ZW/Zo10)-&
         &bulk_psiu(blk_ZW/L10,pi))
-        Tstar=-delT*vonKar/(LOG(blk_ZT/ZoT10)-&
-        &bulk_psit(blk_ZT/L10,pi))
-        Qstar=-delQ*vonKar/(LOG(blk_ZQ/ZoT10)-&
-        &bulk_psit(blk_ZQ/L10,pi))
+        Tstar=-delT*vonKar/(LOG(bulk_tair_height/ZoT10)-&
+        &bulk_psit(bulk_tair_height/L10,pi))
+        Qstar=-delQ*vonKar/(LOG(bulk_qair_height/ZoT10)-&
+        &bulk_psit(bulk_qair_height/L10,pi))
 !
 !  Modify Charnock for high wind speeds. The 0.125 factor below is for
 !  1.0_8/(18.0_8-10.0_8).
@@ -677,14 +695,14 @@ contains
 !  Evaluate stability functions at Z/L.
 !
           Wpsi=bulk_psiu(ZoL,pi)
-          Tpsi=bulk_psit(blk_ZT/L,pi)
-          Qpsi=bulk_psit(blk_ZQ/L,pi)
+          Tpsi=bulk_psit(bulk_tair_height/L,pi)
+          Qpsi=bulk_psit(bulk_qair_height/L,pi)
 !
 !  Compute wind scaling parameters, Wstar.
 !
           Wstar=MAX(eps,delW*vonKar/(LOG(blk_ZW/ZoW)-Wpsi))
-          Tstar=-delT*vonKar/(LOG(blk_ZT/ZoT)-Tpsi)
-          Qstar=-delQ*vonKar/(LOG(blk_ZQ/ZoQ)-Qpsi)
+          Tstar=-delT*vonKar/(LOG(bulk_tair_height/ZoT)-Tpsi)
+          Qstar=-delQ*vonKar/(LOG(bulk_qair_height/ZoQ)-Qpsi)
 !
 !  Compute gustiness in wind speed.
 !
