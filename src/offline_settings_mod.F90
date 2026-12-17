@@ -1,0 +1,117 @@
+module offline_settings_mod
+  ! Run-time switch and settings of the offline tracer mode (offline_step_mod).
+  !
+  ! Optional namelist group OFFLINE_SETTINGS, key offline (default .false.;
+  ! an absent group is .false.). With offline = .true. ROMS advances only the
+  ! passive and CDR-LiTE tracers, reading the physics (zeta, ubar, vbar, u,
+  ! v, AKs, and temp for the surface temperature) of a completed run from
+  ! files in frcfiles; see docs/model_settings/offline_tracers.md and the
+  ! header of offline_step_mod.F90.
+  !
+  ! The group is read in read_namelists, before any allocation, so that the
+  ! allocations and the tracer loops can depend on offline_on. The settings
+  ! that offline mode cannot serve stop the run in check_offline_settings
+  ! (namelist_read_mod.F90). This module depends on nothing but the namelist
+  ! reader, so that the hot modules can use it.
+
+#include "set_global_definitions.h"
+
+  implicit none
+  private
+
+  logical, public, protected :: offline_on = .false.   ! namelist key offline
+
+  ! offline_zeta_mode  : which zeta(n) the tracers are carried on:
+  !                      'diagnose' (the saved one), 'carry' (the one the
+  !                      previous step diagnosed) or 'read' (the saved one,
+  !                      without the budget; for comparison only).
+  ! offline_relax_zeta : relaxation of the diagnosed free surface toward the
+  !                      saved one, 1/s. Nonzero trades exact constancy for
+  !                      bounded drift.
+  ! offline_bulk_frc   : recompute rain and evaporation (swflx) with the bulk
+  !                      formulas every half step (needs surf_frc_type =
+  !                      'bulk'); .false.: swflx = 0.
+  ! offline_diagnostics: print the OFF-VOL and OFF-INV budgets every ninfo
+  !                      steps.
+  ! offline_flux_cor   : add the barotropic flux correction read from the file
+  !                      in frcfiles holding du_cor0 (needs 'carry').
+  ! offline_reuse_physics: take the physics at n of a step from the previous
+  !                      step's n+1 (roundoff-level change).
+  ! offline_read_ts    : also read temp and salt (temp is read anyway for the
+  !                      surface temperature when offline_bulk_frc or CDR-LiTE
+  !                      tracers need it).
+  ! offline_time_name  : time variable of the saved physics (seconds or days,
+  !                      from its units attribute).
+  ! offline_ubar_from_u: the physics files hold no ubar/vbar; the barotropic
+  !                      flux is the vertical integral of the saved u, v.
+  character(len=16), public, protected :: offline_zeta_mode     = 'diagnose'
+  real(kind=8),      public, protected :: offline_relax_zeta    = 0._8
+  logical,           public, protected :: offline_bulk_frc      = .true.
+  logical,           public, protected :: offline_diagnostics   = .true.
+  logical,           public, protected :: offline_flux_cor      = .false.
+  logical,           public, protected :: offline_reuse_physics = .true.
+  logical,           public, protected :: offline_read_ts       = .false.
+  character(len=64), public, protected :: offline_time_name     = 'ocean_time'
+  logical,           public, protected :: offline_ubar_from_u   = .false.
+
+  public :: read_nml_offline
+
+  character(len=20) :: module_name = "offline_settings_mod"
+
+contains
+
+  !----------------------------------------------------------------------
+  subroutine read_nml_offline
+    ! Read the OFFLINE_SETTINGS group; absent group = offline off.
+    use, intrinsic :: iso_fortran_env, only: iostat_end
+    use namelist_open_mod, only: open_namelist_file
+    use error_handling_mod, only: error_log
+    use param, only: mynode
+    implicit none
+    logical :: offline
+    integer(kind=4) :: namelist_unit, ios
+    character(len=16) :: sr_name = "read_nml_offline"
+    character(len=256) :: msg
+    namelist /OFFLINE_SETTINGS/ offline, offline_zeta_mode, offline_relax_zeta,&
+    &                           offline_bulk_frc, offline_diagnostics,&
+    &                           offline_flux_cor, offline_reuse_physics,&
+    &                           offline_read_ts, offline_time_name,&
+    &                           offline_ubar_from_u
+
+    offline = .false.
+    call open_namelist_file(namelist_unit)
+    rewind(namelist_unit)
+    msg = ''
+    read (unit=namelist_unit, nml=OFFLINE_SETTINGS, iostat=ios, iomsg=msg)
+    close(namelist_unit)
+    if (ios == iostat_end) then
+      offline = .false.
+    else if (ios /= 0) then
+      call error_log%raise_global(context=trim(module_name)//"/"//sr_name,&
+      &info="could not read the OFFLINE_SETTINGS section of the namelist file ("//trim(msg)//")")
+      return
+    end if
+    offline_on = offline
+
+    if (.not. offline_on) return
+
+    if (offline_zeta_mode /= 'diagnose' .and. offline_zeta_mode /= 'carry'&
+    &   .and. offline_zeta_mode /= 'read') then
+      call error_log%raise_global(context=trim(module_name)//"/"//sr_name,&
+      &info="offline_zeta_mode must be 'diagnose', 'carry' or 'read', not '"//&
+      &trim(offline_zeta_mode)//"'")
+    end if
+    if (offline_flux_cor .and. offline_zeta_mode /= 'carry') then
+      call error_log%raise_global(context=trim(module_name)//"/"//sr_name,&
+      &info="offline_flux_cor = .true. needs offline_zeta_mode = 'carry'")
+    end if
+    if (offline_relax_zeta < 0._8) then
+      call error_log%raise_global(context=trim(module_name)//"/"//sr_name,&
+      &info="offline_relax_zeta must be >= 0")
+    end if
+    if (mynode == 0) write(*,'(/1x,A)') 'OFFLINE_SETTINGS: offline = .true. '//&
+    &'(tracer-only run on saved physics, offline_zeta_mode = '''//trim(offline_zeta_mode)//''')'
+
+  end subroutine read_nml_offline
+
+end module offline_settings_mod
