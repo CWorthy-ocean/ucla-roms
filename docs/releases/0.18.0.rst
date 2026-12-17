@@ -1,0 +1,72 @@
+.. _0.18.0:
+
+0.18.0
+------
+
+Upgrading
+~~~~~~~~~
+
+- To reproduce a bulk-forced run made before this release, or for forcing with temperature and humidity at 10 m (JRA55-do, CORE), set ``bulk_tair_height = 10.0`` and ``bulk_qair_height = 10.0`` in ``SURF_FRC_SETTINGS``. (`#570 <https://github.com/CWorthy-ocean/ucla-roms/pull/570>`_)
+
+Breaking Changes
+~~~~~~~~~~~~~~~~
+
+- A nesting file whose prefix (child name) is longer than 20 characters now stops ROMS when boundary extraction starts, at the end of the first step, in every build, including ParallelIO builds, where a 21- or 22-character prefix used to work. (`#567 <https://github.com/CWorthy-ocean/ucla-roms/pull/567>`_)
+
+  - Use child names of at most 20 characters, C-Star's cap, in ``make_nesting_info``.
+
+- A MARBL settings file in cgs units, such as one made by ``MARBL_generate_settings_file.py`` without ``-u mks`` or a copy of an older ``src/marbl_in``, now stops ROMS at startup; regenerate it with ``-u mks`` or convert its lengths and Fe scavenging and desorption rates to mks. (`#572 <https://github.com/CWorthy-ocean/ucla-roms/pull/572>`_)
+
+Changes to Output
+~~~~~~~~~~~~~~~~~
+
+- Values in averaged CDR_LITE files (``wrt_cdr_lite_avg``) change in about their seventh or eighth significant digit, from the double-precision averaging weights. (`#565 <https://github.com/CWorthy-ocean/ucla-roms/pull/565>`_)
+- Bulk-forced runs change: ``bulk_tair_height`` and ``bulk_qair_height`` default to 2 m, the height of ``Tair`` and ``qair`` in every surface forcing file roms-tools writes (ERA5 or CONUS404). ROMS took them as 10 m before, which weakened the turbulent heat loss. (`#570 <https://github.com/CWorthy-ocean/ucla-roms/pull/570>`_)
+- MARBL runs that use ``src/marbl_in``, or a settings file of their own converted from cgs to mks, have different BGC results: particles now sink, remineralize and dissolve over the intended depths and iron is scavenged at the intended rates. (`#572 <https://github.com/CWorthy-ocean/ucla-roms/pull/572>`_)
+
+  - ``parm_POC_diss``, ``parm_SiO2_diss``, ``parm_CaCO3_diss``, ``parm_scalelen_z``, ``particulate_flux_ref_depth`` and ``caco3_bury_thres_depth`` are now 100 times shorter (``parm_POC_diss`` is 100 m, not 10 km).
+  - ``parm_Fe_desorption_rate0`` and ``parm_Fe_scavenge_rate0``, ``parm_Lig_scavenge_rate0`` and ``parm_FeLig_scavenge_rate0`` are now 100 times larger.
+  - MARBL's reference-depth flux diagnostics are named for ``particulate_flux_ref_depth`` in m, so they are now ``POC_FLUX_100m``, ``POP_FLUX_100m``, ``CaCO3_FLUX_100m``, ``SiO2_FLUX_100m`` and ``P_iron_FLUX_100m``, not ``*_FLUX_10000m`` (which were computed at 10 km). A ``marbl_diagnostics_to_write`` list that names the old ones gets a ``REQUESTED DIAGNOSTIC ... NOT RECOGNIZED`` line in the log and no such output; if no name in the list is recognized, ROMS writes all MARBL diagnostics.
+  - Runs with ``marbl_config_file = ""`` (MARBL's own defaults) are unchanged.
+  - Every MARBL run made with the shipped file (or C-Star's bundled copy) has the old values. A run continued from such a restart with the mks file starts with a transient (deep particle delivery and the iron inventory adjust), not just different results.
+
+New Features
+~~~~~~~~~~~~
+
+- The new ``TRACER_ADVECTION_SETTINGS`` namelist group chooses the tracer advection of the active tracers (temperature and salinity) and of the passive tracers (every other tracer: dye, CDR_LITE and MARBL) separately, adding HSIMT, MPDATA, C4 vertical advection and a positivity-only flux limiter. (`#568 <https://github.com/CWorthy-ocean/ucla-roms/pull/568>`_)
+
+  - ``active_horizontal`` takes ``u3`` (default) or ``hsimt``, and ``passive_horizontal`` ``u3``, ``hsimt`` or ``mpdata`` (positive definite, so for the passive tracers only); ``active_vertical`` and ``passive_vertical`` take ``default``, ``u3``, ``c4`` or ``spline``; namelists without the group run exactly as before.
+  - ``passive_posdef_limit`` keeps the passive tracers non-negative through advection and lateral diffusion, conserving them exactly; ``posdef_report`` reports where it acts in the log once a model day.
+  - ROMS stops at startup if ``passive_posdef_limit`` or ``passive_horizontal = 'mpdata'`` is set with CDR_LITE tracers, which can be negative.
+  - Settings that cannot work together, such as ``active_horizontal = 'mpdata'``, ``c4`` with ``parabolic_splines = .true.`` or ``hsimt`` with ``adv_isoneutral``, stop the run at startup.
+
+- ``marbl_tendency_limit`` in ``MARBL_BIOGEOCHEMISTRY_SETTINGS`` scales MARBL's interior tendencies where they would make a tracer negative in one MARBL step. (`#569 <https://github.com/CWorthy-ocean/ucla-roms/pull/569>`_)
+
+  - ``'cell'`` scales each cell on its own and takes the export a scaled cell no longer makes out of the remineralization below it, conserving the column's C, N, P, Si, Fe and alkalinity; ``'count'`` only reports; the default, ``'none'``, applies MARBL's tendencies as before.
+  - Mixing after MARBL's update can still leave roundoff-size negatives, and MARBL's diagnostics are not adjusted.
+  - ``'cell'`` does not support MARBL's carbon isotope tracers (``ciso_on``): ROMS stops at startup.
+
+- ``bulk_tair_height`` and ``bulk_qair_height`` in ``SURF_FRC_SETTINGS`` set the heights (m) of the input air temperature ``Tair`` and humidity ``qair`` used by the bulk formulae (between 0.5 and 100 m). The wind ``uwnd``, ``vwnd`` must be at 10 m, as before: the bulk formulae, MARBL's and CDR_LITE's gas exchange and the current-feedback stress all take it as 10 m wind. (`#570 <https://github.com/CWorthy-ocean/ucla-roms/pull/570>`_)
+- ``lmd_vsmooth`` in ``VERTICAL_MIXING_SETTINGS`` switches the vertical 1-2-1 smoothing of the interior viscosity and diffusivities of ``vmix_scheme = 'lmd'``; ``.false.`` leaves them unfiltered. (`#571 <https://github.com/CWorthy-ocean/ucla-roms/pull/571>`_)
+
+  - The default, ``.true.``, keeps the previous behaviour, and a namelist without the key runs as before.
+  - One reason to turn it off: the filter spreads interior mixing by shear instability onto the levels above and below, also below the surface boundary layer, where it can erode a sharp halocline.
+  - An older release stops on a namelist that sets ``lmd_vsmooth``, so C-Star needs a new namelist tier to write it.
+
+Bug Fixes
+~~~~~~~~~
+
+- Model dates after 2038-01-19 (or a ``reference_date`` after it) are now right: they overflowed, giving wrong dates in output file names and monthly output, or stopping the run. (`#564 <https://github.com/CWorthy-ocean/ucla-roms/pull/564>`_)
+- CDR_LITE averages (``wrt_cdr_lite_avg``) were weighted in single precision, so an average differed from the mean of its steps by 1e-8 to a few 1e-7 relative, more over longer windows; they now match it to double precision. (`#565 <https://github.com/CWorthy-ocean/ucla-roms/pull/565>`_)
+- ``src/marbl_in`` (which the ``Examples/`` link to) and the test copy held MARBL's cgs values since ``src/marbl_in`` was added in July 2024, but ROMS runs MARBL in mks, so its lengths were 100 times too long and its iron scavenging and desorption rates 100 times too small; the file is now in mks. (`#572 <https://github.com/CWorthy-ocean/ucla-roms/pull/572>`_)
+
+Improvements
+~~~~~~~~~~~~
+
+- When a nesting file's prefix (child name) is longer than 20 characters, C-Star's cap, ROMS now stops with a message naming the prefix, when boundary extraction starts at the end of the first step, instead of silently cutting it in builds without ParallelIO. (`#567 <https://github.com/CWorthy-ocean/ucla-roms/pull/567>`_)
+- ROMS stops at startup if the MARBL settings file is in cgs units (any of the length settings ``parm_POC_diss``, ``parm_SiO2_diss``, ``parm_CaCO3_diss``, ``particulate_flux_ref_depth``, ``caco3_bury_thres_depth``, ``parm_scalelen_z(1)`` and ``parm_scalelen_z(4)`` far above its mks value), names each setting over its limit, and says how to generate an mks file with ``MARBL_generate_settings_file.py -u mks``. (`#572 <https://github.com/CWorthy-ocean/ucla-roms/pull/572>`_)
+
+Miscellaneous
+~~~~~~~~~~~~~
+
+- The documentation has a new page on CDR-LiTE (the ``CDR_LITE`` tracers): what the tracers are, where the carbonate sensitivities come from, how to set up a run, and the paper that describes the method, `Loose et al. (2026) <https://cdrxiv.org/preprint/567>`__. (`#556 <https://github.com/CWorthy-ocean/ucla-roms/pull/556>`_)
