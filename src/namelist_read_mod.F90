@@ -67,6 +67,7 @@ contains
     use numerics_settings_mod, only: read_nml_numerics  !NUMERICS_SETTINGS (optional)
     use implicit_fs_mod, only: read_nml_implicit_fs, fs_on !IMPLICIT_FS (optional)
     use nhmg_settings_mod, only: read_nml_nhmg, nhmg_on  !NHMG_SETTINGS (optional)
+    use offline_settings_mod, only: read_nml_offline, offline_on  !OFFLINE_SETTINGS (optional)
 #ifdef MARBL
     use bgc_shared_vars, only: wrt_bgc_dia_his, wrt_bgc_dia_avg
     use cdr_output, only: do_cdr_output
@@ -77,6 +78,7 @@ contains
     call scan_namelist       ! retired and unknown groups, before any group is read
     call read_nml_pio        ! mpi_masking against the build, before any file is looked for
     call read_nml_marbl      ! use_marbl, which the readers and checks below use
+    call read_nml_offline    ! offline_on, before any allocation or check that depends on it
     call read_nml_boundary
     call read_nml_numerics
     call read_nml_grid
@@ -107,10 +109,12 @@ contains
    call read_nml_tracers
    call read_nml_implicit_fs
    call read_nml_tracer_adv
-   call check_ndtfast(fs_on)   ! TIME_STEPPING ndtfast: required with the split free surface
+   ! The barotropic mode is not stepped offline, so ndtfast is not needed there
+   if (.not. offline_on) call check_ndtfast(fs_on)   ! TIME_STEPPING ndtfast: required with the split free surface
    call read_nml_nhmg
    if (nhmg_on .and. fs_on) call error_log%raise_global(context=trim(module_name)//"/read_namelists",&
    &info="nhmg = .true. (NHMG_SETTINGS) does not work with fs_mode = 'implicit' (IMPLICIT_FS)")
+   if (offline_on) call check_offline_settings
 
 #ifdef MARBL
    ! MARBL's diagnostics are kept only for an output that uses them
@@ -121,5 +125,84 @@ contains
    ! by the read, a missing input file, ...)
    call error_log%abort_check()
   end subroutine read_namelists
+
+  subroutine check_offline_settings ![
+    ! Offline mode (OFFLINE_SETTINGS offline = .true.) advances only the passive and CDR-LiTE
+    ! tracers on saved physics. Stop, one message per cause, on every setting it cannot serve.
+    use error_handling_mod, only: error_log
+    use param, only: nt_passive, nt_cdr_oae, nt_cdr_dor
+#ifdef MARBL
+    use param, only: use_marbl
+#endif
+    use implicit_fs_mod, only: fs_on
+    use nhmg_settings_mod, only: nhmg_on
+    use extract_data, only: do_extract
+    use pipe_frc, only: pipe_source
+    use cdr_frc, only: cdr_volume
+    use basic_output, only: wrt_Akt, wrt_avg_Akt
+    use scalars, only: ana_vmix_on
+    use surf_flux, only: bulk_frc_on
+    use offline_settings_mod, only: offline_bulk_frc
+    use sponge_tune, only: apply_sponge_tune
+    use diagnostics, only: diag_uv, diag_trc
+    use tracer_adv_mod, only: passive_horizontal, passive_posdef_limit, lowcase
+    use numerics_settings_mod, only: adv_isoneutral
+    implicit none
+    character(len=:), allocatable :: ctx
+
+    ctx = trim(module_name)//"/check_offline_settings"
+#ifdef MARBL
+    if (use_marbl) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. advances only passive and CDR_LITE tracers: "//&
+    &"set use_marbl = .false. in MARBL_BIOGEOCHEMISTRY_SETTINGS, or offline = .false.")
+#endif
+    if (fs_on) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. does not work with fs_mode = 'implicit' (IMPLICIT_FS): "//&
+    &"the saved physics comes from the split free surface; set fs_mode = 'split' or offline = .false.")
+    if (nhmg_on) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. does not work with nhmg = .true. (NHMG_SETTINGS): "//&
+    &"the saved physics is not solved again; set nhmg = .false. or offline = .false.")
+    if (do_extract) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. does not write nesting data: "//&
+    &"set do_extract = .false. in EXTRACT_DATA_SETTINGS or offline = .false.")
+    if (pipe_source) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. does not work with pipe_source = .true. (PIPE_FRC_SETTINGS): "//&
+    &"set pipe_source = .false. or offline = .false.")
+    if (cdr_volume) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. does not work with cdr_volume = .true. (CDR_FRC_SETTINGS): "//&
+    &"offline zeta is diagnosed from the saved barotropic flux, which has no source volume; "//&
+    &"set cdr_volume = .false. (release with cdr_trcflx) or offline = .false.")
+    if (wrt_Akt .or. wrt_avg_Akt) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. keeps one Akt slot, so Akt is not written: "//&
+    &"set wrt_Akt = .false. and wrt_avg_Akt = .false. in BASIC_OUTPUT_SETTINGS")
+    if (ana_vmix_on) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. does not work with vmix_scheme = 'analytical' "//&
+    &"(VERTICAL_MIXING_SETTINGS): ana_vmix would overwrite the saved Akt; use 'lmd' or 'background'")
+    if (offline_bulk_frc .and. .not. bulk_frc_on) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. with offline_bulk_frc = .true. needs surf_frc_type = 'bulk' "//&
+    &"(SURF_FRC_SETTINGS): set offline_bulk_frc = .false. or surf_frc_type = 'bulk'")
+    if (apply_sponge_tune) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. does not work with apply_sponge_tune = .true. "//&
+    &"(SPONGE_TUNE_SETTINGS): set apply_sponge_tune = .false. or offline = .false.")
+    if (diag_uv) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. does not work with diag_uv = .true. (DIAGNOSTICS_SETTINGS): "//&
+    &"set diag_uv = .false. or offline = .false.")
+    if (diag_trc) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. does not work with diag_trc = .true. (DIAGNOSTICS_SETTINGS): "//&
+    &"set diag_trc = .false. or offline = .false.")
+    if (passive_posdef_limit .or. lowcase(trim(adjustl(passive_horizontal))) == 'mpdata') then
+      call error_log%raise_global(context=ctx,&
+      &info="OFFLINE_SETTINGS: offline = .true. does not work with passive_posdef_limit = .true. or "//&
+      &"passive_horizontal = 'mpdata' (TRACER_ADVECTION_SETTINGS): their fluxes bypass the budget "//&
+      &"the offline run reads; use 'u3' or 'hsimt' without the limiter")
+    end if
+    if (adv_isoneutral) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. does not work with adv_isoneutral = .true. (NUMERICS_SETTINGS): "//&
+    &"the density gradients it needs are not computed offline; set adv_isoneutral = .false.")
+    ! iTandS is set after the namelists are read, so count the tracers to step directly
+    if (nt_passive + 2*nt_cdr_oae + nt_cdr_dor <= 0) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. has no tracer to step: set nt_passive, nt_cdr_oae or "//&
+    &"nt_cdr_dor in PARAM_SETTINGS")
+  end subroutine check_offline_settings !]
 
   end module namelist_read_mod

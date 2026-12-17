@@ -228,6 +228,42 @@ STOPS = {
                         ["could not read GRID_SETTINGS"]),
     "reference_date_misspelled": ("TIME_STEPPING", {"referenc_date": [2000, 1, 1]},
                                   ["could not read TIME_STEPPING"]),
+    # offline tracer mode (OFFLINE_SETTINGS); the other keys are set so that each case names one cause
+    "offline_fs_implicit": ("IMPLICIT_FS", {"fs_mode": "implicit"},
+                            ["OFFLINE_SETTINGS: offline = .true. does not work with fs_mode = 'implicit'"]),
+    "offline_nhmg": ("NHMG_SETTINGS", {"nhmg": True},
+                     ["OFFLINE_SETTINGS: offline = .true. does not work with nhmg = .true."]),
+    "offline_extract": ("EXTRACT_DATA_SETTINGS", {"do_extract": True},
+                        ["OFFLINE_SETTINGS: offline = .true. does not write nesting data"]),
+    "offline_pipe": ("PIPE_FRC_SETTINGS", {"pipe_source": True},
+                     ["OFFLINE_SETTINGS: offline = .true. does not work with pipe_source = .true."]),
+    "offline_akt_output": ("BASIC_OUTPUT_SETTINGS", {"wrt_Akt": True},
+                           ["OFFLINE_SETTINGS: offline = .true. keeps one Akt slot",
+                            "set wrt_Akt = .false. and wrt_avg_Akt = .false."]),
+    "offline_ana_vmix": ("VERTICAL_MIXING_SETTINGS", {"vmix_scheme": "analytical"},
+                         ["OFFLINE_SETTINGS: offline = .true. does not work with vmix_scheme = 'analytical'"]),
+    "offline_bulk_frc_without_bulk": ("OFFLINE_SETTINGS", {"offline_bulk_frc": True},
+                                      ["OFFLINE_SETTINGS: offline = .true. with offline_bulk_frc = .true. needs "
+                                       "surf_frc_type = 'bulk'", "set offline_bulk_frc = .false."]),
+    "offline_sponge_tune": ("SPONGE_TUNE_SETTINGS", {"apply_sponge_tune": True},
+                            ["OFFLINE_SETTINGS: offline = .true. does not work with apply_sponge_tune"]),
+    "offline_diag_uv": ("DIAGNOSTICS_SETTINGS", {"diag_uv": True},
+                        ["OFFLINE_SETTINGS: offline = .true. does not work with diag_uv = .true."]),
+    "offline_diag_trc": ("DIAGNOSTICS_SETTINGS", {"diag_trc": True},
+                         ["OFFLINE_SETTINGS: offline = .true. does not work with diag_trc = .true."]),
+    "offline_passive_mpdata": ("TRACER_ADVECTION_SETTINGS", {"passive_horizontal": "mpdata"},
+                               ["OFFLINE_SETTINGS: offline = .true. does not work with passive_posdef_limit"]),
+    "offline_passive_posdef": ("TRACER_ADVECTION_SETTINGS", {"passive_posdef_limit": True},
+                               ["OFFLINE_SETTINGS: offline = .true. does not work with passive_posdef_limit"]),
+    "offline_isoneutral": ("NUMERICS_SETTINGS", {"adv_isoneutral": True},
+                           ["OFFLINE_SETTINGS: offline = .true. does not work with adv_isoneutral = .true."]),
+    "offline_cdr_volume": ("CDR_FRC_SETTINGS", {"cdr_volume": True},
+                           ["OFFLINE_SETTINGS: offline = .true. does not work with cdr_volume = .true.",
+                            "no source volume"]),
+    "offline_no_tracer": ("PARAM_SETTINGS", {"nt_passive": 0},
+                          ["OFFLINE_SETTINGS: offline = .true. has no tracer to step"]),
+    "offline_bad_zeta_mode": ("OFFLINE_SETTINGS", {"offline_zeta_mode": "diagnos"},
+                              ["offline_zeta_mode must be 'diagnose', 'carry' or 'read'"]),
 }
 # the switch in `keys` is on and its rate is left out
 RATE_LEFT_OUT = {
@@ -253,6 +289,13 @@ def test_switch_stops(physics_conf, input_dir, tmp_path, case):
     """A switch this build cannot honour stops ROMS during the namelist read, naming it."""
     group, keys, messages = STOPS[case]
     nml = _namelist(input_dir)
+    if case.startswith("offline_"):
+        # offline on, with the settings it cannot serve off, so that the case names one cause
+        nml.setdefault("BASIC_OUTPUT_SETTINGS", {}).update(wrt_Akt=False, wrt_avg_Akt=False)
+        nml["OFFLINE_SETTINGS"] = {"offline": True, "offline_bulk_frc": False}
+        nml["PARAM_SETTINGS"]["nt_passive"] = max(nml["PARAM_SETTINGS"].get("nt_passive", 0), 1)
+        if case == "offline_sponge_tune":  # apply_sponge_tune stops on its own without calc_pflx
+            nml.setdefault("CALC_PFLX_SETTINGS", {}).update(calc_pflx=True, pflx_timescale=3600)
     if case in RATE_LEFT_OUT:
         # a rate the switch needs is left out
         rate = {"restore_sst": "dSSTdt", "restore_sss": "dSSSdt", "restore_dic_alk": "dCdt"}[next(iter(keys))]
@@ -273,7 +316,7 @@ def test_switch_stops(physics_conf, input_dir, tmp_path, case):
     elif case in REPLACED_GROUPS:
         nml[group] = keys
     else:
-        nml[group].update(keys)
+        nml.setdefault(group, {}).update(keys)
     assert_run_rejected(
         physics_conf, nml, tmp_path, messages, label=case, absent=[AFTER_NAMELISTS]
     )

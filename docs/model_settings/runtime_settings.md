@@ -695,3 +695,36 @@ Output of the carbonate sensitivities `ddic_dco2` (beta) and `ddic_dalk` (eta), 
 | `ppm3` | Target particles per cubic meter (default `1e-6`) |
 | `full_seed` | `.true.`: seed particles at the constant density `ppm3`; `.false.` (default): `np` particles at random |
 | `pmin` | Minimum of allocated space for particle array (default `200`) |
+
+### `OFFLINE_SETTINGS`
+(read by module `offline_settings_mod.F90`; optional, an absent group means `offline = .false.`)
+
+Offline tracer mode: ROMS advances only the passive and CDR_LITE tracers (temperature and salinity are not stepped), using the saved physics of a completed run (zeta, ubar, vbar, u, v, AKs, and temp for the surface temperature) read from `frcfiles`.
+
+| Setting | Description |
+|--------|-------------|
+| `offline` | Run in offline tracer mode if `.true.` (default `.false.`) |
+| `offline_zeta_mode` | `'diagnose'` (default, the saved zeta), `'carry'` (the zeta the previous step diagnosed) or `'read'` (the saved zeta, without the budget; for comparison only) |
+| `offline_relax_zeta` | Relaxation (1/s, must be `>= 0`) of the diagnosed free surface toward the saved one (default `0`) |
+| `offline_bulk_frc` | Recompute rain and evaporation with the bulk formulas every half step if `.true.` (default); needs `surf_frc_type = 'bulk'`. With `.false.` the freshwater flux is zero |
+| `offline_diagnostics` | Print the OFF-VOL and OFF-INV budgets every `ninfo` steps if `.true.` (default) |
+| `offline_flux_cor` | Add the barotropic flux correction `du_cor0` read from `frcfiles` if `.true.` (default `.false.`); needs `offline_zeta_mode = 'carry'` |
+| `offline_reuse_physics` | Take the physics at `n` from the previous step's `n+1` if `.true.` (default; a roundoff-level change) |
+| `offline_read_ts` | Also read temp and salt if `.true.` (default `.false.`) |
+| `offline_time_name` | Time variable of the saved physics, in seconds or days (default `'ocean_time'`) |
+| `offline_ubar_from_u` | The physics files hold no ubar, vbar: the barotropic flux is the vertical integral of u, v if `.true.` (default `.false.`) |
+
+With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SETTINGS: offline = .true.`) for:
+
+- `use_marbl = .true.` (MARBL builds): offline advances passive and CDR_LITE tracers only.
+- `fs_mode = 'implicit'` (`IMPLICIT_FS`), `nhmg = .true.` (`NHMG_SETTINGS`), `adv_isoneutral = .true.` (`NUMERICS_SETTINGS`).
+- `do_extract = .true.` (`EXTRACT_DATA_SETTINGS`), `pipe_source = .true.` (`PIPE_FRC_SETTINGS`), `apply_sponge_tune = .true.`, `diag_uv = .true.` or `diag_trc = .true.`.
+- `cdr_volume = .true.` (`CDR_FRC_SETTINGS`): offline zeta is diagnosed from the saved barotropic flux, which has no source volume.
+- `wrt_Akt` or `wrt_avg_Akt` `.true.` (both default `.true.`): offline keeps one Akt slot; set both to `.false.`.
+- `vmix_scheme = 'analytical'`: `ana_vmix` would overwrite the saved Akt.
+- `offline_bulk_frc = .true.` without `surf_frc_type = 'bulk'`: set `offline_bulk_frc = .false.`.
+- `passive_horizontal = 'mpdata'` or `passive_posdef_limit = .true.` (`TRACER_ADVECTION_SETTINGS`): their fluxes bypass the budget the offline run reads.
+- no passive or CDR_LITE tracer (`nt_passive`, `nt_cdr_oae`, `nt_cdr_dor` all zero).
+- `offline_zeta_mode` not one of the three choices, `offline_flux_cor` without `'carry'`, or a negative `offline_relax_zeta`.
+
+`ndtfast` (`TIME_STEPPING`) is not required offline, since the barotropic mode is not stepped.

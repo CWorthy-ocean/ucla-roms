@@ -82,6 +82,7 @@ module tracer_adv_mod
   public :: LIM_ADV, LIM_DIFF
   public :: scheme, vscheme, split_flux, posdef_limit, mpdata_iters, mpdata_plain
   public :: first_thickness_aware
+  public :: passive_horizontal, passive_posdef_limit, lowcase   ! check_offline_settings
   public :: SCHEME_DEFAULT, SCHEME_MPDATA, SCHEME_HSIMT
   public :: VSCHEME_U3, VSCHEME_C4, VSCHEME_SPLINE
   public :: any_split, any_hsimt, any_mpdata, fx3, fe3, fc3, rlim
