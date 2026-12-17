@@ -708,9 +708,9 @@ Offline tracer mode: ROMS advances only the passive and CDR_LITE tracers (temper
 | `offline_relax_zeta` | Relaxation (1/s, must be `>= 0`) of the diagnosed free surface toward the saved one (default `0`) |
 | `offline_bulk_frc` | Recompute rain and evaporation with the bulk formulas every half step if `.true.` (default); needs `surf_frc_type = 'bulk'`. The diagnosed free surface includes the freshwater flux (`dt*(P-E)` per step), as the online `step2d` does, and the OFF-VOL budget counts it (`pe_vol`). With `.false.` the freshwater flux is zero |
 | `offline_diagnostics` | Print the OFF-VOL and OFF-INV budgets every `ninfo` steps if `.true.` (default). OFF-VOL: `colres_max` (column volume residual, at roundoff in `'diagnose'` and `'carry'`), `vol` and `vol_resid` (domain volume against the net inflow through the open boundaries and rivers and the rain minus evaporation volume: at roundoff in `'carry'`; in `'diagnose'` the reset to the saved surface each step leaks by design, in `'read'` it measures how far the saved surface is from the transports and P - E), `zeta_dmax` and `zeta_drms` (diagnosed minus saved surface) and `pe_vol`, the cumulative rain minus evaporation volume (m3, positive for rain). OFF-INV: one line per tracer |
-| `offline_flux_cor` | Add the barotropic flux correction `du_cor0` read from `frcfiles` if `.true.` (default `.false.`); needs `offline_zeta_mode = 'carry'` and `offline_bulk_frc = .false.` |
+| `offline_flux_cor` | Add the barotropic flux correction `du_cor0` read from `frcfiles` if `.true.` (default `.false.`); needs `offline_zeta_mode = 'carry'` and `offline_bulk_frc = .false.`, so for now a corrected run has no rain or evaporation |
 | `offline_reuse_physics` | Take the physics at `n` from the previous step's `n+1` instead of reading it again if `.true.` (default; the same result, bit for bit) |
-| `offline_read_ts` | Also read temp and salt if `.true.` (default `.false.`) |
+| `offline_read_ts` | Also read the saved salt each step, which the output files then carry, if `.true.` (default `.false.`) |
 | `offline_time_name` | Time variable of the saved physics, in seconds or days (default `'ocean_time'`) |
 | `offline_ubar_from_u` | The physics files hold no ubar, vbar: the barotropic flux is the vertical integral of u, v if `.true.` (default `.false.`) |
 

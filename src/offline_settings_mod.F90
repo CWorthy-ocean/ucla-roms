@@ -39,9 +39,9 @@ module offline_settings_mod
   ! offline_reuse_physics: take the physics at n of a step from the previous
   !                      step's n+1 instead of reading it again (the same
   !                      result, bit for bit).
-  ! offline_read_ts    : also read temp and salt (temp is read anyway for the
-  !                      surface temperature when offline_bulk_frc or CDR-LiTE
-  !                      tracers need it).
+  ! offline_read_ts    : also read the saved 3-D salt each step, which the output
+  !                      then carries (the surface temperature is read anyway
+  !                      when offline_bulk_frc or CDR-LiTE tracers need it).
   ! offline_time_name  : time variable of the saved physics (seconds or days,
   !                      from its units attribute).
   ! offline_ubar_from_u: the physics files hold no ubar/vbar; the barotropic

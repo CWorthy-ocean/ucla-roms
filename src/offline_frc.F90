@@ -12,8 +12,8 @@ module offline_frc
   ! Add the file holding the saved physics to the standard `frcfiles` list in the
   ! FORCING_FILES namelist -- it is treated as an ordinary forcing file, so the
   ! usual multi-file / record-search logic applies.  The variables looked for are
-  ! the STANDARD EXPORTED history names: zeta, ubar, vbar, u, v, AKs (+ temp,
-  ! salt if offline_read_ts).  Set the time coordinate name with
+  ! the STANDARD EXPORTED history names: zeta, ubar, vbar, u, v, AKs (+ temp
+  ! for the SST when needed, salt if offline_read_ts).  Set the time coordinate name with
   ! offline_time_name (OFFLINE_SETTINGS) if it is not 'ocean_time'.
   !
   ! The time coordinate may be in seconds (ROMS history/average/restart files
@@ -83,11 +83,11 @@ module offline_frc
   public :: init_offline_flux_cor, set_offline_flux_cor
 
   ! ---- settings (offline_settings_mod) --------------------------------------
-  ! offline_read_ts   : also read temp and salt.  Not needed for a passive
-  !                     tracer.  The temperature is always read with CDR-LiTE
-  !                     tracers (the piston velocity needs the sea-surface
-  !                     temperature) or with offline_bulk_frc (evaporation);
-  !                     salt only if this is set.
+  ! offline_read_ts   : also read the saved 3-D salt each step, into t, so the
+  !                     output carries it.  Not needed for a passive tracer.
+  !                     The surface temperature is read (into sst_frc) with
+  !                     CDR-LiTE tracers (the piston velocity needs it) or with
+  !                     offline_bulk_frc (evaporation).
   ! offline_time_name : time coordinate in the forcing file.
   ! offline_ubar_from_u : the files hold no ubar/vbar (a history file written
   !                     with wrt_ub = wrt_vb = .false.): do not read them; the
@@ -95,7 +95,7 @@ module offline_frc
   !                     of the saved u, v on the saved geometry instead
   !                     (offline_step_mod, offline_bar_flux).
 
-  ! temperature is read (offline_read_ts, or CDR-LiTE tracers for the SST)
+  ! the surface temperature is read (CDR-LiTE tracers, or offline_bulk_frc)
   logical :: read_temp = .false.
 
   ! the read surface temperature (the two read levels, in the slots of the
@@ -154,7 +154,7 @@ contains
 
     ! offline_read_ts needs salinity (check_offline_settings): salt goes to t(:,:,:,:,isalt)
 
-    read_temp = cdr_lite_on .or. offline_read_ts .or. need_temp
+    read_temp = cdr_lite_on .or. need_temp
 
     nc_zeta%tname = offline_time_name
     nc_ubar%tname = offline_time_name

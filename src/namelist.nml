@@ -662,7 +662,7 @@ offline_bulk_frc = .true.            ! Recompute rain and evaporation with the b
 offline_diagnostics = .true.         ! Print the OFF-VOL and OFF-INV budgets every ninfo steps
 offline_flux_cor = .false.           ! Add the barotropic flux correction du_cor0 from frcfiles (needs 'carry')
 offline_reuse_physics = .true.       ! Take the physics at n from the previous step's n+1, not read again (same result)
-offline_read_ts = .false.            ! Also read temp and salt
+offline_read_ts = .false.            ! Also read the saved salt each step
 offline_time_name = 'ocean_time'     ! Time variable of the saved physics
 offline_ubar_from_u = .false.        ! The physics files hold no ubar, vbar: integrate u, v instead
 /

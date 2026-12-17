@@ -147,9 +147,9 @@ module offline_step_mod
   ! Offline, pre_step3d, step3d_t, t3dmix and exchange_tracers loop over
   ! the tracers from itrc_first = iTandS+1 on (tracers module).  Nothing offline uses the stepped T or S:
   ! the temperature the run needs is the surface level of the READ field
-  ! (piston velocity, evaporation; it goes to sst_frc in offline_frc, and for
-  ! the bulk call at n and the n+1/2 average the step puts it into t's slots
-  ! only while they are read, and restores them).  The output and restart files
+  ! (piston velocity, evaporation; it goes to sst_frc in offline_frc; the step
+  ! puts it into t's slot kn only for the bulk call at n, and restores it, and
+  ! the n+1/2 average into slot 3, which no writer reads).  The output and restart files
   ! therefore carry the start-up temperature in every slot, so a restarted run's
   ! start-up density is the continuous run's.  With offline_read_ts the 3-D salt
   ! is read into t each step, so the output carries the saved salt and, after a
@@ -1114,10 +1114,6 @@ contains
     endif
 
     if (do_log) call diag_print
-
-    ! slot 3 (nnew) is what the output and restart files write: the start-up
-    ! temperature back after the n+1/2 average the bulk and gas-exchange code read
-    if (read_temp) t(:,:,nz,3,itemp) = t(:,:,nz,kn,itemp)
 
     time  = start_time + dt*float(iic-ntstart) + dt
     tdays = time*sec2day
