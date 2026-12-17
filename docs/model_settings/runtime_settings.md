@@ -708,7 +708,7 @@ Offline tracer mode: ROMS advances only the passive and CDR_LITE tracers (temper
 | `offline_relax_zeta` | Relaxation (1/s, must be `>= 0`) of the diagnosed free surface toward the saved one (default `0`) |
 | `offline_bulk_frc` | Recompute rain and evaporation with the bulk formulas every half step if `.true.` (default); needs `surf_frc_type = 'bulk'`. The diagnosed free surface includes the freshwater flux (`dt*(P-E)` per step), as the online `step2d` does, and the OFF-VOL budget counts it (`pe_vol`). With `.false.` the freshwater flux is zero |
 | `offline_diagnostics` | Print the OFF-VOL and OFF-INV budgets every `ninfo` steps if `.true.` (default) |
-| `offline_flux_cor` | Add the barotropic flux correction `du_cor0` read from `frcfiles` if `.true.` (default `.false.`); needs `offline_zeta_mode = 'carry'` |
+| `offline_flux_cor` | Add the barotropic flux correction `du_cor0` read from `frcfiles` if `.true.` (default `.false.`); needs `offline_zeta_mode = 'carry'` and `offline_bulk_frc = .false.` |
 | `offline_reuse_physics` | Take the physics at `n` from the previous step's `n+1` instead of reading it again if `.true.` (default; the same result, bit for bit) |
 | `offline_read_ts` | Also read temp and salt if `.true.` (default `.false.`) |
 | `offline_time_name` | Time variable of the saved physics, in seconds or days (default `'ocean_time'`) |
@@ -727,7 +727,7 @@ With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SE
 - `offline_read_ts = .true.` without `salinity = .true.` (`PARAM_SETTINGS`): salt would go to a passive tracer slot.
 - `passive_horizontal = 'mpdata'` or `passive_posdef_limit = .true.` (`TRACER_ADVECTION_SETTINGS`): their fluxes bypass the budget the offline run reads.
 - no passive or CDR_LITE tracer (`nt_passive`, `nt_cdr_oae`, `nt_cdr_dor` all zero).
-- `offline_zeta_mode` not one of the three choices, `offline_flux_cor` without `'carry'`, or a negative `offline_relax_zeta`.
+- `offline_zeta_mode` not one of the three choices, `offline_flux_cor` without `'carry'` or with `offline_bulk_frc = .true.` (the correction does not yet take rain and evaporation out of the saved surface change), or a negative `offline_relax_zeta`.
 
 `ndtfast` (`TIME_STEPPING`) is not required offline, since the barotropic mode is not stepped.
 

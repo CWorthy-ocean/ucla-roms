@@ -244,7 +244,10 @@ module offline_step_mod
   ! file holds one record of the three fields per interval, read without time
   ! interpolation; s is the step's midpoint in its interval from step counts.
   ! In 'carry' the inventory is then exact and the surface stays on the saved
-  ! one (OFF-VOL zeta_dmax at roundoff).  Volume and tracer crossing the open
+  ! one when the transports alone make up its change, i.e. with
+  ! offline_bulk_frc = .false. (the saved change already holds the online
+  ! P - E, which the driver would add a second time; the two settings are
+  ! refused together until the correction takes the saved P - E out).  Volume and tracer crossing the open
   ! boundaries change by the correction's boundary flux, which bry counts.
   !
   !

@@ -264,9 +264,14 @@ STOPS = {
     "offline_bad_zeta_mode": ("OFFLINE_SETTINGS", {"offline_zeta_mode": "diagnos"},
                               ["OFFLINE_SETTINGS: offline = .true. needs offline_zeta_mode = 'diagnose', "
                                "'carry' or 'read', not 'diagnos'"]),
-    "offline_flux_cor_without_carry": ("OFFLINE_SETTINGS", {"offline_flux_cor": True},
+    "offline_flux_cor_without_carry": ("OFFLINE_SETTINGS", {"offline_flux_cor": True, "offline_bulk_frc": False},
                                        ["OFFLINE_SETTINGS: offline = .true. with offline_flux_cor = .true. "
                                         "needs offline_zeta_mode = 'carry'"]),
+    "offline_flux_cor_with_bulk": ("OFFLINE_SETTINGS", {"offline_flux_cor": True, "offline_zeta_mode": "carry",
+                                                        "offline_bulk_frc": True},
+                                   ["OFFLINE_SETTINGS: offline = .true. with offline_flux_cor = .true. "
+                                    "needs offline_bulk_frc = .false.: the flux correction does not yet take "
+                                    "rain and evaporation out of the saved surface change"]),
     "offline_negative_relax_zeta": ("OFFLINE_SETTINGS", {"offline_relax_zeta": -1.0},
                                     ["OFFLINE_SETTINGS: offline = .true. needs offline_relax_zeta >= 0"]),
 }

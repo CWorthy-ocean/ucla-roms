@@ -202,6 +202,9 @@ contains
     &trim(offline_zeta_mode)//"'")
     if (offline_flux_cor .and. offline_zeta_mode /= 'carry') call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. with offline_flux_cor = .true. needs offline_zeta_mode = 'carry'")
+    if (offline_flux_cor .and. offline_bulk_frc) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. with offline_flux_cor = .true. needs offline_bulk_frc = .false.: "//&
+    &"the flux correction does not yet take rain and evaporation out of the saved surface change")
     if (offline_relax_zeta < 0._8) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. needs offline_relax_zeta >= 0")
     if (do_upscale) call error_log%raise_global(context=ctx,&
