@@ -107,7 +107,7 @@ contains
     use numerics_settings_mod, only: eos, uv_adv, uv_cor, adv_isoneutral,&
     &  upstream_ts_land_curv, parabolic_splines
     use scalars, only: vmix_scheme, lmd_kpp, lmd_bkpp, lmd_nonlocal,&
-    &  lmd_rimix, lmd_convec, sponge_profile, linear_drag
+    &  lmd_rimix, lmd_convec, lmd_vsmooth, sponge_profile, linear_drag
     use open_boundary_mod, only: ew_periodic, ns_periodic, obc_west, obc_east,&
     &  obc_south, obc_north, obc_m2_flather, obc_m2_specified, obc_m3_orlanski,&
     &  obc_t_orlanski, obc_rad_normal, obc_rad_npo, use_m3_boundary_data,&
@@ -161,6 +161,7 @@ contains
     call add_setting('lmd_nonlocal', lmd_nonlocal)
     call add_setting('lmd_rimix', lmd_rimix)
     call add_setting('lmd_convec', lmd_convec)
+    call add_setting('lmd_vsmooth', lmd_vsmooth)
     call add_setting('ew_periodic', ew_periodic)                    ! BOUNDARY_SETTINGS
     call add_setting('ns_periodic', ns_periodic)
     call add_setting('obc_west', obc_west)
