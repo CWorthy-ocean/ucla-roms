@@ -320,8 +320,19 @@ contains
     use surf_flux, only: swflx
     use ocean_vars, only: zeta
     use roms_read_write, only: frc_restart_exact
+    use scalars, only: nstp
+    use tracers, only: t, iTandS
     implicit none
-    integer(kind=4) :: i, j
+    integer(kind=4) :: i, j, k
+
+    ! Temperature and salinity are not stepped offline: give every time slot of t
+    ! their start-up values, which the output and restart files then carry whatever
+    ! the step parity (else the slots other than nstp stay 0).  The physics reads
+    ! overwrite only the slots they use: surface temperature, and salt with
+    ! offline_read_ts.
+    do k=1,3
+      if (k /= nstp) t(:,:,:,k,1:iTandS) = t(:,:,:,nstp,1:iTandS)
+    enddo
 
     call init_offline_frc( offline_bulk_frc )
     if (.not. offline_bulk_frc) swflx = 0._8   ! roms_init's set_forces left P-E at its initial value

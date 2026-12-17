@@ -731,4 +731,4 @@ With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SE
 
 `ndtfast` (`TIME_STEPPING`) is not required offline, since the barotropic mode is not stepped.
 
-Offline, temperature, salinity and density are not stepped: the output files carry `temp` and `salt` as read at start-up (or, with `offline_read_ts = .true.`, the saved ones read each step), and `rho` from start-up.
+Offline, temperature, salinity and density are not stepped: the output and restart files carry `temp` and `salt` as read at start-up, except what is read each step (the surface temperature, with CDR_LITE tracers or `offline_bulk_frc = .true.`, and salt, with `offline_read_ts = .true.`), and `rho` from start-up.

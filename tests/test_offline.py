@@ -43,12 +43,8 @@ PHYSICS_EVERY = 3  # online steps between the saved physics records, so that the
 # online steps: the physics must reach a record strictly after the end of the offline run
 ONLINE_NTIMES = PHYSICS_EVERY * (NTIMES * DT // (PHYSICS_EVERY * ONLINE_DT) + 1)
 TOL = 1e-12
-# History variables that a restart does not carry, found by running this test. Offline never steps temp
-# and salt, so only one of their two time slots holds the initial values and the other stays 0, and the
-# restart file's record for the current time holds the zero one after an odd number of steps: a restarted
-# run's start-up rho is that of T = S = 0. omega, w and AKs at a run's first record hold the last step of
-# the run that wrote the restart, which a restarted run has not made.
-NOT_RESTART_STATE = {"rho"}
+# History variables that a restart does not carry, found by running this test: omega, w and AKs at a run's
+# first record hold the last step of the run that wrote the restart, which a restarted run has not made.
 FIRST_RECORD_DIAGNOSTICS = {"omega", "w", "AKs"}
 SIDES = ("west", "east", "south", "north")
 INPUTS = ["example_input_boundary_forcing.nc", "example_input_bgc_initial_conditions.nc"]
@@ -233,7 +229,8 @@ def test_uniform_tracer_stays_uniform(offline_runs, input_dir):
 
 def test_restart_is_exact(offline_runs):
     """N steps equal N/2 steps plus a restart for the rest, bit for bit, in every history variable that
-    is model state (not NOT_RESTART_STATE, and not FIRST_RECORD_DIAGNOSTICS at the restart record)."""
+    is model state (all but FIRST_RECORD_DIAGNOSTICS at the restart record), rho included: offline does
+    not step temp and salt, so every record, and the restart, must carry their start-up values."""
     full = _history(offline_runs["full"]["dir"])
     restarted = _history(offline_runs["restarted"]["dir"])
     times_full = full["ocean_time"].values
@@ -248,11 +245,20 @@ def test_restart_is_exact(offline_runs):
     assert "passive_tracer1" in variables and "zeta" in variables
     differ = []
     for v in variables:
-        if v in NOT_RESTART_STATE:
-            continue
         for ir, jf in common:
             if ir == 0 and v in FIRST_RECORD_DIAGNOSTICS:
                 continue
             if not np.array_equal(restarted[v].values[ir], full[v].values[jf]):
                 differ.append((v, float(times_restarted[ir])))
     assert differ == [], f"restart differs from the continuous run in {differ[:10]}"
+
+
+def test_temp_and_salt_keep_their_start_up_values(offline_runs):
+    """Offline steps neither temp nor salt, and this run reads neither: every history record holds the start-up
+    values (not, every other record, the untouched second time slot)."""
+    his = _history(offline_runs["full"]["dir"])
+    for v in ("temp", "salt"):
+        first = his[v].values[0]
+        assert np.abs(first).max() > 0
+        for rec in range(1, his.sizes["time"]):
+            assert np.array_equal(his[v].values[rec], first), f"{v} at record {rec} differs from the start-up values"
