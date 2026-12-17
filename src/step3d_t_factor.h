@@ -17,7 +17,7 @@
       cff=1._8/(Hz(i,j,1) +FC(i,1)+max(WC(i,1),0._8))
       CF(i,1)=cff*(      FC(i,1)-min(WC(i,1),0._8))
       DC(i,1)=cff*t(i,j,1,nnew,itrc)
-      if (itrc == iTandS) then
+      if (itrc == itrc_fac) then
         td_piv(i,1)=cff
         td_cf (i,1)=CF(i,1)
         td_a  (i,1)=FC(i,1)+max(WC(i,1),0._8)
@@ -43,7 +43,7 @@
 
         DC(i,k)=cff*( t(i,j,k,nnew,itrc) +DC(i,k-1)*(&
         &FC(i,k-1)+max(WC(i,k-1),0._8) ))
-        if (itrc == iTandS) then
+        if (itrc == itrc_fac) then
           td_piv(i,k)=cff
           td_cf (i,k)=CF(i,k)
           td_a  (i,k)=FC(i,k)+max(WC(i,k),0._8)

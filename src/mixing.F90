@@ -48,6 +48,7 @@ contains
     &  lmd_mixing, lmd_kpp, lmd_bkpp, lmd_nonlocal
     use numerics_settings_mod, only: adv_isoneutral
     use tracers, only: itands
+    use offline_settings_mod, only: offline_on
     implicit none
 
     integer(kind=4) :: itrc
@@ -61,7 +62,10 @@ contains
     endif
 
     allocate( Akv(GLOBAL_2D_ARRAY,0:nz) ); Akv=init
-    if (salinity) then
+    if (offline_on) then
+      ! one slot: the saved AKs in Akt(:,:,:,iTandS), where iAkt=min(itrc,iTandS) lands
+      allocate( Akt(GLOBAL_2D_ARRAY,0:nz,iTandS:iTandS) ); Akt=init
+    elseif (salinity) then
       allocate( Akt(GLOBAL_2D_ARRAY,0:nz,isalt) ); Akt=init
     else
       allocate( Akt(GLOBAL_2D_ARRAY,0:nz,itemp) ); Akt=init
@@ -98,12 +102,12 @@ contains
     if (lmd_mixing) then
       Akv=0._8
       bvf=0._8
-      do itrc=1,iTandS
+      do itrc=lbound(Akt,4),iTandS
         Akt(:,:,:,itrc)=0._8
       enddo
     else
       Akv=Akv_bak
-      do itrc=1,iTandS
+      do itrc=lbound(Akt,4),iTandS
         Akt(:,:,:,itrc)=Akt_bak(itrc)
       enddo
     endif

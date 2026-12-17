@@ -9,7 +9,7 @@ contains
 
   subroutine t3dmix_s
     use param, only: ieast, iwest, jnorth, jsouth, nt, nsub_e, nsub_x
-    use tracers, only: exchange_tracers
+    use tracers, only: exchange_tracers, itrc_first
     use scalars, only: nnew
     use private_scratch, only: a2d
     use tracer_adv_mod, only: posdef_limit, exchange_posdef_ratio
@@ -23,7 +23,7 @@ contains
     ! applied to t(nnew), so a cell emptied by the limited advection could
     ! otherwise be driven negative), with one halo exchange of the limiting
     ! factor per tracer. Other tracers are unchanged.
-    do itrc=1,nt
+    do itrc=itrc_first,nt
       if (posdef_limit(itrc)) then
         call t3dmix_s_lim_fluxes (istr,iend,jstr,jend, itrc, A2d(1,1), A2d(1,2))
         call exchange_posdef_ratio
@@ -137,6 +137,8 @@ contains
     use ocean_vars, only: hz
     use scalars, only: dt, nnew
     use tracers, only: t, wrt_t_dia
+    use offline_settings_mod, only: offline_on
+    use offline_diag_mod, only: offline_acc_bry_flux
     use diagnostics, only:&
     &calc_diag, tmixx, tmixy, td,&
     &tdiag, diag_trc
@@ -183,6 +185,7 @@ contains
       enddo
       ! FX,FE here are minus the flux in the +xi/+eta direction
       if (do_upscale) call add_mixing_rates(itrc,k,FX,FE,istr,iend,jstr,jend,-1._8)
+      if (offline_on) call offline_acc_bry_flux(itrc,istr,iend,jstr,jend,FX,FE,-1._8)
 
     enddo
   end subroutine t3dmix_s_tile

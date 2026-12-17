@@ -40,7 +40,8 @@ contains
     use mg_grids, only: mggrid => grid
     use mg_namelist, only: surface_neumann
     use surf_flux, only: sustr, svstr
-    use tracers, only: iTandS, t, exchange_tracers
+    use tracers, only: iTandS, itrc_first, itrc_fac, t, exchange_tracers
+    use offline_settings_mod, only: offline_on
     use advection, only: t_vadv_pre, t_vadv_cor
     use coupling, only: r_d
     use roms_mpi, only: exchange_xxx
@@ -70,7 +71,7 @@ contains
     &Hz_fwd
     real(kind=8), dimension(PRIVATE_1D_SCRATCH_ARRAY,0:nz) ::  WC,FC,CF,DC
     ! Factors of the implicit vertical solve for the current row, saved on
-    ! the iTandS pass and reused for every later tracer (same Akt, Hz_fwd,
+    ! the itrc_fac pass and reused for every later tracer (same Akt, Hz_fwd,
     ! Wi; only the right-hand side differs).
     real(kind=8), dimension(PRIVATE_1D_SCRATCH_ARRAY,0:nz) :: pd_piv,pd_cf,pd_a
     real(kind=8), dimension(PRIVATE_1D_SCRATCH_ARRAY)      :: pd_top
@@ -151,7 +152,7 @@ contains
 # define FX UFx
 # define FE VFe
       ! Advance tracer fields
-      do itrc=1,nt                         ! starting with applying
+      do itrc=itrc_first,nt                ! starting with applying
         ! horizontal fluxes. Also
 # include "compute_horiz_tracer_fluxes.h"
 !! river included in above include file
@@ -177,7 +178,9 @@ contains
 # undef FE                                /* ! barotropic mode. */
 # undef FX
 
+      if (.not. offline_on) then  ! offline: no 3-D momentum predictor
 # include "compute_horiz_rhs_uv_terms.h"
+      endif
 
     enddo !<-- k
 
@@ -187,7 +190,9 @@ contains
 ! of the vertical arrays used below.
 
 # define rd wrk1
+    if (.not. offline_on) then
 # include "compute_rd_bott_drag.h"
+    endif
 
 ! ...continue computation of the auxiliary tracer field: compute its
 ! change due to vertical advection.  Vertical advective fluxes require
@@ -199,7 +204,7 @@ contains
 
     do j=jstr,jend  !! Start of the giant j-loop
 
-      do itrc=1,nt
+      do itrc=itrc_first,nt
 # include "compute_vert_tracer_fluxes.h"
 
         do k=1,nz
@@ -218,8 +223,8 @@ contains
         !! b(1) = Hz(1) + dt*2*Ak(1)/(Hz(2)+Hz(1))
         !! c(1) =       - dt*2*Ak(1)/(Hz(2)+Hz(1))
         !! U(k) --> DC(k)
-        if (itrc <= iTandS) then
-        ! Factor and solve; on the iTandS pass save the factors for the
+        if (itrc <= itrc_fac) then
+        ! Factor and solve; on the itrc_fac pass save the factors for the
         ! tracers that follow, which use the same Akt.
         do i=istr,iend
           FC(i,1)=2._8*dtau*Akt(i,j,1,iAkt)/( Hz_fwd(i,j,2)& !!  dt*2*Ak(1)/(Hz(2)+Hz(1))
@@ -230,7 +235,7 @@ contains
           cff=1._8/(Hz_fwd(i,j,1) +FC(i,1)+max(WC(i,1),0._8))  !! 1._8/bet
           CF(i,1)=cff*(          FC(i,1)-min(WC(i,1),0._8))  !! c(1)/bet
           DC(i,1)=cff*t(i,j,1,nnew,itrc)                 !! u(1) = r(1)/bet
-          if (itrc == iTandS) then
+          if (itrc == itrc_fac) then
             pd_piv(i,1)=cff
             pd_cf (i,1)=CF(i,1)
             pd_a  (i,1)=FC(i,1)+max(WC(i,1),0._8)
@@ -251,7 +256,7 @@ contains
 
             DC(i,k)=cff*( t(i,j,k,nnew,itrc) +DC(i,k-1)*(&     !!  u(k)=(r(k)-u(j-1)*a(j))/bet
             &FC(i,k-1)+max(WC(i,k-1),0._8) ))
-            if (itrc == iTandS) then
+            if (itrc == itrc_fac) then
               pd_piv(i,k)=cff
               pd_cf (i,k)=CF(i,k)
               pd_a  (i,k)=FC(i,k)+max(WC(i,k),0._8)
@@ -265,7 +270,7 @@ contains
           t(i,j,nz,nnew,itrc)=( t(i,j,nz,nnew,itrc) +DC(i,nz-1)*(&
           &FC(i,nz-1)+max(WC(i,nz-1),0._8) )&
           &)/cff
-          if (itrc == iTandS) pd_top(i)=cff
+          if (itrc == itrc_fac) pd_top(i)=cff
         enddo
 
         do k=nz-1,1,-1
@@ -274,7 +279,7 @@ contains
           enddo
         enddo
 
-        else   ! itrc > iTandS: reuse the salinity pass's factors
+        else   ! itrc > itrc_fac: reuse the itrc_fac pass's factors
         do i=istr,iend
           DC(i,1)=pd_piv(i,1)*t(i,j,1,nnew,itrc)
         enddo
@@ -292,7 +297,7 @@ contains
             t(i,j,k,nnew,itrc)=DC(i,k)+pd_cf(i,k)*t(i,j,k+1,nnew,itrc)
           enddo
         enddo
-        endif  ! itrc <= iTandS
+        endif  ! itrc <= itrc_fac
       enddo   !<-- itrc  !--> discard DC,CF,FC
 
 
@@ -305,6 +310,7 @@ contains
 !                      ! and wind forcing at surface.
 !                      ! ru,rv, and rw are volume integrated and [m4/s2]
 
+      if (.not. offline_on) then  ! offline: no 3-D momentum predictor
 # include "compute_vert_rhs_uv_terms.h"
 
       if (nhmg_on) then  ! ---- NHMG: w equation
@@ -514,10 +520,12 @@ contains
           enddo
         enddo
       endif  !<-- j>=jstrV
+      endif  !<-- .not. offline_on
     enddo     !<-- j
 # undef rd
     !! velocities are now in m/s
 
+    if (.not. offline_on) then
     if (river_source) then
       do iface=1,nriv_u
         i = riv_u_i(iface); j = riv_u_j(iface)
@@ -547,6 +555,7 @@ contains
 
     call u3dbc_tile (istr,iend,jstr,jend, wrk1)
     call v3dbc_tile (istr,iend,jstr,jend, wrk1)
+    endif  !<-- .not. offline_on
 
 ! WARNING: Preliminary time step for 3D momentum equitions is not
 ! complete after this moment: the computed fields u,v(i,j,k,nnew)
@@ -556,7 +565,7 @@ contains
 
 ! Set PHYSICAL lateral boundary conditions for tracer fields.
 
-    do itrc=1,NT
+    do itrc=itrc_first,NT
       call t3dbc_tile (istr,iend,jstr,jend, itrc, wrk1)
     enddo
     call exchange_tracers(nnew)   ! four tracers per MPI exchange

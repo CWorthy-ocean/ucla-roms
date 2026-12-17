@@ -67,7 +67,7 @@ module tracer_adv_mod
   use namelist_open_mod, only: open_namelist_file
   use error_handling_mod, only: error_log
   use scalars, only: nt, dt
-  use tracers, only: t_vname, iTandS
+  use tracers, only: t_vname, iTandS, itrc_first
   use param, only: mynode, np_xi, np_eta, ocean_grid_comm, nt_cdr_oae, nt_cdr_dor
   use dimensions, only: nx, ny, nz, bf, inode, jnode
   use grid, only: pm, pn, rmask
@@ -205,8 +205,10 @@ contains
         posdef_limit(itrc) = passive_posdef_limit
       endif
     enddo
+    ! Among the stepped tracers only: advection.F90 refreshes its row cache on
+    ! this tracer, which must be one the step loops reach (itrc_first offline).
     first_thickness_aware = nt + 1
-    do itrc = nt, 1, -1
+    do itrc = nt, itrc_first, -1
       if (vscheme(itrc) /= VSCHEME_SPLINE) first_thickness_aware = itrc
     enddo
 

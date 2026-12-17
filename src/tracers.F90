@@ -35,6 +35,7 @@ module tracers
   use carbonate_sensitivity, only: compute_surface_beta_eta
 #endif
   use scalars, only: nz, nrhs, nnew, forw_start, iic, nt
+  use offline_settings_mod, only: offline_on
   use nc_read_write, only: nccreate, ncwrite
   use roms_read_write, only:&
   &ncforce, dn_tm, dn_xr, dn_yr, dn_zr,&
@@ -76,6 +77,8 @@ module tracers
   ! Final tracer concentrations live in 't' in ocean3d
   ! Surface tracer flux lives in 'stflx' in surf_flux.F module.
   type (ncforce), allocatable    :: nc_t( : )                                   ! array of ncvs for each tracer
+  integer(kind=4),public :: itrc_first = 1                               ! first stepped tracer (iTandS+1 offline)
+  integer(kind=4),public :: itrc_fac                                     ! tracer whose implicit-solve factors later ones reuse
   integer(kind=4),public :: iTandS                                       ! combined index of temperature and salinit
   integer(kind=4),public :: ibgc0 = 0  ! tracers before the BGC ones: BGC (MARBL) tracers are ibgc0+1..nt
   ! public as used in set_forces.F. Need to be parame
@@ -561,6 +564,14 @@ contains
       if(wrt_salt_dia) wrt_t_dia(isalt) = .true.
       iTandS = 2         ! if both temp and salt.
     endif
+    ! Offline, T/S are not stepped: the first stepped tracer computes the
+    ! implicit-solve factors that online come from the T/S passes.
+    if (offline_on) then
+      itrc_first = iTandS+1
+    else
+      itrc_first = 1
+    endif
+    itrc_fac = max(iTandS, itrc_first)
     itot=iTandS        ! set up counting for additional tracers
     ! T/S, then passive, CDR OAE (2 each) and CDR DOR tracers; BGC tracers follow
     ibgc0 = iTandS+nt_passive+2*nt_cdr_oae+nt_cdr_dor
@@ -706,11 +717,11 @@ contains
     implicit none
     integer(kind=4), intent(in) :: tidx
     integer(kind=4) :: itrc, nrem
-    do itrc=1,nt-3,4
+    do itrc=itrc_first,nt-3,4
       call exchange_xxx(t(:,:,:,tidx,itrc),   t(:,:,:,tidx,itrc+1),&
       &                 t(:,:,:,tidx,itrc+2), t(:,:,:,tidx,itrc+3))
     enddo
-    nrem = mod(nt,4)
+    nrem = mod(nt-itrc_first+1,4)
     if (nrem == 3) then
       call exchange_xxx(t(:,:,:,tidx,nt-2), t(:,:,:,tidx,nt-1),&
       &                 t(:,:,:,tidx,nt))
