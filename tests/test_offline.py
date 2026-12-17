@@ -30,16 +30,24 @@ import xarray as xr
 
 from ._helpers import ROMSConfiguration, create_test_namelist_dict, join_output
 
-DT = 40
+ONLINE_DT = 40
+# The offline dt differs from the online one (the physics is interpolated in time). With dt = 30 s and the
+# restart at step 7, (start_time + (k-1)*dt)*sec2day + dt*sec2day != (start_time + k*dt)*sec2day as doubles
+# (start_time = 3.156192e8 s, sec2day = 1/86400): the time a step reads its n+1 physics at ('current' with
+# tdays set to n+1) differs in the last bit from tdays + dt*sec2day ('forward'). With dt = 40 the two
+# are equal at every step, and a restart test cannot tell them apart.
+DT = 30
 NTIMES = 14        # offline steps
 NHALF = 7          # the restart step: not a multiple of 3
-PHYSICS_EVERY = 3  # steps between the saved physics records, so that the offline steps interpolate in time
-ONLINE_NTIMES = PHYSICS_EVERY * (NTIMES // PHYSICS_EVERY + 1)  # the physics must reach a record after the last offline step
+PHYSICS_EVERY = 3  # online steps between the saved physics records, so that the offline steps interpolate in time
+# online steps: the physics must reach a record strictly after the end of the offline run
+ONLINE_NTIMES = PHYSICS_EVERY * (NTIMES * DT // (PHYSICS_EVERY * ONLINE_DT) + 1)
 TOL = 1e-12
-# History variables that a restart does not carry, found by running this test: offline, rho is the
-# start-up one (a restarted run computes it from the restart's temp and salt, which differ), and omega,
-# w and AKs at a run's first record hold the last step of the run that wrote the restart, which a
-# restarted run has not made.
+# History variables that a restart does not carry, found by running this test. Offline never steps temp
+# and salt, so only one of their two time slots holds the initial values and the other stays 0, and the
+# restart file's record for the current time holds the zero one after an odd number of steps: a restarted
+# run's start-up rho is that of T = S = 0. omega, w and AKs at a run's first record hold the last step of
+# the run that wrote the restart, which a restarted run has not made.
 NOT_RESTART_STATE = {"rho"}
 FIRST_RECORD_DIAGNOSTICS = {"omega", "w", "AKs"}
 SIDES = ("west", "east", "south", "north")
@@ -86,14 +94,14 @@ def tracer_inputs(input_dir, tmp_path_factory) -> Path:
 
 def _online_namelist(input_dir: Path) -> dict:
     nml = create_test_namelist_dict(input_dir)
-    nml["TIME_STEPPING"].update(dt=DT, ntimes=ONLINE_NTIMES)
+    nml["TIME_STEPPING"].update(dt=ONLINE_DT, ntimes=ONLINE_NTIMES)
     nml["FORCING_FILES"]["frcfiles"] = [
         str(input_dir / "example_input_boundary_forcing.nc"),
         str(input_dir / "example_input_surface_forcing.nc"),
     ]
     nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "bulk"
     nml["BASIC_OUTPUT_SETTINGS"].update(
-        wrt_file_his=True, output_period_his=PHYSICS_EVERY * DT,
+        wrt_file_his=True, output_period_his=PHYSICS_EVERY * ONLINE_DT,
         nrpf_his=ONLINE_NTIMES // PHYSICS_EVERY + 1
     )
     nml["TS_OUTPUT_SETTINGS"].update(wrt_temp=True, wrt_salt=True)
@@ -117,7 +125,7 @@ def physics(offline_conf, input_dir, tmp_path_factory) -> Path:
 
 def _offline_namelist(input_dir, tracer_inputs, physics, bulk: bool, **offline) -> dict:
     nml = _online_namelist(input_dir)
-    nml["TIME_STEPPING"].update(ntimes=NTIMES, ninfo=1)
+    nml["TIME_STEPPING"].update(dt=DT, ntimes=NTIMES, ninfo=1)
     nml["PARAM_SETTINGS"]["nt_passive"] = 2
     nml["INITIAL_CONDITIONS"]["inifile"] = str(tracer_inputs / INPUTS[1])
     nml["FORCING_FILES"]["frcfiles"] = [
