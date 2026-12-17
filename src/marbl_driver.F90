@@ -278,10 +278,11 @@ contains
     real(kind=8)    , dimension(nz)                    :: dummy_array
     integer(kind=4) :: marbl_settings_in, open_status, read_status, ierr
 !     Largest plausible values (m) of MARBL's length settings: about 20 times the
-!     mks default, and at least 5 times below the cgs value (100 times the default).
-!     particulate_flux_ref_depth only sets the depth of MARBL's reference flux
-!     diagnostics, so its limit (6000 m) lets deep sediment-trap depths run and
-!     still catches its cgs value (1e4)
+!     mks default, and 5 times below the cgs value (100 times the default).
+!     The one exception is particulate_flux_ref_depth (6000 m, 60 times its mks
+!     default and only 1.7 times below its cgs value 1e4): it only sets the depth
+!     of MARBL's reference flux diagnostics, so deep sediment-trap depths must
+!     run, and its cgs value still stops
     integer, parameter :: n_len = 7
     character(len=32), parameter :: len_name(n_len) = [character(len=32) ::&
     &'parm_POC_diss', 'parm_SiO2_diss', 'parm_CaCO3_diss',&
