@@ -234,12 +234,10 @@ class TestTendencyLimit:
         """With a 10 m remineralization length scale, the cells between a scaled cell
         and the bottom cell remineralize most of the export it no longer makes, so they
         must take most of the correction out, and little is left to be booked as not
-        buried. In test_cell_conserves (MARBL's lengths as read, see below) almost all
-        of the correction goes through the bottom cell instead."""
-        # ROMS runs MARBL in mks units, but the marbl_in of the tests holds MARBL's cgs
-        # values, so its lengths are read 100 times too long (parm_POC_diss = 1e4 is
-        # 10 km). The lengths set here are in m; the file's other lengths stay as they are
-        # until the file is converted.
+        buried."""
+        # In m, like the rest of the tests' mks marbl_in: the three dissolution lengths are
+        # 10 times shorter than the file's (parm_POC_diss 10 m, not 100 m), and the
+        # depth factors of the remineralization length scale are all 1.
         lengths = {"parm_POC_diss": 10.0, "parm_SiO2_diss": 65.0, "parm_CaCO3_diss": 50.0,
                    **{f"parm_scalelen_vals({n})": 1.0 for n in range(1, 5)}}
         text = (ADDITIONAL_FILES / "marbl_in").read_text()
@@ -571,6 +569,56 @@ class TestFileNames:
         nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["marbl_config_file"] = ""
         stdout = marbl_conf.run(nml, cwd=tmp_path, capture_output=True)
         assert 'marbl_config_file = "": using default MARBL settings' in stdout
+
+    @pytest.mark.parametrize(
+        "cgs_values",
+        [
+            {"parm_POC_diss": "1.0e+04"},
+            # a partly fixed file: parm_POC_diss in mks, the rest still in cgs
+            {"particulate_flux_ref_depth": "1.0e+04"},
+            {"parm_scalelen_z(1)": "1.0e+04"},
+            # the deepest scale length alone (mks 1000 m)
+            {"parm_scalelen_z(4)": "1.0e+05"},
+            {"parm_POC_diss": "1.0e+04", "caco3_bury_thres_depth": "3.0e+05"},
+        ],
+        ids=["POC_diss", "flux_ref_depth", "scalelen_z", "scalelen_z4", "two_values"],
+    )
+    def test_cgs_marbl_config_file_rejected(
+        self, tmp_path, marbl_conf, input_dir, cgs_values
+    ):
+        """ROMS runs MARBL in mks and MARBL uses the settings file's values as
+        given, so a file with any length in cgs units (100 times too long)
+        stops ROMS, and the stop names every such setting."""
+        text = (ADDITIONAL_FILES / "marbl_in").read_text()
+        for key, value in cgs_values.items():
+            text, n = re.subn(
+                rf"(?m)^{re.escape(key)} = .*$", f"{key} = {value}", text
+            )
+            assert n == 1
+        cgs_file = tmp_path / "marbl_in_cgs"
+        cgs_file.write_text(text)
+        nml = _marbl_nml(input_dir)
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["marbl_config_file"] = str(cgs_file)
+        assert_run_rejected(marbl_conf, nml, tmp_path, [
+            *(f"{key} =" for key in cgs_values),
+            "is probably in cgs units, but ROMS runs MARBL in mks",
+            "MARBL_generate_settings_file.py -u mks",
+        ], label="cgs marbl_in")
+
+    def test_deep_flux_ref_depth_accepted(self, tmp_path, marbl_conf, input_dir):
+        """particulate_flux_ref_depth only sets the depth of MARBL's reference
+        flux diagnostics, so a deep sediment-trap depth (4000 m, in mks) runs."""
+        text = (ADDITIONAL_FILES / "marbl_in").read_text()
+        text, n = re.subn(
+            r"(?m)^particulate_flux_ref_depth = .*$", "particulate_flux_ref_depth = 4000.0", text
+        )
+        assert n == 1
+        deep_file = tmp_path / "marbl_in_deep_trap"
+        deep_file.write_text(text)
+        nml = _marbl_nml(input_dir)
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["marbl_config_file"] = str(deep_file)
+        stdout = marbl_conf.run(nml, cwd=tmp_path, capture_output=True)
+        assert "is probably in cgs units" not in stdout
 
 
 def _rstflx_nml(input_dir, **sflx) -> dict:
