@@ -130,7 +130,7 @@ contains
     ! Offline mode (OFFLINE_SETTINGS offline = .true.) advances only the passive and CDR-LiTE
     ! tracers on saved physics. Stop, one message per cause, on every setting it cannot serve.
     use error_handling_mod, only: error_log
-    use param, only: nt_passive, nt_cdr_oae, nt_cdr_dor
+    use param, only: nt_passive, nt_cdr_oae, nt_cdr_dor, salinity
 #ifdef MARBL
     use param, only: use_marbl
 #endif
@@ -142,7 +142,7 @@ contains
     use basic_output, only: wrt_Akt, wrt_avg_Akt
     use scalars, only: ana_vmix_on
     use surf_flux, only: bulk_frc_on
-    use offline_settings_mod, only: offline_bulk_frc
+    use offline_settings_mod, only: offline_bulk_frc, offline_read_ts
     use sponge_tune, only: apply_sponge_tune
     use diagnostics, only: diag_uv, diag_trc
     use numerics_settings_mod, only: adv_isoneutral
@@ -191,6 +191,9 @@ contains
     &info="OFFLINE_SETTINGS: offline = .true. does not work with diag_trc = .true. (DIAGNOSTICS_SETTINGS): "//&
     &"set diag_trc = .false. or offline = .false.")
     ! passive_posdef_limit and passive MPDATA stop in init_tracer_adv (tracer_adv_mod), which resolves the schemes
+    if (offline_read_ts .and. .not. salinity) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. with offline_read_ts = .true. reads salt, which needs "//&
+    &"salinity = .true. (PARAM_SETTINGS): set offline_read_ts = .false. or salinity = .true.")
     if (adv_isoneutral) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. does not work with adv_isoneutral = .true. (NUMERICS_SETTINGS): "//&
     &"the density gradients it needs are not computed offline; set adv_isoneutral = .false.")

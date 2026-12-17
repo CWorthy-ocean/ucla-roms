@@ -62,7 +62,7 @@ module offline_frc
 
 #include "set_global_definitions.h"
 
-  use param, only: nz, isalt, itemp, lm, mm, cdr_lite_on, salinity   ! lm,mm: GLOBAL_2D_ARRAY bounds
+  use param, only: nz, isalt, itemp, lm, mm, cdr_lite_on   ! lm,mm: GLOBAL_2D_ARRAY bounds
   use roms_read_write, only: ncforce, ncforce3d, set_frc_data
   use ocean_vars, only: zeta, ubar, vbar, u, v
   use mixing, only: akt
@@ -147,12 +147,7 @@ contains
     implicit none
     logical, intent(in) :: need_temp
 
-    ! salt goes to t(:,:,:,:,isalt), which is a passive tracer without salinity
-    if (offline_read_ts .and. .not. salinity) then
-      call error_log%raise_global(context='offline_frc/init_offline_frc',&
-      &info='OFFLINE_SETTINGS offline_read_ts = .true. needs salinity = .true. (PARAM_SETTINGS)')
-      call error_log%abort_check()
-    endif
+    ! offline_read_ts needs salinity (check_offline_settings): salt goes to t(:,:,:,:,isalt)
 
     read_temp = cdr_lite_on .or. offline_read_ts .or. need_temp
 
