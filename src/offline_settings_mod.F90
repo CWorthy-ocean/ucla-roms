@@ -37,7 +37,8 @@ module offline_settings_mod
   ! offline_flux_cor   : add the barotropic flux correction read from the file
   !                      in frcfiles holding du_cor0 (needs 'carry').
   ! offline_reuse_physics: take the physics at n of a step from the previous
-  !                      step's n+1 (roundoff-level change).
+  !                      step's n+1 instead of reading it again (the same
+  !                      result, bit for bit).
   ! offline_read_ts    : also read temp and salt (temp is read anyway for the
   !                      surface temperature when offline_bulk_frc or CDR-LiTE
   !                      tracers need it).

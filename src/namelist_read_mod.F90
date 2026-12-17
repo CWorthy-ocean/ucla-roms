@@ -147,6 +147,7 @@ contains
     use sponge_tune, only: apply_sponge_tune
     use diagnostics, only: diag_uv, diag_trc
     use numerics_settings_mod, only: adv_isoneutral
+    use upscale_output, only: do_upscale
     implicit none
     character(len=:), allocatable :: ctx
 
@@ -203,6 +204,9 @@ contains
     &info="OFFLINE_SETTINGS: offline = .true. with offline_flux_cor = .true. needs offline_zeta_mode = 'carry'")
     if (offline_relax_zeta < 0._8) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. needs offline_relax_zeta >= 0")
+    if (do_upscale) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. does not write the upscaling output: set do_upscale = .false. "//&
+    &"(UPSCALE_SETTINGS)")
     if (adv_isoneutral) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. does not work with adv_isoneutral = .true. (NUMERICS_SETTINGS): "//&
     &"the density gradients it needs are not computed offline; set adv_isoneutral = .false.")

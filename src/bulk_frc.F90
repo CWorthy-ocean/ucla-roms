@@ -195,7 +195,8 @@ contains
     ! reads every atmospheric field and runs the bulk-flux iteration, none of
     ! which a tracer-only run needs. nc_uwnd and nc_vwnd are allocated only
     ! when bulk_frc_on (init_arrays_bulk_frc), so the caller must have bulk
-    ! forcing: the offline settings stop a run that would call this without it.
+    ! forcing: the offline step calls this only with bulk_frc_on (without it,
+    ! CDR-LiTE has no gas exchange, k_gas = 0, as online).
     use surf_flux, only: uwnd, vwnd
 
     implicit none

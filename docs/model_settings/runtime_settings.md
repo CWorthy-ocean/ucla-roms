@@ -709,7 +709,7 @@ Offline tracer mode: ROMS advances only the passive and CDR_LITE tracers (temper
 | `offline_bulk_frc` | Recompute rain and evaporation with the bulk formulas every half step if `.true.` (default); needs `surf_frc_type = 'bulk'`. With `.false.` the freshwater flux is zero |
 | `offline_diagnostics` | Print the OFF-VOL and OFF-INV budgets every `ninfo` steps if `.true.` (default) |
 | `offline_flux_cor` | Add the barotropic flux correction `du_cor0` read from `frcfiles` if `.true.` (default `.false.`); needs `offline_zeta_mode = 'carry'` |
-| `offline_reuse_physics` | Take the physics at `n` from the previous step's `n+1` if `.true.` (default; a roundoff-level change) |
+| `offline_reuse_physics` | Take the physics at `n` from the previous step's `n+1` instead of reading it again if `.true.` (default; the same result, bit for bit) |
 | `offline_read_ts` | Also read temp and salt if `.true.` (default `.false.`) |
 | `offline_time_name` | Time variable of the saved physics, in seconds or days (default `'ocean_time'`) |
 | `offline_ubar_from_u` | The physics files hold no ubar, vbar: the barotropic flux is the vertical integral of u, v if `.true.` (default `.false.`) |
@@ -719,6 +719,7 @@ With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SE
 - `use_marbl = .true.` (MARBL builds): offline advances passive and CDR_LITE tracers only.
 - `fs_mode = 'implicit'` (`IMPLICIT_FS`), `nhmg = .true.` (`NHMG_SETTINGS`), `adv_isoneutral = .true.` (`NUMERICS_SETTINGS`).
 - `do_extract = .true.` (`EXTRACT_DATA_SETTINGS`), `pipe_source = .true.` (`PIPE_FRC_SETTINGS`), `apply_sponge_tune = .true.`, `diag_uv = .true.` or `diag_trc = .true.`.
+- `do_upscale = .true.` (`UPSCALE_SETTINGS`): the offline step does not write the upscaling output.
 - `cdr_volume = .true.` (`CDR_FRC_SETTINGS`): offline zeta is diagnosed from the saved barotropic flux, which has no source volume.
 - `wrt_Akt` or `wrt_avg_Akt` `.true.` (both default `.true.`): offline keeps one Akt slot; set both to `.false.`.
 - `vmix_scheme = 'analytical'`: `ana_vmix` would overwrite the saved Akt.
@@ -729,3 +730,5 @@ With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SE
 - `offline_zeta_mode` not one of the three choices, `offline_flux_cor` without `'carry'`, or a negative `offline_relax_zeta`.
 
 `ndtfast` (`TIME_STEPPING`) is not required offline, since the barotropic mode is not stepped.
+
+Offline, temperature, salinity and density are not stepped: the output files carry `temp` and `salt` as read at start-up (or, with `offline_read_ts = .true.`, the saved ones read each step), and `rho` from start-up.

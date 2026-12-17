@@ -22,7 +22,7 @@ module offline_frc
   !
   ! The physics must cover the whole run: the first record must be at or before
   ! the start time and at least one record must lie strictly after
-  ! start_time + ntimes*dt (the last step reads the physics at its forward time).
+  ! start_time + ntimes*dt (the last step reads the physics at its end, n+1).
   ! init_offline_frc checks this at startup and stops with a clear message.
   !
   ! Design notes
@@ -194,9 +194,10 @@ contains
 
     ! Stop at startup, with a clear message, unless the saved physics covers the
     ! run.  The forcing reader needs a record at or before the start time and a
-    ! record strictly after the forward time of the last step,
-    ! start_time + ntimes*dt: with no record after it the reader runs out of
-    ! records and aborts at the very last step, after hours of work.
+    ! record strictly after the end of the last step, start_time + ntimes*dt:
+    ! with no record after it the reader can run out of records and abort at the
+    ! very last step, after hours of work. (A record exactly at the end would do,
+    ! but rounding of times in days can go either way, so strictly after.)
     !
     ! Looks at every file in frcfiles that holds zeta (the time range of the
     ! files is their union) and reads only the time variable, on rank 0.
@@ -266,7 +267,7 @@ contains
       nmax = max(0, ceiling((tmax-start_s)/dt) - 1)
       write(msg,'(A,F14.1,A,F14.1,A,I0,A)') 'the saved physics ends at t =', tmax,&
       &' s but the run ends at t = start_time + ntimes*dt =', end_s,&
-      &' s: the last step reads the physics at its forward time and needs one record strictly after it.'&
+      &' s: the last step reads the physics at the end of the run and needs one record strictly after it.'&
       &//' Set ntimes <= ', nmax, ' or extend the physics files'
       call error_log%raise_global(context='offline_frc/'//sr_name, info=trim(msg))
     endif
@@ -285,10 +286,10 @@ contains
     ! Read the saved physics at the time level implied by the global `frc_time`
     ! flag and install it into the ocean state.
     !
-    ! itime : which slot of the state arrays to fill.  The LF-AM3 tracer step
-    !         needs the state at the predictor (n) and corrector (n+1/2) levels,
-    !         so the driver calls this twice per baroclinic step with frc_time
-    !         and itime set consistently.
+    ! itime : which slot of the state arrays to fill.  The tracer step needs
+    !         the saved physics at n and n+1 (the corrector uses their mean),
+    !         so the driver calls this for n and for n+1 each step, with the
+    !         read time and itime set consistently.
     ! with_aks : also set AKs.  AKs has one slot (Akt(:,:,:,iTandS)), and the
     !         driver's second call (n+1) overwrites what the first (n) put there
     !         before anything reads it, so the driver asks for it at n on the

@@ -35,7 +35,9 @@ module offline_step_mod
   !
   ! The forcing calls before the corrector use frc_time = '1/2 fwd' with tdays
   ! at n, i.e. the time n+1/2 the second (mid-step) set_forces call of roms_step
-  ! uses; the boundary data and the saved physics at n+1 use 'forward'.
+  ! uses; the boundary data at n+1 use 'forward'. The saved physics at n+1 is read
+  ! at 'current' with tdays set to n+1 as the next step sets it, so that reusing
+  ! it at n (offline_reuse_physics) keeps restarts exact.
   !
   !
   ! WHY THIS CLOSES -- constancy preservation
@@ -267,9 +269,8 @@ module offline_step_mod
   ! those of offline_settings_mod (namelist OFFLINE_SETTINGS), which also
   ! documents them.  offline_reuse_physics: the physics at n of a step (zeta, u,
   ! v, SST and the barotropic flux recovered from them) is the previous step's
-  ! n+1.  The two differ only in the last bits of the interpolation weight (the
-  ! 'forward' time tdays+dt of one step and the 'current' time of the next are
-  ! rounded separately), so results change at roundoff.
+  ! n+1, read at the same time the next step would read it, so reuse changes
+  ! nothing but the number of reads, and a restart stays exact.
 
   ! time slots holding the two read levels (set each step from nstp)
   integer(kind=4) :: kn = 1, knp1 = 2
@@ -892,11 +893,11 @@ contains
     knp1 = 3-nstp      ! slot holding the read level n+1
 
     !=== read the saved physics at n and at n+1 ==========================
-    ! set_frc_data derives its target time from frc_time itself:
+    ! set_frc_data derives its target time from frc_time and tdays:
     !   'current' -> tdays,  '1/2 fwd' -> tdays+dt/2,  'forward' -> tdays+dt
-    ! So DO NOT also advance tdays here -- doing that asks for n+2*dt, which
-    ! skips a record and desynchronises the two-record buffer the interpolation
-    ! relies on.
+    ! n is read at 'current' with tdays at n; n+1 at 'current' with tdays set
+    ! to n+1 just for that read (never 'forward' on top of an advanced tdays,
+    ! which asks for n+2*dt and skips a record of the two-record buffer).
 
     reuse = offline_reuse_physics .and. .not.first
     frc_time = 'current'
@@ -916,8 +917,13 @@ contains
     ! current at n, read just above
     if (offline_bulk_frc) call offline_set_bulk
 
-    frc_time = 'forward'
+    ! n+1, at the tdays the next step computes for its read at n (not 'forward',
+    ! tdays + dt*sec2day, which rounds apart from it): so the physics reused at n
+    ! (offline_reuse_physics) is bit for bit what a restarted run reads there
+    tdays = (start_time + dt*float(iic+1-ntstart))*sec2day
+    frc_time = 'current'
     call set_offline_frc( knp1, .true. ) ! zeta(knp1), ubar/vbar(knp1), u/v(3-nstp), AKs, T
+    tdays = time*sec2day
 
     zeta_read(:,:) = zeta(:,:,knp1)  ! keep the saved surface as the reference
 
