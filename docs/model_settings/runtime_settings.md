@@ -706,7 +706,7 @@ Offline tracer mode: ROMS advances only the passive and CDR_LITE tracers (temper
 | `offline` | Run in offline tracer mode if `.true.` (default `.false.`) |
 | `offline_zeta_mode` | `'diagnose'` (default, the saved zeta), `'carry'` (the zeta the previous step diagnosed) or `'read'` (the saved zeta, without the budget; for comparison only) |
 | `offline_relax_zeta` | Relaxation (1/s, must be `>= 0`) of the diagnosed free surface toward the saved one (default `0`) |
-| `offline_bulk_frc` | Recompute rain and evaporation with the bulk formulas every half step if `.true.` (default); needs `surf_frc_type = 'bulk'`. With `.false.` the freshwater flux is zero |
+| `offline_bulk_frc` | Recompute rain and evaporation with the bulk formulas every half step if `.true.` (default); needs `surf_frc_type = 'bulk'`. The diagnosed free surface includes the freshwater flux (`dt*(P-E)` per step), as the online `step2d` does, and the OFF-VOL budget counts it (`pe_vol`). With `.false.` the freshwater flux is zero |
 | `offline_diagnostics` | Print the OFF-VOL and OFF-INV budgets every `ninfo` steps if `.true.` (default) |
 | `offline_flux_cor` | Add the barotropic flux correction `du_cor0` read from `frcfiles` if `.true.` (default `.false.`); needs `offline_zeta_mode = 'carry'` |
 | `offline_reuse_physics` | Take the physics at `n` from the previous step's `n+1` instead of reading it again if `.true.` (default; the same result, bit for bit) |

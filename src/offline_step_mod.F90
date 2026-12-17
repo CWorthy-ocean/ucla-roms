@@ -68,9 +68,10 @@ module offline_step_mod
   ! Hence the per-level condition is satisfied automatically, and the ONLY thing
   ! left to enforce is the column budget
   !
-  !     zeta(n+1) - zeta(n) = -dt*pm*pn*div_h( DU )                          (*)
+  !     zeta(n+1) - zeta(n) = -dt*pm*pn*div_h( DU ) + dt*swflx               (*)
   !
-  ! where DU is the vertically integrated mass flux the tracer step uses.
+  ! where DU is the vertically integrated mass flux the tracer step uses and
+  ! swflx = P - E (see RAIN AND EVAPORATION; zero without offline_bulk_frc).
   ! offline_zeta_new imposes (*) by construction: it DIAGNOSES zeta(n+1) from the
   ! barotropic flux divergence rather than taking it from the file.  Constancy is
   ! then exact to roundoff everywhere -- interior, shelf, and open boundary alike.
@@ -173,7 +174,7 @@ module offline_step_mod
   ! ----------------------------------------
   ! omega adds the freshwater flux swflx = P - E to the top of the column
   ! (omega_mod.F90 "rain water") and removes the resulting grid motion linearly in
-  ! z, while step2d does not put it into zeta.  A passive tracer is therefore
+  ! z, and step2d adds the same dt*swflx to zeta.  A passive tracer is therefore
   ! diluted (or concentrated) in the top layer by P - E online, by
   ! dt*swflx/Hz(nz) per step, and the offline step must see the same swflx or it
   ! misses that term (a uniform tracer then drifts by ~1e-3 on a 5 m shelf per day
@@ -186,8 +187,16 @@ module offline_step_mod
   ! the uniform-tracer constancy test, which must hold to roundoff, needs that;
   ! only the wind is read, and only with CDR-LiTE tracers.
   !
-  ! The volume budget is not affected: omega puts the freshwater term in the
-  ! vertical redistribution, and the column integral of the vertical flux is zero.
+  ! The column budget (*) therefore carries the freshwater flux,
+  !
+  ! with the swflx of n+1/2 that the corrector's omega uses (set by
+  ! offline_set_bulk just before offline_zeta_new), so omega's thickness change
+  ! and the layer thicknesses agree to roundoff.  Without it every layer below
+  ! the top would gain about dt*(P-E)/H per step.  The OFF-VOL budget includes
+  ! the term: colres_max and vol_resid are at roundoff, and pe_vol is the
+  ! cumulative volume of P - E (m3, positive for rain) since the start.  With
+  ! offline_bulk_frc = .false. swflx = 0 and nothing changes.  'read' takes the
+  ! saved surface, which already holds P - E.
   !
   !
   ! RIVERS
@@ -292,7 +301,7 @@ module offline_step_mod
   real(kind=8), allocatable :: hsum_n(:,:)             ! column thickness at n
   real(kind=8), allocatable :: cum_surf(:), cum_gas(:), cum_bry(:), cum_src(:)  ! this rank
   real(kind=8), allocatable :: inv0(:)                 ! global inventory at the start
-  real(kind=8)              :: vol0 = 0._8, cum_vflux = 0._8                    ! volume, this rank for the flux
+  real(kind=8)              :: vol0 = 0._8, cum_vflux = 0._8, cum_pe = 0._8     ! volume, this rank: flux, P - E
   real(kind=8)              :: colres_run = 0._8, zdmax_run = 0._8              ! maxima since the last print
   real(kind=8)              :: zd2_sum = 0._8, zd_cnt = 0._8                    ! rms since the last print
   logical                   :: diag_started = .false.
@@ -578,7 +587,8 @@ contains
   subroutine offline_zeta_new_tile( istr,iend,jstr,jend )  ![
 
     ! Impose the column budget (*): advance the free surface with the divergence
-    ! of the half-step barotropic flux, and store it in zeta(:,:,knp1).  The
+    ! of the half-step barotropic flux and the freshwater flux P - E, and store
+    ! it in zeta(:,:,knp1).  The
     ! surface it starts from is zeta(:,:,kn): the saved one ('diagnose'), or the
     ! one carried from the previous step ('carry'; see the module header).
     !
@@ -593,15 +603,19 @@ contains
     use ocean_vars, only: zeta
     use roms_mpi, only: exchange_xxx
     use scalars, only: dt
+    use surf_flux, only: swflx
     implicit none
     integer(kind=4) :: istr,iend,jstr,jend, i,j
 # include "compute_auxiliary_bounds.h"
 
+    ! swflx is the n+1/2 P - E (zero without offline_bulk_frc) that the
+    ! corrector's omega adds to the top of the column, as step2d does online
     do j = jstr,jend
       do i = istr,iend
         zeta_dia(i,j) = zeta(i,j,kn)&
         &- dt*pm(i,j)*pn(i,j)*( du_h(i+1,j)-du_h(i,j)&
-        &                      +dv_h(i,j+1)-dv_h(i,j) )
+        &                      +dv_h(i,j+1)-dv_h(i,j) )&
+        &+ dt*swflx(i,j)
 
         ! optional weak pull toward the saved surface: bounded drift at the cost
         ! of a controlled continuity residual
@@ -692,26 +706,30 @@ contains
 !----------------------------------------------------------------------
   subroutine diag_step_geometry  ![
     ! Column-volume-budget residual and diagnosed-minus-saved free surface of
-    ! this step, and the volume that crossed the domain edges and river faces.
+    ! this step, and the volume that crossed the domain edges and river faces
+    ! and that P - E added (swflx, the n+1/2 value omega used).
     ! Hz holds the geometry at n+1 (diagnosed zeta); hsum_n the one at n.
     use dimensions, only: nx, ny
     use grid, only: pm, pn, rmask
     use ocean_vars, only: hz
     use offline_diag_mod, only: nfu, nfv, fu_i, fu_j, fu_s, fv_i, fv_j, fv_s
     use scalars, only: dt
+    use surf_flux, only: swflx
     implicit none
     integer(kind=4) :: i, j, k, iface
-    real(kind=8)    :: hsum, res, zd, acc
+    real(kind=8)    :: hsum, res, zd, acc, pe
 
+    pe = 0._8
     do j=1,ny
       do i=1,nx
         if (rmask(i,j) > 0._8) then
+          pe = pe + swflx(i,j)*area(i,j)
           hsum = 0._8
           do k=1,nz
             hsum = hsum + Hz(i,j,k)
           enddo
           res = (hsum - hsum_n(i,j))/dt + pm(i,j)*pn(i,j)*(&
-          &  du_h(i+1,j)-du_h(i,j)+dv_h(i,j+1)-dv_h(i,j) )
+          &  du_h(i+1,j)-du_h(i,j)+dv_h(i,j+1)-dv_h(i,j) ) - swflx(i,j)
           colres_run = max(colres_run, abs(res))
           zd = zeta_dia(i,j) - zeta_read(i,j)
           zdmax_run = max(zdmax_run, abs(zd))
@@ -729,6 +747,7 @@ contains
       acc = acc + fv_s(iface)*dv_h(fv_i(iface),fv_j(iface))
     enddo
     cum_vflux = cum_vflux + dt*acc
+    cum_pe    = cum_pe    + dt*pe
 
   end subroutine diag_step_geometry  !]
 
@@ -778,7 +797,7 @@ contains
     use mpi_f08, only: mpi_allreduce, mpi_in_place, mpi_sum, mpi_max,&
     &                  mpi_double_precision
     implicit none
-    real(kind=8) :: sbuf(5*nt+4), mbuf(2)
+    real(kind=8) :: sbuf(5*nt+5), mbuf(2)
     real(kind=8) :: vol, vres, scale, resid
     integer(kind=4) :: ierr, itrc, nsum
 
@@ -793,20 +812,22 @@ contains
     sbuf(nsum+2) = zd2_sum
     sbuf(nsum+3) = zd_cnt
     sbuf(nsum+4) = current_volume()
+    sbuf(nsum+5) = cum_pe
     mbuf(1) = colres_run
     mbuf(2) = zdmax_run
-    call MPI_Allreduce(MPI_IN_PLACE, sbuf, nsum+4, MPI_DOUBLE_PRECISION, MPI_SUM,&
+    call MPI_Allreduce(MPI_IN_PLACE, sbuf, nsum+5, MPI_DOUBLE_PRECISION, MPI_SUM,&
     &                  ocean_grid_comm, ierr)
     call MPI_Allreduce(MPI_IN_PLACE, mbuf, 2, MPI_DOUBLE_PRECISION, MPI_MAX,&
     &                  ocean_grid_comm, ierr)
 
     if (mynode == 0) then
       vol  = sbuf(nsum+4)
-      vres = vol - vol0 - sbuf(nsum+1)
-      write(*,'(A,I8,A,F12.5,A,ES13.6,A,ES10.3,A,ES10.3,A,ES10.3,A,ES10.3)')&
+      vres = vol - vol0 - sbuf(nsum+1) - sbuf(nsum+5)
+      write(*,'(A,I8,A,F12.5,A,ES13.6,A,ES10.3,A,ES10.3,A,ES10.3,A,ES10.3,A,ES13.6)')&
       &'OFF-VOL iic=', iic, ' tdays=', tdays, ' vol=', vol,&
       &' vol_resid=', vres, ' colres_max=', mbuf(1), ' zeta_dmax=', mbuf(2),&
-      &' zeta_drms=', sqrt(sbuf(nsum+2)/max(sbuf(nsum+3),1._8))
+      &' zeta_drms=', sqrt(sbuf(nsum+2)/max(sbuf(nsum+3),1._8)),&
+      &' pe_vol=', sbuf(nsum+5)
       do itrc=iTandS+1,nt
         resid = sbuf(itrc) - inv0(itrc) - ( sbuf(nt+itrc) + sbuf(3*nt+itrc) + sbuf(4*nt+itrc) )
         scale = max( abs(sbuf(itrc)), abs(inv0(itrc)), abs(sbuf(nt+itrc)),&
