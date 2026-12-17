@@ -142,7 +142,8 @@ contains
     use basic_output, only: wrt_Akt, wrt_avg_Akt
     use scalars, only: ana_vmix_on
     use surf_flux, only: bulk_frc_on
-    use offline_settings_mod, only: offline_bulk_frc, offline_read_ts
+    use offline_settings_mod, only: offline_bulk_frc, offline_read_ts, offline_zeta_mode,&
+    &                               offline_flux_cor, offline_relax_zeta
     use sponge_tune, only: apply_sponge_tune
     use diagnostics, only: diag_uv, diag_trc
     use numerics_settings_mod, only: adv_isoneutral
@@ -194,6 +195,14 @@ contains
     if (offline_read_ts .and. .not. salinity) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. with offline_read_ts = .true. reads salt, which needs "//&
     &"salinity = .true. (PARAM_SETTINGS): set offline_read_ts = .false. or salinity = .true.")
+    if (offline_zeta_mode /= 'diagnose' .and. offline_zeta_mode /= 'carry' .and. offline_zeta_mode /= 'read')&
+    &  call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. needs offline_zeta_mode = 'diagnose', 'carry' or 'read', not '"//&
+    &trim(offline_zeta_mode)//"'")
+    if (offline_flux_cor .and. offline_zeta_mode /= 'carry') call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. with offline_flux_cor = .true. needs offline_zeta_mode = 'carry'")
+    if (offline_relax_zeta < 0._8) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. needs offline_relax_zeta >= 0")
     if (adv_isoneutral) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. does not work with adv_isoneutral = .true. (NUMERICS_SETTINGS): "//&
     &"the density gradients it needs are not computed offline; set adv_isoneutral = .false.")

@@ -5,14 +5,15 @@ module offline_settings_mod
   ! an absent group is .false.). With offline = .true. ROMS advances only the
   ! passive and CDR-LiTE tracers, reading the physics (zeta, ubar, vbar, u,
   ! v, AKs, and temp for the surface temperature) of a completed run from
-  ! files in frcfiles; see docs/model_settings/offline_tracers.md and the
-  ! header of offline_step_mod.F90.
+  ! files in frcfiles; see OFFLINE_SETTINGS in docs/model_settings/runtime_settings.md
+  ! and the header of offline_step_mod.F90.
   !
   ! The group is read in read_namelists, before any allocation, so that the
   ! allocations and the tracer loops can depend on offline_on. The settings
-  ! that offline mode cannot serve stop the run in check_offline_settings
-  ! (namelist_read_mod.F90). This module depends on nothing but the namelist
-  ! reader, so that the hot modules can use it.
+  ! that offline mode cannot serve, and invalid values of its own keys, stop
+  ! the run in check_offline_settings (namelist_read_mod.F90). This module
+  ! depends on nothing but the namelist reader, so that the hot modules can
+  ! use it.
 
 #include "set_global_definitions.h"
 
@@ -95,20 +96,6 @@ contains
 
     if (.not. offline_on) return
 
-    if (offline_zeta_mode /= 'diagnose' .and. offline_zeta_mode /= 'carry'&
-    &   .and. offline_zeta_mode /= 'read') then
-      call error_log%raise_global(context=trim(module_name)//"/"//sr_name,&
-      &info="offline_zeta_mode must be 'diagnose', 'carry' or 'read', not '"//&
-      &trim(offline_zeta_mode)//"'")
-    end if
-    if (offline_flux_cor .and. offline_zeta_mode /= 'carry') then
-      call error_log%raise_global(context=trim(module_name)//"/"//sr_name,&
-      &info="offline_flux_cor = .true. needs offline_zeta_mode = 'carry'")
-    end if
-    if (offline_relax_zeta < 0._8) then
-      call error_log%raise_global(context=trim(module_name)//"/"//sr_name,&
-      &info="offline_relax_zeta must be >= 0")
-    end if
     if (mynode == 0) write(*,'(/1x,A)') 'OFFLINE_SETTINGS: offline = .true. '//&
     &'(tracer-only run on saved physics, offline_zeta_mode = '''//trim(offline_zeta_mode)//''')'
 

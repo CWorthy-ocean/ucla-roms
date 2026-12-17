@@ -723,6 +723,7 @@ With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SE
 - `wrt_Akt` or `wrt_avg_Akt` `.true.` (both default `.true.`): offline keeps one Akt slot; set both to `.false.`.
 - `vmix_scheme = 'analytical'`: `ana_vmix` would overwrite the saved Akt.
 - `offline_bulk_frc = .true.` without `surf_frc_type = 'bulk'`: set `offline_bulk_frc = .false.`.
+- `offline_read_ts = .true.` without `salinity = .true.` (`PARAM_SETTINGS`): salt would go to a passive tracer slot.
 - `passive_horizontal = 'mpdata'` or `passive_posdef_limit = .true.` (`TRACER_ADVECTION_SETTINGS`): their fluxes bypass the budget the offline run reads.
 - no passive or CDR_LITE tracer (`nt_passive`, `nt_cdr_oae`, `nt_cdr_dor` all zero).
 - `offline_zeta_mode` not one of the three choices, `offline_flux_cor` without `'carry'`, or a negative `offline_relax_zeta`.

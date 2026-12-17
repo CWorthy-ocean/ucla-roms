@@ -259,7 +259,13 @@ STOPS = {
     "offline_no_tracer": ("PARAM_SETTINGS", {"nt_passive": 0},
                           ["OFFLINE_SETTINGS: offline = .true. has no tracer to step"]),
     "offline_bad_zeta_mode": ("OFFLINE_SETTINGS", {"offline_zeta_mode": "diagnos"},
-                              ["offline_zeta_mode must be 'diagnose', 'carry' or 'read'"]),
+                              ["OFFLINE_SETTINGS: offline = .true. needs offline_zeta_mode = 'diagnose', "
+                               "'carry' or 'read', not 'diagnos'"]),
+    "offline_flux_cor_without_carry": ("OFFLINE_SETTINGS", {"offline_flux_cor": True},
+                                       ["OFFLINE_SETTINGS: offline = .true. with offline_flux_cor = .true. "
+                                        "needs offline_zeta_mode = 'carry'"]),
+    "offline_negative_relax_zeta": ("OFFLINE_SETTINGS", {"offline_relax_zeta": -1.0},
+                                    ["OFFLINE_SETTINGS: offline = .true. needs offline_relax_zeta >= 0"]),
 }
 # the switch in `keys` is on and its rate is left out
 RATE_LEFT_OUT = {
@@ -321,7 +327,9 @@ def test_switch_stops(physics_conf, input_dir, tmp_path, case):
 @pytest.mark.parametrize("keys", [{"passive_horizontal": "mpdata"}, {"passive_posdef_limit": True}],
                          ids=["mpdata", "posdef_limit"])
 def test_offline_stops_passive_limiter_and_mpdata(physics_conf, input_dir, tmp_path, keys):
-    """Offline, the passive limiter and MPDATA stop at start-up (init_tracer_adv resolves the schemes)."""
+    """Offline, the passive limiter and MPDATA stop at start-up (init_tracer_adv resolves the schemes).
+    The run must get past the namelist read: check_offline_settings accepts an offline namelist
+    that sets nothing it stops on."""
     nml = _namelist(input_dir)
     nml.setdefault("BASIC_OUTPUT_SETTINGS", {}).update(wrt_Akt=False, wrt_avg_Akt=False)
     nml["OFFLINE_SETTINGS"] = {"offline": True, "offline_bulk_frc": False}
@@ -329,9 +337,26 @@ def test_offline_stops_passive_limiter_and_mpdata(physics_conf, input_dir, tmp_p
     nml.setdefault("TRACER_ADVECTION_SETTINGS", {}).update(keys)
     assert_run_rejected(
         physics_conf, nml, tmp_path,
-        ["OFFLINE_SETTINGS: offline = .true. does not work with passive_posdef_limit = .true. or",
+        [AFTER_NAMELISTS,
+         "OFFLINE_SETTINGS: offline = .true. does not work with passive_posdef_limit = .true. or",
          "passive_horizontal = 'mpdata'"],
         label=f"offline {keys}", absent=[RUN_END],
+    )
+
+
+def test_offline_read_ts_without_salinity(physics_conf, input_dir, tmp_path):
+    """Offline, offline_read_ts = .true. with salinity = .false. stops during the namelist read
+    (salt would go to a passive tracer slot)."""
+    nml = _namelist(input_dir)
+    nml.setdefault("BASIC_OUTPUT_SETTINGS", {}).update(wrt_Akt=False, wrt_avg_Akt=False)
+    nml["OFFLINE_SETTINGS"] = {"offline": True, "offline_bulk_frc": False, "offline_read_ts": True}
+    nml["PARAM_SETTINGS"]["nt_passive"] = max(nml["PARAM_SETTINGS"].get("nt_passive", 0), 1)
+    nml["PARAM_SETTINGS"]["salinity"] = False
+    assert_run_rejected(
+        physics_conf, nml, tmp_path,
+        ["OFFLINE_SETTINGS: offline = .true. with offline_read_ts = .true. reads salt, which needs "
+         "salinity = .true. (PARAM_SETTINGS)"],
+        label="offline_read_ts_without_salinity", absent=[AFTER_NAMELISTS],
     )
 
 

@@ -77,8 +77,8 @@ module tracers
   ! Final tracer concentrations live in 't' in ocean3d
   ! Surface tracer flux lives in 'stflx' in surf_flux.F module.
   type (ncforce), allocatable    :: nc_t( : )                                   ! array of ncvs for each tracer
-  integer(kind=4),public :: itrc_first = 1                               ! first stepped tracer (iTandS+1 offline)
-  integer(kind=4),public :: itrc_fac                                     ! tracer whose implicit-solve factors later ones reuse
+  integer(kind=4),public,protected :: itrc_first = 1                     ! first stepped tracer (iTandS+1 offline)
+  integer(kind=4),public,protected :: itrc_fac                           ! tracer whose implicit-solve factors later ones reuse
   integer(kind=4),public :: iTandS                                       ! combined index of temperature and salinit
   integer(kind=4),public :: ibgc0 = 0  ! tracers before the BGC ones: BGC (MARBL) tracers are ibgc0+1..nt
   ! public as used in set_forces.F. Need to be parame

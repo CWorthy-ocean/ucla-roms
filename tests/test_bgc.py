@@ -95,6 +95,18 @@ def test_missing_restoring_coefficient_rejected(tmp_path, marbl_conf, input_dir,
     ], label=switch)
 
 
+def test_offline_with_marbl_rejected(tmp_path, marbl_conf, input_dir):
+    """Offline mode advances passive and CDR_LITE tracers only: use_marbl = .true. stops it."""
+    nml = _marbl_nml(input_dir)
+    nml.setdefault("BASIC_OUTPUT_SETTINGS", {}).update(wrt_Akt=False, wrt_avg_Akt=False)
+    nml["OFFLINE_SETTINGS"] = {"offline": True, "offline_bulk_frc": False}
+    nml["PARAM_SETTINGS"]["nt_passive"] = max(nml["PARAM_SETTINGS"].get("nt_passive", 0), 1)
+    assert_run_rejected(marbl_conf, nml, tmp_path, [
+        "OFFLINE_SETTINGS: offline = .true. advances only passive and CDR_LITE tracers",
+        "set use_marbl = .false.",
+    ], label="offline_with_marbl")
+
+
 @pytest.mark.parametrize("wrt_passive", [True, False])
 def test_wrt_passive_decides_alone(tmp_path, marbl_conf, input_dir, wrt_passive):
     """``wrt_passive`` decides whether ``_his`` has the passive tracers, not
