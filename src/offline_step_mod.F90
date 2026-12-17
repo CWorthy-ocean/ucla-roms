@@ -138,15 +138,22 @@ module offline_step_mod
   ! (offline_on in pre_step3d_mod; u, v are read), so u(:,:,:,knp1) still holds the read u(n+1) when the
   ! corrector builds the half-step velocity, and no snapshot is needed.  The
   ! tracer part of pre_step3d writes t(indx) for the stepped tracers only;
-  ! temperature and salinity are not stepped offline (below), so the SST read
-  ! into t(:,:,nz,knp1,itemp) also survives; it is still copied to sst_np1.
+  ! temperature and salinity are not stepped offline (below).  The read SST
+  ! goes to sst_frc (offline_frc), not into t, so t's slots keep the start-up
+  ! temperature.
   !
   ! TEMPERATURE AND SALINITY ARE NOT STEPPED
   ! ----------------------------------------
   ! Offline, pre_step3d, step3d_t, t3dmix and exchange_tracers loop over
   ! the tracers from itrc_first = iTandS+1 on (tracers module).  Nothing offline uses the stepped T or S:
   ! the temperature the run needs is the surface level of the READ field
-  ! (piston velocity, evaporation), and salinity is not read or used.  The
+  ! (piston velocity, evaporation; it goes to sst_frc in offline_frc, and for
+  ! the bulk call at n and the n+1/2 average the step puts it into t's slots
+  ! only while they are read, and restores them).  The output and restart files
+  ! therefore carry the start-up temperature in every slot, so a restarted run's
+  ! start-up density is the continuous run's.  With offline_read_ts the 3-D salt
+  ! is read into t each step, so the output carries the saved salt and, after a
+  ! restart, rho comes from the restart file's salt.  The
   ! implicit vertical solve factors, which online come from the salinity pass,
   ! are computed on the first stepped tracer's pass (itrc_fac; same
   ! Akt(:,:,:,iTandS), Hz, Wi) and reused by the others,
@@ -298,6 +305,7 @@ module offline_step_mod
   real(kind=8), allocatable :: du_cor(:,:), dv_cor(:,:) ! flux correction of this step (offline_flux_cor)
 
   real(kind=8), allocatable :: sst_n(:,:), sst_np1(:,:)   ! SST at n and n+1 (when temperature is read)
+  real(kind=8), allocatable :: sst_keep(:,:)              ! start-up surface temperature, during the read-SST bulk call
 
   ! ---- diagnostics state ----------------------------------------------------
   real(kind=8), allocatable :: area(:,:)               ! rmask/(pm*pn), interior points
@@ -365,6 +373,7 @@ contains
 
     allocate( sst_n  (GLOBAL_2D_ARRAY) ) ; sst_n   = 0._8
     allocate( sst_np1(GLOBAL_2D_ARRAY) ) ; sst_np1 = 0._8
+    allocate( sst_keep(GLOBAL_2D_ARRAY) ) ; sst_keep = 0._8
 
     allocate( area(nx,ny), hsum_n(nx,ny) )
     area = 0._8 ; hsum_n = 0._8
@@ -897,7 +906,7 @@ contains
     &start_time, tdays, time, diff_on
     use roms_read_write, only: frc_time, frc_restart_exact
     use ocean_vars, only: zeta, u, v
-    use offline_frc, only: set_offline_frc, read_temp, set_offline_flux_cor
+    use offline_frc, only: set_offline_frc, read_temp, set_offline_flux_cor, sst_frc
     use offline_diag_mod, only: bflx
     use boundary, only: set_bry_all
     use omega_mod, only: omega
@@ -948,9 +957,19 @@ contains
       call set_offline_frc( kn, first ) ! zeta(kn), ubar/vbar(kn), u/v(nstp), T; AKs on the first step only
     endif
     if (river_source) call set_river_frc     ! river volume and tracers at n
+    if (read_temp) sst_n(:,:) = sst_frc(:,:,1,kn)
     ! P - E at n for the predictor's omega: needs the SST and the surface
-    ! current at n, read just above
-    if (offline_bulk_frc) call offline_set_bulk
+    ! current at n, read just above.  set_bulk_frc takes the SST from
+    ! t(:,:,nz,nrhs,itemp), where nrhs = kn: put the read SST there for the call
+    ! and the start-up temperature back after it
+    if (offline_bulk_frc) then
+      if (read_temp) then
+        sst_keep(:,:) = t(:,:,nz,kn,itemp)
+        t(:,:,nz,kn,itemp) = sst_n(:,:)
+      endif
+      call offline_set_bulk
+      if (read_temp) t(:,:,nz,kn,itemp) = sst_keep(:,:)
+    endif
 
     ! n+1, at the tdays the next step computes for its read at n (not 'forward',
     ! tdays + dt*sec2day, which rounds apart from it): so the physics reused at n
@@ -963,8 +982,7 @@ contains
     zeta_read(:,:) = zeta(:,:,knp1)  ! keep the saved surface as the reference
 
     if (read_temp) then
-      sst_n(:,:)   = t(:,:,nz,kn,itemp)     ! SST at n+1/2 for the piston velocity
-      sst_np1(:,:) = t(:,:,nz,knp1,itemp)   ! and for the evaporation
+      sst_np1(:,:) = sst_frc(:,:,1,knp1)    ! SST at n+1/2 (with sst_n) for the piston velocity and evaporation
     endif
 
     ! tracer lateral boundary values for the predictor -- see the header note.
@@ -1091,6 +1109,10 @@ contains
     endif
 
     if (do_log) call diag_print
+
+    ! slot 3 (nnew) is what the output and restart files write: the start-up
+    ! temperature back after the n+1/2 average the bulk and gas-exchange code read
+    if (read_temp) t(:,:,nz,3,itemp) = t(:,:,nz,kn,itemp)
 
     time  = start_time + dt*float(iic-ntstart) + dt
     tdays = time*sec2day

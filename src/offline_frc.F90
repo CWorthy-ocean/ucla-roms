@@ -79,7 +79,7 @@ module offline_frc
   implicit none
   private
 
-  public :: init_offline_frc, set_offline_frc, read_temp
+  public :: init_offline_frc, set_offline_frc, read_temp, sst_frc
   public :: init_offline_flux_cor, set_offline_flux_cor
 
   ! ---- settings (offline_settings_mod) --------------------------------------
@@ -97,6 +97,11 @@ module offline_frc
 
   ! temperature is read (offline_read_ts, or CDR-LiTE tracers for the SST)
   logical :: read_temp = .false.
+
+  ! the read surface temperature (the two read levels, in the slots of the
+  ! state arrays they belong to): kept out of t's time slots, so that the
+  ! output and restart files carry the start-up temperature, not a read one
+  real(kind=8), allocatable :: sst_frc(:,:,:,:)   ! (GLOBAL_2D_ARRAY,1,2)
 
   ! ---- forcing handles ----------------------------------------------------
   ! vname must match the exported history variable names.  tname is set in
@@ -173,6 +178,7 @@ contains
     ! AKs is a w-point field -> nz+1 levels
     allocate( nc_aks%vdata(GLOBAL_2D_ARRAY,nz+1,2) )
     if (read_temp)       allocate( nc_temp%vdata(GLOBAL_2D_ARRAY,nz,2) )
+    if (read_temp)       allocate( sst_frc(GLOBAL_2D_ARRAY,1,2) )
     if (offline_read_ts) allocate( nc_salt%vdata(GLOBAL_2D_ARRAY,nz,2) )
 
     ! The reader fills each record's domain; set_frc_data assigns the whole
@@ -185,6 +191,7 @@ contains
       nc_ubar%vdata = 0._8 ; nc_vbar%vdata = 0._8
     endif
     if (read_temp)       nc_temp%vdata = 0._8
+    if (read_temp)       sst_frc = 0._8
     if (offline_read_ts) nc_salt%vdata = 0._8
 
   end subroutine init_offline_frc  !]
@@ -296,9 +303,9 @@ contains
     !         first step only.
     !
     ! Temperature: only the surface level is interpolated in time and
-    ! exchanged (t(:,:,nz,itime,itemp)): offline only the SST is used (piston
-    ! velocity, evaporation), and temperature is not stepped (offline_step_mod).
-    ! The record is still read whole.
+    ! exchanged, into sst_frc(:,:,1,itime) and not into t: offline only the SST
+    ! is used (piston velocity, evaporation), and temperature is not stepped
+    ! (offline_step_mod).  The record is still read whole.
 
     implicit none
     integer(kind=4), intent(in) :: itime
@@ -339,7 +346,7 @@ contains
     ! --- temperature (SST for the piston velocity) and optional salinity ---
     if (read_temp) then
       pio_gtype = '3Drr'
-      call set_frc_data( nc_temp, var3d=t(:,:,nz:nz,itime,itemp), klev=nz )
+      call set_frc_data( nc_temp, var3d=sst_frc(:,:,:,itime), klev=nz )
     endif
     if (offline_read_ts) then
       pio_gtype = '3Drr'
@@ -350,7 +357,7 @@ contains
     ! set_frc_data_surf exchanges internally; set_frc_data_3d does not.
     call exchange_xxx( u(:,:,:,itime), v(:,:,:,itime) )
     if (with_aks)        call exchange_xxx( akt(:,:,:,iTandS) )
-    if (read_temp)       call exchange_xxx( t(:,:,nz,itime,itemp) )
+    if (read_temp)       call exchange_xxx( sst_frc(:,:,1,itime) )
     if (offline_read_ts) call exchange_xxx( t(:,:,:,itime,isalt) )
 
 #ifdef PARALLEL_IO
