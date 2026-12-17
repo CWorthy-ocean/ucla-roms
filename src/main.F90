@@ -217,6 +217,8 @@ contains
     use zslice_output, only: close_zslice_file
     use extract_data, only: close_extract_files
     use upscale_output, only: wrt_upscale_final, do_upscale
+    use offline_settings_mod, only: offline_on
+    use offline_step_mod, only: roms_step_offline
 #ifdef MARBL
     use cdr_gas_exch_output, only: wrt_cdr_gas_final, do_cdr_gas_exch_output
 #endif
@@ -228,7 +230,12 @@ contains
 
     do iic=ntstart,ntstart+ntimes-1
       diag_sync=.false.
-      call roms_step
+      if (offline_on) then
+        call roms_step_offline   ! tracer equation only; the physics is read
+        call roms_step_output
+      else
+        call roms_step
+      endif
       if (diag_sync .and. error_log%abort_requested) then
         exit ! break out of loop and wind down
       end if
@@ -291,6 +298,8 @@ contains
     use error_handling_mod, only: error_log
     use calc_pflx_mod, only: init_pflx
     use omega_mod, only: omega
+    use offline_settings_mod, only: offline_on
+    use offline_step_mod, only: init_offline_step
     use rho_eos_mod, only: rho_eos
     use set_depth_mod, only: set_depth, set_HUV, set_HUV1
     use set_scoord_mod, only: set_scoord
@@ -448,6 +457,7 @@ contains
     ! we should have a grid and z_r by now
 
     if (sponge_on) call set_nudgcof(0)
+    if (offline_on) call init_offline_step   ! offline buffers and settings checks; before the first history write
     ! The optional argument refers to
     ! blowup if true, and initial if false.
 ! Come up with a better name!
@@ -485,32 +495,14 @@ contains
 
 
   subroutine roms_step
-    use diag_mod, only: diag
-    use extract_data, only:  do_extract_data, do_extract
     use scalars, only:&
     &dt, iic, iif, knew, kstp, nfast, nnew, nrhs,&
     &nstp, ntstart, sec2day, start_time, tdays, time
 
-    use sponge_tune, only: adjust_orlanski, apply_sponge_tune
-    use particles, only: do_particles, floats
-    use surf_flux, only: wrt_sflux, do_sflx
-    use random_output, only: wrt_random, do_random
 #ifdef MARBL
     use marbl_driver, only: marbl_timestep_ratio, marbldrv_impose_constant_fe_all
     use tracers, only: t
 #endif
-#ifdef MARBL
-    use cdr_output, only:  wrt_cdr, do_cdr_output
-#endif
-    use cdr_lite_output, only: wrt_cdr_lite, do_cdr_lite_output
-#ifdef MARBL
-    use cdr_gas_exch_output, only: wrt_cdr_gas, do_cdr_gas_exch_output
-#endif
-    use frc_output, only:  wrt_frc_output, wrt_frc
-    use zslice_output, only: wrt_zslice, do_zslice
-    use basic_output, only:&
-    &calc_avg_ocean_vars, wrt_avg_ocean_vars,&
-    &wrt_his_ocean_vars, wrt_rst_ocean_vars
     use boundary, only: set_bry_all
     use tides, only: set_tides, pot_tides, bry_tides
     use roms_read_write, only: frc_time, frc_restart_exact
@@ -520,12 +512,8 @@ contains
     use rho_eos_mod, only: rho_eos
     use set_depth_mod, only: set_huv, set_huv1
     use t3dmix_mod, only: t3dmix => t3dmix_s
-# ifdef MARBL
-    use bgc_io, only: wrt_bgc
-#endif
     use upscale_output, only: wrt_upscale, do_upscale
     use implicit_fs_mod, only: fs_on, fs_step, fs_srcdiag, fs_src_diag, fs_bry_phase, fs_pot_phase
-    use diagnostics, only: do_diagnostics, diag_uv, diag_trc
     use roms_read_write, only: frc_time
     use lmd_vmix_mod, only: lmd_vmix
     use scalars, only: lmd_mixing
@@ -538,7 +526,7 @@ contains
     use timers, only: reg_tic, reg_toc,&
     &  rg_set_forces, rg_set_bry, rg_rho_eos, rg_huv_omega, rg_lmd_vmix,&
     &  rg_prsgrd, rg_pre_step3d, rg_huv1_omega, rg_uv1_visc, rg_step2d,&
-    &  rg_uv2_omega, rg_step3d_t, rg_t3dmix, rg_avg_diag, rg_output
+    &  rg_uv2_omega, rg_step3d_t, rg_t3dmix
     implicit none
 
 
@@ -758,6 +746,38 @@ contains
     time=start_time+dt*float(iic-ntstart) + dt !n+1
     tdays=time*sec2day
 
+    call roms_step_output
+
+  end subroutine roms_step
+
+  subroutine roms_step_output  ![
+    ! The averages, the log norms and every output of the step, after time has
+    ! been advanced to n+1; shared by roms_step and the offline step.
+    use diag_mod, only: diag
+    use extract_data, only:  do_extract_data, do_extract
+    use sponge_tune, only: adjust_orlanski, apply_sponge_tune
+    use particles, only: do_particles, floats
+    use surf_flux, only: wrt_sflux, do_sflx
+    use random_output, only: wrt_random, do_random
+#ifdef MARBL
+    use cdr_output, only:  wrt_cdr, do_cdr_output
+#endif
+    use cdr_lite_output, only: wrt_cdr_lite, do_cdr_lite_output
+#ifdef MARBL
+    use cdr_gas_exch_output, only: wrt_cdr_gas, do_cdr_gas_exch_output
+#endif
+    use frc_output, only:  wrt_frc_output, wrt_frc
+    use zslice_output, only: wrt_zslice, do_zslice
+    use basic_output, only:&
+    &calc_avg_ocean_vars, wrt_avg_ocean_vars,&
+    &wrt_his_ocean_vars, wrt_rst_ocean_vars
+# ifdef MARBL
+    use bgc_io, only: wrt_bgc
+#endif
+    use diagnostics, only: do_diagnostics, diag_uv, diag_trc
+    use timers, only: reg_tic, reg_toc, rg_avg_diag, rg_output
+    implicit none
+
     call reg_tic(rg_avg_diag)
     call calc_avg_ocean_vars
 
@@ -798,6 +818,6 @@ contains
 #endif
     call reg_toc(rg_output)
 
-  end subroutine roms_step
+  end subroutine roms_step_output  !]
 
 end program main
