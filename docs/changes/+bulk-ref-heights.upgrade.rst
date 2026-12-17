@@ -1,1 +1,0 @@
-To reproduce a bulk-forced run made before this release, or for forcing with temperature and humidity at 10 m (JRA55-do, CORE), set ``bulk_tair_height = 10.0`` and ``bulk_qair_height = 10.0`` in ``SURF_FRC_SETTINGS``.
