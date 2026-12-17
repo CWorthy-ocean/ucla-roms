@@ -956,15 +956,11 @@ def _group_keys(nml):
     return {g: set(v) for g, v in nml.items()}
 
 
-# (group, key) added to src/namelist.nml after namelist_cc772c28.nml, new settings rather than
-# moved ones: a converted old namelist goes without them and runs on their defaults
-KEYS_NEWER_THAN_CC772C28 = {("vertical_mixing_settings", "lmd_vsmooth")}
-
-
 def test_namelist_only_main_since_0_16_0(tmp_path):
     """The template of main just before the five groups were folded (namelist_cc772c28.nml)
     converts to a namelist with the folded keys in TIME_STEPPING and HORIZONTAL_MIXING_SETTINGS,
-    their values unchanged, and the same groups and keys as today's src/namelist.nml."""
+    their values unchanged, and the same groups and keys as the 0.17.1 template
+    (namelist_0.17.1.nml, a copy of src/namelist.nml at that tag)."""
     src, p = _namelist_only(tmp_path, (OLD_CPPDEFS / "namelist_cc772c28.nml").read_text())
     assert p.returncode == 0, p.stdout + p.stderr
     old = f90nml.read(src)
@@ -983,14 +979,22 @@ def test_namelist_only_main_since_0_16_0(tmp_path):
                     "! Horizontal Laplacian diffusion (m2/s) for each tracer; 0 for none",
                     "! diagnostics in stdout formatted for code testing"):
         assert comment in text
-    # the converted template has the groups and keys of the new template (the values the new
-    # template shows differ in the TS_OUTPUT switches, which the conversion does not change),
-    # except the keys added to the template since, which the conversion leaves at their defaults
-    template = _group_keys(f90nml.read(ROMS_ROOT / "src/namelist.nml"))
-    for group, key in KEYS_NEWER_THAN_CC772C28:
-        template[group].discard(key)
-    assert _group_keys(new) == template
+    # the converted template has the groups and keys of the 0.17.1 template (the values that
+    # template shows differ in the TS_OUTPUT switches, which the conversion does not change).
+    # It is frozen, so optional groups and keys added to src/namelist.nml since, which the
+    # conversion has no reason to add, do not break this test.
+    assert _group_keys(new) == _group_keys(f90nml.read(OLD_CPPDEFS / "namelist_0.17.1.nml"))
     assert f90nml.read(out)["ts_output_settings"]["wrt_temp"] is False
+
+
+def test_template_keeps_the_0_17_1_keys():
+    """Today's src/namelist.nml still has every group and key of the 0.17.1 template, which
+    test_namelist_only_main_since_0_16_0 compares the converter's output with."""
+    frozen = _group_keys(f90nml.read(OLD_CPPDEFS / "namelist_0.17.1.nml"))
+    template = _group_keys(f90nml.read(ROMS_ROOT / "src/namelist.nml"))
+    missing = {g: sorted(k - template.get(g, set())) for g, k in frozen.items()
+               if k - template.get(g, set())}
+    assert not missing, f"groups and keys of 0.17.1 missing from src/namelist.nml: {missing}"
 
 
 def test_cpp_decided_tnu2_visc2_stay_where_the_old_key_was(tmp_path):

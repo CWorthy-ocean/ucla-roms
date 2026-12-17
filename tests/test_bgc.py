@@ -147,6 +147,191 @@ class TestConstantFe:
         )
 
 
+def _tendency_limit_report(stdout: str) -> dict:
+    """The numbers of the last ``MARBL tendency limit`` report in ``stdout``."""
+    scaled = re.findall(r"MARBL tendency limit \((\w+)\) last \d+ calls: scaled columns (\d+) of (\d+), cells (\d+)", stdout)
+    cons = re.findall(r"conservation, largest relative error of a column total:(.*)", stdout)
+    assert scaled, "no MARBL tendency limit report in the log"
+    rep = {"mode": scaled[-1][0], "columns": int(scaled[-1][1]), "cells": int(scaled[-1][3])}
+    if cons:
+        items = cons[-1].split()
+        rep["cons"] = {items[n]: float(items[n + 1]) for n in range(0, len(items), 2)}
+    num = r"([-+0-9.Ee]+)"
+    export = re.findall(r"export taken out below scaled cells \(mol C, N, P, Si\):" + 4 * (r"\s+" + num), stdout)
+    if export:
+        rep["export"] = [float(v) for v in export[-1]]
+    not_buried = re.findall(r"POC no longer buried \(mol C\):\s+" + num, stdout)
+    if not_buried:
+        rep["not_buried"] = float(not_buried[-1])
+    water_column = re.findall(r"POC taken out above the bottom cell \(mol C\):\s+" + num, stdout)
+    if water_column:
+        rep["water_column"] = float(water_column[-1])
+    return rep
+
+
+def _marbl_setting(path: Path, name: str) -> float:
+    """The value of the (scalar, numeric) setting ``name`` in the MARBL settings file ``path``."""
+    found = re.findall(rf"^\s*{re.escape(name)}\s*=\s*([-+0-9.EeDd]+)", path.read_text(), re.MULTILINE)
+    assert len(found) == 1, f"{name} is not set once in {path}"
+    return float(found[0].replace("D", "E").replace("d", "e"))
+
+
+class TestTendencyLimit:
+    """``marbl_tendency_limit`` on the realistic MARBL case, with a MARBL step
+    long enough (``dt`` times ``ntimes``, one call) and nutrients low enough
+    that MARBL's tendencies would make some tracers negative."""
+
+    MARBL_DT, NTIMES = 1200, 60
+    # initial state: a dense bloom (plankton x100) on scarce nutrients (x0.01)
+    STARVE = {
+        **{v: 1e-2 for v in ["NO3", "NH4", "PO4", "Fe", "SiO3"]},
+        **{p + q: 1e2 for p in ["sp", "diat", "diaz"] for q in ["C", "Chl", "P", "Fe", "Si", "CaCO3"]},
+        "zooC": 1e2,
+    }
+
+    def _nml(self, input_dir, out, mode):
+        nml = _marbl_nml(input_dir)
+        name = "example_input_bgc_initial_conditions"
+        for r in range(4):
+            with xr.open_dataset(input_dir / f"{name}.{r}.nc", decode_cf=False) as ds:
+                ds = ds.load()
+            ds = ds.assign({v: ds[v] * f for v, f in self.STARVE.items() if v in ds})
+            ds.to_netcdf(out / f"{name}.{r}.nc")
+        nml["INITIAL_CONDITIONS"]["inifile"] = str(out / f"{name}.nc")
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"].update(
+            {"marbl_tendency_limit": mode, "marbl_timestep": self.MARBL_DT}
+        )
+        nml["TIME_STEPPING"]["ntimes"] = self.NTIMES
+        nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = self.NTIMES * 20
+        nml["BGC_SETTINGS"]["output_period_bgc_his"] = self.NTIMES * 20
+        return nml
+
+    def test_cell_conserves(self, tmp_path, marbl_conf, input_dir):
+        """'cell' scales some cells, and keeps every column's C, N, P, Si, Fe
+        and ALK* (ALK + NO3 - NH4 + 2 CaCO3) to roundoff: the scaling and the
+        export correction change a column's total only by the scaled share of
+        the cells' own sources and sinks and the burial no longer made."""
+        stdout = marbl_conf.run(self._nml(input_dir, tmp_path, "cell"), cwd=tmp_path, capture_output=True)
+        rep = _tendency_limit_report(stdout)
+        assert rep["mode"] == "cell"
+        assert rep["columns"] > 0, "nothing was scaled, so the check would be empty"
+        assert set(rep["cons"]) == {"C", "N", "P", "Si", "Fe", "ALK*"}
+        bad = {k: v for k, v in rep["cons"].items() if not v < 1e-12}
+        assert not bad, f"column totals not conserved: {bad}"
+        # The conservation check holds whatever share of the missing export the cells below
+        # take out (the rest is booked as not buried), so it cannot see a wrong correction.
+        # The share not buried can: at the bottom cell it is MARBL's burial fraction, at most
+        # POM_bury_frac_max, and remineralization above the bottom cell only lowers it. With
+        # no correction at all (r = 0) it would be 1.
+        bury_max = _marbl_setting(ADDITIONAL_FILES / "marbl_in", "POM_bury_frac_max")
+        assert rep["export"][0] > 0
+        share = rep["not_buried"] / rep["export"][0]
+        assert share < bury_max, (
+            f"{share:.3f} of the POC correction is booked as not buried, above POM_bury_frac_max {bury_max}"
+        )
+
+    def test_cell_corrects_in_the_water_column(self, tmp_path, marbl_conf, input_dir):
+        """With a 10 m remineralization length scale, the cells between a scaled cell
+        and the bottom cell remineralize most of the export it no longer makes, so they
+        must take most of the correction out, and little is left to be booked as not
+        buried. In test_cell_conserves (MARBL's lengths as read, see below) almost all
+        of the correction goes through the bottom cell instead."""
+        # ROMS runs MARBL in mks units, but the marbl_in of the tests holds MARBL's cgs
+        # values, so its lengths are read 100 times too long (parm_POC_diss = 1e4 is
+        # 10 km). The lengths set here are in m; the file's other lengths stay as they are
+        # until the file is converted.
+        lengths = {"parm_POC_diss": 10.0, "parm_SiO2_diss": 65.0, "parm_CaCO3_diss": 50.0,
+                   **{f"parm_scalelen_vals({n})": 1.0 for n in range(1, 5)}}
+        text = (ADDITIONAL_FILES / "marbl_in").read_text()
+        for name, value in lengths.items():
+            text, n = re.subn(rf"^{re.escape(name)}\s*=.*$", f"{name} = {value!r}", text, flags=re.MULTILINE)
+            assert n == 1, f"{name} is not set once in marbl_in"
+        marbl_in = tmp_path / "marbl_in"
+        marbl_in.write_text(text)
+        nml = self._nml(input_dir, tmp_path, "cell")
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["marbl_config_file"] = str(marbl_in)
+        stdout = marbl_conf.run(nml, cwd=tmp_path, capture_output=True)
+        rep = _tendency_limit_report(stdout)
+        assert rep["columns"] > 0, "nothing was scaled, so the check would be empty"
+        bad = {k: v for k, v in rep["cons"].items() if not v < 1e-12}
+        assert not bad, f"column totals not conserved: {bad}"
+        export = rep["export"][0]
+        assert export > 0
+        assert rep["water_column"] / export > 0.5, (
+            f"only {rep['water_column'] / export:.3f} of the POC correction was taken out above the bottom cell"
+        )
+        assert rep["not_buried"] / export < 0.2, (
+            f"{rep['not_buried'] / export:.3f} of the POC correction is booked as not buried"
+        )
+
+    NUTRIENTS = ["NO3", "NH4", "PO4", "SiO3", "Fe"]
+
+    @pytest.mark.parametrize("mode", ["cell", "count", "none"])
+    def test_scaling_keeps_nutrients_positive(self, tmp_path, marbl_conf, input_dir, mode):
+        """With the tracer sponge off (its diffusion runs after MARBL and can take a cell
+        the limiter left at roundoff above zero slightly below it), 'cell' leaves no
+        nutrient negative in the output. 'none' and 'count' (which only reports) make
+        NO3 negative on the same case, so the test fails if the limiter stops acting."""
+        nml = self._nml(input_dir, tmp_path, mode)
+        nml["V_SPONGE_SETTINGS"]["v_sponge_trc"] = 0.0
+        stdout = marbl_conf.run(nml, cwd=tmp_path, capture_output=True)
+        if mode != "none":
+            rep = _tendency_limit_report(stdout)
+            assert rep["columns"] > 0, "nothing would be scaled, so the case tests nothing"
+        with xr.open_dataset(join_output(tmp_path, "roms_bgc.20100101000000"), decode_times=False) as ds:
+            last = ds[self.NUTRIENTS].isel(time=-1).load()
+        with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
+            wet = grid["mask_rho"].values > 0
+        nneg = {v: int((last[v].values[:, wet] < 0).sum()) for v in self.NUTRIENTS}
+        if mode == "cell":
+            assert not any(nneg.values()), f"negative nutrients after 'cell' scaling: {nneg}"
+        else:
+            assert nneg["NO3"] > 0, f"'{mode}' leaves no negative NO3, so the case does not test 'cell'"
+
+    def test_count_changes_nothing(self, tmp_path, marbl_conf, input_dir):
+        """'count' reports the cells 'cell' would scale and leaves the run as
+        'none' runs it."""
+        out = {}
+        for mode in ("none", "count"):
+            d = tmp_path / mode
+            d.mkdir()
+            stdout = marbl_conf.run(self._nml(input_dir, d, mode), cwd=d, capture_output=True)
+            with xr.open_dataset(join_output(d, "roms_bgc.20100101000000"), decode_times=False) as ds:
+                out[mode] = ds.load()
+            if mode == "count":
+                assert _tendency_limit_report(stdout)["cells"] > 0
+            else:
+                assert "MARBL tendency limit" not in stdout
+        xr.testing.assert_identical(out["none"], out["count"])
+
+    def test_cell_rejects_ciso(self, tmp_path, marbl_conf, input_dir):
+        """'cell' does not follow MARBL's carbon isotope tracers' export, so it stops
+        at startup with them on (before the tracer count is checked)."""
+        text = (ADDITIONAL_FILES / "marbl_in").read_text()
+        text, n = re.subn(r"^ciso_on\s*=.*$", "ciso_on = .true.", text, flags=re.MULTILINE)
+        assert n == 1
+        marbl_in = tmp_path / "marbl_in"
+        marbl_in.write_text(text)
+        nml = _marbl_nml(input_dir)
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"].update(
+            {"marbl_tendency_limit": "cell", "marbl_config_file": str(marbl_in)}
+        )
+        assert_run_rejected(
+            marbl_conf, nml, tmp_path,
+            ["marbl_tendency_limit = 'cell' does not support MARBL's carbon isotope tracers"],
+            label="marbl_tendency_limit with ciso_on",
+        )
+
+    def test_unknown_value_rejected(self, tmp_path, marbl_conf, input_dir):
+        nml = _marbl_nml(input_dir)
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"]["marbl_tendency_limit"] = "clip"
+        assert_run_rejected(
+            marbl_conf, nml, tmp_path,
+            ["marbl_tendency_limit must be 'none', 'count' or 'cell', got 'clip'"],
+            label="marbl_tendency_limit",
+        )
+
+
 def _pieces_without(input_dir, out, name: str, drop: set[str], zero: bool = False) -> Path:
     """Copy the four per-rank pieces of input ``name`` into ``out`` without
     the variables in ``drop`` (``zero``: with them 0); returns the name to put
