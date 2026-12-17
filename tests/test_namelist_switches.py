@@ -251,10 +251,6 @@ STOPS = {
                         ["OFFLINE_SETTINGS: offline = .true. does not work with diag_uv = .true."]),
     "offline_diag_trc": ("DIAGNOSTICS_SETTINGS", {"diag_trc": True},
                          ["OFFLINE_SETTINGS: offline = .true. does not work with diag_trc = .true."]),
-    "offline_passive_mpdata": ("TRACER_ADVECTION_SETTINGS", {"passive_horizontal": "mpdata"},
-                               ["OFFLINE_SETTINGS: offline = .true. does not work with passive_posdef_limit"]),
-    "offline_passive_posdef": ("TRACER_ADVECTION_SETTINGS", {"passive_posdef_limit": True},
-                               ["OFFLINE_SETTINGS: offline = .true. does not work with passive_posdef_limit"]),
     "offline_isoneutral": ("NUMERICS_SETTINGS", {"adv_isoneutral": True},
                            ["OFFLINE_SETTINGS: offline = .true. does not work with adv_isoneutral = .true."]),
     "offline_cdr_volume": ("CDR_FRC_SETTINGS", {"cdr_volume": True},
@@ -319,6 +315,23 @@ def test_switch_stops(physics_conf, input_dir, tmp_path, case):
         nml.setdefault(group, {}).update(keys)
     assert_run_rejected(
         physics_conf, nml, tmp_path, messages, label=case, absent=[AFTER_NAMELISTS]
+    )
+
+
+@pytest.mark.parametrize("keys", [{"passive_horizontal": "mpdata"}, {"passive_posdef_limit": True}],
+                         ids=["mpdata", "posdef_limit"])
+def test_offline_stops_passive_limiter_and_mpdata(physics_conf, input_dir, tmp_path, keys):
+    """Offline, the passive limiter and MPDATA stop at start-up (init_tracer_adv resolves the schemes)."""
+    nml = _namelist(input_dir)
+    nml.setdefault("BASIC_OUTPUT_SETTINGS", {}).update(wrt_Akt=False, wrt_avg_Akt=False)
+    nml["OFFLINE_SETTINGS"] = {"offline": True, "offline_bulk_frc": False}
+    nml["PARAM_SETTINGS"]["nt_passive"] = max(nml["PARAM_SETTINGS"].get("nt_passive", 0), 1)
+    nml.setdefault("TRACER_ADVECTION_SETTINGS", {}).update(keys)
+    assert_run_rejected(
+        physics_conf, nml, tmp_path,
+        ["OFFLINE_SETTINGS: offline = .true. does not work with passive_posdef_limit = .true. or",
+         "passive_horizontal = 'mpdata'"],
+        label=f"offline {keys}", absent=[RUN_END],
     )
 
 

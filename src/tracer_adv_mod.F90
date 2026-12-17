@@ -82,7 +82,6 @@ module tracer_adv_mod
   public :: LIM_ADV, LIM_DIFF
   public :: scheme, vscheme, split_flux, posdef_limit, mpdata_iters, mpdata_plain
   public :: first_thickness_aware
-  public :: passive_horizontal, passive_posdef_limit, lowcase   ! check_offline_settings
   public :: SCHEME_DEFAULT, SCHEME_MPDATA, SCHEME_HSIMT
   public :: VSCHEME_U3, VSCHEME_C4, VSCHEME_SPLINE
   public :: any_split, any_hsimt, any_mpdata, fx3, fe3, fc3, rlim
@@ -187,6 +186,7 @@ contains
     use numerics_settings_mod, only: adv_isoneutral, parabolic_splines
     use diagnostics, only: diag_trc
     use upscale_output, only: do_upscale
+    use offline_settings_mod, only: offline_on
     integer(kind=4) :: itrc, k
     integer(kind=4) :: active_scheme, active_vscheme, passive_scheme, passive_vscheme
     character(len=15) :: sr_name = "init_tracer_adv"
@@ -231,6 +231,14 @@ contains
       &info="TRACER_ADVECTION_SETTINGS: passive_posdef_limit and passive_horizontal = 'mpdata' "//&
       &"need non-negative tracers, and the CDR_LITE tracers (nt_cdr_oae, nt_cdr_dor in PARAM_SETTINGS) "//&
       &"are signed anomalies; use 'u3' or 'hsimt' without the limiter, or run without CDR_LITE tracers")
+    endif
+    ! Offline (OFFLINE_SETTINGS), the tracer budget reads the face fluxes FX, FE, which the limiter and MPDATA
+    ! bypass (their applied flux is in fx3, fe3)
+    if (offline_on .and. (passive_posdef_limit .or. passive_scheme == SCHEME_MPDATA)) then
+      call error_log%raise_global(context=module_name//"/"//sr_name,&
+      &info="OFFLINE_SETTINGS: offline = .true. does not work with passive_posdef_limit = .true. or "//&
+      &"passive_horizontal = 'mpdata' (TRACER_ADVECTION_SETTINGS): their fluxes bypass the budget "//&
+      &"the offline run reads; use 'u3' or 'hsimt' without the limiter")
     endif
 
     if (any_split) then

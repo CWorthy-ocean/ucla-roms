@@ -145,7 +145,6 @@ contains
     use offline_settings_mod, only: offline_bulk_frc
     use sponge_tune, only: apply_sponge_tune
     use diagnostics, only: diag_uv, diag_trc
-    use tracer_adv_mod, only: passive_horizontal, passive_posdef_limit, lowcase
     use numerics_settings_mod, only: adv_isoneutral
     implicit none
     character(len=:), allocatable :: ctx
@@ -158,7 +157,8 @@ contains
 #endif
     if (fs_on) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. does not work with fs_mode = 'implicit' (IMPLICIT_FS): "//&
-    &"the saved physics comes from the split free surface; set fs_mode = 'split' or offline = .false.")
+    &"offline runs do not step the free surface, and the implicit solver's restart state would not be kept; "//&
+    &"set fs_mode = 'split' (the default) or offline = .false.")
     if (nhmg_on) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. does not work with nhmg = .true. (NHMG_SETTINGS): "//&
     &"the saved physics is not solved again; set nhmg = .false. or offline = .false.")
@@ -190,12 +190,7 @@ contains
     if (diag_trc) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. does not work with diag_trc = .true. (DIAGNOSTICS_SETTINGS): "//&
     &"set diag_trc = .false. or offline = .false.")
-    if (passive_posdef_limit .or. lowcase(trim(adjustl(passive_horizontal))) == 'mpdata') then
-      call error_log%raise_global(context=ctx,&
-      &info="OFFLINE_SETTINGS: offline = .true. does not work with passive_posdef_limit = .true. or "//&
-      &"passive_horizontal = 'mpdata' (TRACER_ADVECTION_SETTINGS): their fluxes bypass the budget "//&
-      &"the offline run reads; use 'u3' or 'hsimt' without the limiter")
-    end if
+    ! passive_posdef_limit and passive MPDATA stop in init_tracer_adv (tracer_adv_mod), which resolves the schemes
     if (adv_isoneutral) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. does not work with adv_isoneutral = .true. (NUMERICS_SETTINGS): "//&
     &"the density gradients it needs are not computed offline; set adv_isoneutral = .false.")
