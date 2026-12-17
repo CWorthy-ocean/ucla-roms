@@ -707,7 +707,7 @@ Offline tracer mode: ROMS advances only the passive and CDR_LITE tracers (temper
 | `offline_zeta_mode` | `'diagnose'` (default, the saved zeta), `'carry'` (the zeta the previous step diagnosed) or `'read'` (the saved zeta, without the budget; for comparison only) |
 | `offline_relax_zeta` | Relaxation (1/s, must be `>= 0`) of the diagnosed free surface toward the saved one (default `0`) |
 | `offline_bulk_frc` | Recompute rain and evaporation with the bulk formulas every half step if `.true.` (default); needs `surf_frc_type = 'bulk'`. The diagnosed free surface includes the freshwater flux (`dt*(P-E)` per step), as the online `step2d` does, and the OFF-VOL budget counts it (`pe_vol`). With `.false.` the freshwater flux is zero |
-| `offline_diagnostics` | Print the OFF-VOL and OFF-INV budgets every `ninfo` steps if `.true.` (default) |
+| `offline_diagnostics` | Print the OFF-VOL and OFF-INV budgets every `ninfo` steps if `.true.` (default). OFF-VOL: `colres_max` (column volume residual, at roundoff in `'diagnose'` and `'carry'`), `vol` and `vol_resid` (domain volume against the net inflow through the open boundaries and rivers and the rain minus evaporation volume: at roundoff in `'carry'`; in `'diagnose'` the reset to the saved surface each step leaks by design, in `'read'` it measures how far the saved surface is from the transports and P - E), `zeta_dmax` and `zeta_drms` (diagnosed minus saved surface) and `pe_vol`, the cumulative rain minus evaporation volume (m3, positive for rain). OFF-INV: one line per tracer |
 | `offline_flux_cor` | Add the barotropic flux correction `du_cor0` read from `frcfiles` if `.true.` (default `.false.`); needs `offline_zeta_mode = 'carry'` and `offline_bulk_frc = .false.` |
 | `offline_reuse_physics` | Take the physics at `n` from the previous step's `n+1` instead of reading it again if `.true.` (default; the same result, bit for bit) |
 | `offline_read_ts` | Also read temp and salt if `.true.` (default `.false.`) |
@@ -731,4 +731,4 @@ With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SE
 
 `ndtfast` (`TIME_STEPPING`) is not required offline, since the barotropic mode is not stepped.
 
-Offline, temperature, salinity and density are not stepped: the output and restart files carry `temp` and `salt` as read at start-up, except what is read each step (the surface temperature, with CDR_LITE tracers or `offline_bulk_frc = .true.`, and salt, with `offline_read_ts = .true.`), and `rho` from start-up.
+Offline, temperature, salinity and density are not stepped: the output and restart files carry `temp` as read at start-up (the surface temperature that CDR_LITE tracers and `offline_bulk_frc = .true.` read each step is kept out of it), `salt` as read at start-up, or each step with `offline_read_ts = .true.` (then the output carries the saved salt), and `rho` from start-up. After a restart of an `offline_read_ts` run, `rho` comes from the restart file's salt.

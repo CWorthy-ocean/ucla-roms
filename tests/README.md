@@ -6,6 +6,8 @@ Each test compiles ROMS for one configuration, runs a few tens of time steps und
 
 Each variable's reference entry holds the hash and also the variable's min, max, mean and rms, rounded to 10 significant digits. The statistics are documentation: the comparison is on the hash alone. The reference files hold one line per variable, so the diff of a reference update shows each changed variable with its statistics.
 
+`test_offline.py` is the exception: it checks properties of offline runs (budgets, constancy, exact restarts) and records no hashes.
+
 ## Why results are reproducible in CI
 
 ROMS built at `-O0` is bitwise stable across GitHub runners. The inputs are not shipped: roms-tools generates them on the runner, and numpy, OpenBLAS and numba pick AVX-512 kernels when the VM exposes them (about one run in three), which changes the inputs at the last bit. The top-level `env:` block in `.github/workflows/containerized_ci.yml` pins all three to AVX2 paths. numpy's pin is the allow-list `NPY_ENABLE_CPU_FEATURES`, spelled with numpy's own dispatch-target names: numpy ignores a name it does not know with an ImportWarning that Python hides, and then dispatches as if the variable were unset (the group name `X86_V4` failed that way). `conftest.py` therefore fails the session when any target outside the allow-list is still enabled.

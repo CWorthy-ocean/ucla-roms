@@ -13,12 +13,18 @@ holding when later commits change the offline numerics at roundoff:
 - a uniform tracer stays uniform without surface freshwater flux (constancy);
 - with ``offline_bulk_frc`` the budget includes the rain and evaporation: ``colres_max``
   stays at roundoff only because the diagnosed free surface holds ``dt*(P - E)``;
-- a restart is exact: N steps equal N/2 steps plus a restart for the rest, bit for
-  bit in every history variable, with ``offline_reuse_physics`` at its default. The
-  restart step is not a multiple of 3, where a bug in reading the next step's
-  physics once showed.
+- a restart is exact, with and without ``offline_bulk_frc``: N steps equal N/2 steps
+  plus a restart for the rest, bit for bit in every history variable (``rho``
+  included), with ``offline_reuse_physics`` at its default. The restart step is not a
+  multiple of 3, where a bug in reading the next step's physics once showed. With
+  ``offline_bulk_frc`` the SST is read, and it must not reach ``temp`` in the output
+  or the restart file, or the restarted run's start-up density would differ;
+- temp and salt are not stepped: every history record holds their start-up values.
 
-The test uses ``offline_zeta_mode = 'carry'``, where the inventory is exact.
+The test uses ``offline_zeta_mode = 'carry'``, where the inventory is exact and the
+volume budget (``vol_resid``) closes. With ``offline_read_ts`` the saved salt is read
+into the output, so a restart of such a run takes ``rho`` from the restart file's salt
+(not tested here).
 """
 import re
 import subprocess
@@ -69,8 +75,10 @@ def offline_conf(tmp_path_factory) -> ROMSConfiguration:
 
 @pytest.fixture(scope="module")
 def tracer_inputs(input_dir, tmp_path_factory) -> Path:
-    """The initial and boundary files of the suite with two passive tracers added, partitioned 2x2."""
+    """The initial and boundary files of the suite with two passive tracers added, partitioned as the suite runs."""
     out = tmp_path_factory.mktemp("offline_inputs")
+    params = create_test_namelist_dict(input_dir)["PARAM_SETTINGS"]
+    layout = f"{params['np_xi']} {params['np_eta']}"
     for name in INPUTS:
         with xr.open_dataset(input_dir / name, decode_cf=False) as ds:
             ds = ds.load()
@@ -84,7 +92,7 @@ def tracer_inputs(input_dir, tmp_path_factory) -> Path:
             ds["passive_tracer1"] = (template.dims, _smooth(template, 1.0))
             ds["passive_tracer2"] = (template.dims, np.ones(template.shape, np.float32))
         ds.to_netcdf(out / name, format="NETCDF3_64BIT")
-        subprocess.run(f"partit 2 2 {name}", cwd=out, shell=True, check=True)
+        subprocess.run(f"partit {layout} {name}", cwd=out, shell=True, check=True)
     return out
 
 
@@ -112,10 +120,10 @@ def physics(offline_conf, input_dir, tmp_path_factory) -> Path:
     his = sorted(run_dir.glob("roms_his.*.0.nc"))
     assert len(his) == 1, "the online history must be one file"
     joined = join_output(run_dir, his[0].name[: -len(".0.nc")])
-    ds = xr.open_dataset(joined, decode_cf=False)
-    assert ds.sizes["time"] == ONLINE_NTIMES // PHYSICS_EVERY + 1
-    for var in ("zeta", "ubar", "vbar", "u", "v", "AKs", "temp"):
-        assert var in ds, f"the online history has no {var}"
+    with xr.open_dataset(joined, decode_cf=False) as ds:
+        assert ds.sizes["time"] == ONLINE_NTIMES // PHYSICS_EVERY + 1
+        for var in ("zeta", "ubar", "vbar", "u", "v", "AKs", "temp"):
+            assert var in ds, f"the online history has no {var}"
     return joined
 
 
@@ -145,15 +153,17 @@ def _number(text: str) -> float:
 
 
 def _budget(output: str) -> dict:
-    """The OFF-VOL and OFF-INV lines of a run's log: ``{"colres_max": [...], "rel": {tracer: [...]},
-    "pe_vol": [...]}``."""
+    """The OFF-VOL and OFF-INV lines of a run's log: ``{"colres_max": [...], "vol_resid": [...], "vol": [...],
+    "rel": {tracer: [...]}, "pe_vol": [...]}``."""
     num = r"([-+0-9.EeD]+)"
     colres = [_number(m) for m in re.findall(rf"OFF-VOL .*?colres_max=\s*{num}", output)]
+    vol_resid = [_number(m) for m in re.findall(rf"OFF-VOL .*?vol_resid=\s*{num}", output)]
+    vol = [_number(m) for m in re.findall(rf"OFF-VOL .*? vol=\s*{num}", output)]
     pe_vol = [_number(m) for m in re.findall(rf"OFF-VOL .*?pe_vol=\s*{num}", output)]
     rel: dict[str, list] = {}
     for name, value in re.findall(rf"OFF-INV .*? trc=(\S+) .*? rel=\s*{num}", output):
         rel.setdefault(name, []).append(_number(value))
-    return {"colres_max": colres, "rel": rel, "pe_vol": pe_vol}
+    return {"colres_max": colres, "vol_resid": vol_resid, "vol": vol, "rel": rel, "pe_vol": pe_vol}
 
 
 def _assert_budget_closes(output: str, bulk: bool):
@@ -161,6 +171,10 @@ def _assert_budget_closes(output: str, bulk: bool):
     # a line at every step: the budget cannot close by not being printed
     assert len(budget["colres_max"]) >= NTIMES, "OFF-VOL lines missing"
     assert max(budget["colres_max"]) <= TOL, f"OFF-VOL colres_max {max(budget['colres_max'])}"
+    # the domain volume closes against the boundary, river and P - E volume
+    assert len(budget["vol_resid"]) == len(budget["vol"]) == len(budget["colres_max"])
+    worst = max(abs(r) / v for r, v in zip(budget["vol_resid"], budget["vol"]))
+    assert worst <= TOL, f"OFF-VOL |vol_resid|/vol {worst}"
     assert sorted(budget["rel"]) == ["passive_tracer1", "passive_tracer2"]
     for name, values in budget["rel"].items():
         assert len(values) >= NTIMES, f"OFF-INV lines of {name} missing"
@@ -173,7 +187,7 @@ def _assert_budget_closes(output: str, bulk: bool):
 @pytest.fixture(scope="module")
 def offline_runs(offline_conf, input_dir, tracer_inputs, physics, tmp_path_factory) -> dict:
     """The full offline run (with its restart at step NHALF), the run restarted from that restart, and
-    the run with offline_bulk_frc: ``{name: {"dir": run directory, "log": its output}}``."""
+    the same pair with offline_bulk_frc: ``{name: {"dir": run directory, "log": its output}}``."""
     runs = {}
 
     def do(name, nml):
@@ -181,24 +195,23 @@ def offline_runs(offline_conf, input_dir, tracer_inputs, physics, tmp_path_facto
         log = offline_conf.run(nml, cwd=run_dir, capture_output=True)
         runs[name] = {"dir": run_dir, "log": log}
 
-    nml = _offline_namelist(input_dir, tracer_inputs, physics, bulk=False)
-    do("full", nml)
-    first_rst = sorted(runs["full"]["dir"].glob("roms_rst.*.0.nc"))[0]
-    nml = _offline_namelist(input_dir, tracer_inputs, physics, bulk=False)
-    nml["INITIAL_CONDITIONS"]["inifile"] = str(first_rst.parent / (first_rst.name[: -len(".0.nc")] + ".nc"))
-    nml["TIME_STEPPING"]["ntimes"] = NTIMES - NHALF
-    do("restarted", nml)
-    do("bulk", _offline_namelist(input_dir, tracer_inputs, physics, bulk=True))
+    for prefix, bulk in (("", False), ("bulk_", True)):
+        do(f"{prefix}full", _offline_namelist(input_dir, tracer_inputs, physics, bulk=bulk))
+        first_rst = sorted(runs[f"{prefix}full"]["dir"].glob("roms_rst.*.0.nc"))[0]
+        nml = _offline_namelist(input_dir, tracer_inputs, physics, bulk=bulk)
+        nml["INITIAL_CONDITIONS"]["inifile"] = str(first_rst.parent / (first_rst.name[: -len(".0.nc")] + ".nc"))
+        nml["TIME_STEPPING"]["ntimes"] = NTIMES - NHALF
+        do(f"{prefix}restarted", nml)
     return runs
 
 
 def _history(run_dir: Path) -> xr.Dataset:
     """The joined history files of a run (NHALF records each, to divide the restart period), as one dataset
     in time order."""
-    parts = [
-        xr.open_dataset(join_output(run_dir, p.name[: -len(".0.nc")]), decode_cf=False).load()
-        for p in sorted(run_dir.glob("roms_his.*.0.nc"))
-    ]
+    parts = []
+    for p in sorted(run_dir.glob("roms_his.*.0.nc")):
+        with xr.open_dataset(join_output(run_dir, p.name[: -len(".0.nc")]), decode_cf=False) as ds:
+            parts.append(ds.load())
     return xr.concat(parts, dim="time", data_vars="minimal", coords="minimal", compat="override")
 
 
@@ -210,13 +223,14 @@ def test_budget_closes(offline_runs):
 def test_budget_closes_with_rain_and_evaporation(offline_runs):
     """With offline_bulk_frc the diagnosed free surface includes dt*(P - E), so the volume
     budget (which counts it) still closes, and so does the tracer inventory."""
-    _assert_budget_closes(offline_runs["bulk"]["log"], bulk=True)
+    _assert_budget_closes(offline_runs["bulk_full"]["log"], bulk=True)
 
 
 def test_uniform_tracer_stays_uniform(offline_runs, input_dir):
     """A tracer that is 1 everywhere, with boundary values 1 and no freshwater flux, stays 1."""
     his = _history(offline_runs["full"]["dir"])
-    mask = xr.open_dataset(input_dir / "example_input_grid.nc")["mask_rho"].values > 0
+    with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
+        mask = grid["mask_rho"].values > 0
     tracer = his["passive_tracer2"].values
     assert tracer.shape[0] == NTIMES + 1
     wet = np.broadcast_to(mask, tracer.shape[:1] + (1,) + mask.shape)
@@ -227,12 +241,25 @@ def test_uniform_tracer_stays_uniform(offline_runs, input_dir):
     assert moved[wet[-1]].max() > 1e-4
 
 
-def test_restart_is_exact(offline_runs):
+def test_restart_read_time_rounds_apart(input_dir):
+    """The restart test can only tell the n+1 read time from the next step's n time if they differ as
+    doubles at the restart step, for the start time of this run. If the inputs change so that they no
+    longer do, change DT."""
+    with xr.open_dataset(input_dir / INPUTS[1], decode_cf=False) as ini:
+        start = float(np.ravel(ini["ocean_time"].values)[0])
+    sec2day = 1 / 86400
+    step_n1 = ((start + (NHALF - 1) * DT) * sec2day) + DT * sec2day   # tdays + dt*sec2day ('forward')
+    next_n = (start + NHALF * DT) * sec2day                           # what the next step computes at n
+    assert step_n1 != next_n, f"start time {start}: the read times agree, the restart test cannot see the bug"
+
+
+@pytest.mark.parametrize("prefix", ["", "bulk_"], ids=["no_bulk_frc", "bulk_frc"])
+def test_restart_is_exact(offline_runs, prefix):
     """N steps equal N/2 steps plus a restart for the rest, bit for bit, in every history variable that
     is model state (all but FIRST_RECORD_DIAGNOSTICS at the restart record), rho included: offline does
     not step temp and salt, so every record, and the restart, must carry their start-up values."""
-    full = _history(offline_runs["full"]["dir"])
-    restarted = _history(offline_runs["restarted"]["dir"])
+    full = _history(offline_runs[f"{prefix}full"]["dir"])
+    restarted = _history(offline_runs[f"{prefix}restarted"]["dir"])
     times_full = full["ocean_time"].values
     times_restarted = restarted["ocean_time"].values
     assert times_restarted[0] == NHALF * DT + times_full[0]
@@ -253,10 +280,12 @@ def test_restart_is_exact(offline_runs):
     assert differ == [], f"restart differs from the continuous run in {differ[:10]}"
 
 
-def test_temp_and_salt_keep_their_start_up_values(offline_runs):
-    """Offline steps neither temp nor salt, and this run reads neither: every history record holds the start-up
-    values (not, every other record, the untouched second time slot)."""
-    his = _history(offline_runs["full"]["dir"])
+@pytest.mark.parametrize("name", ["full", "bulk_full"])
+def test_temp_and_salt_keep_their_start_up_values(offline_runs, name):
+    """Offline steps neither temp nor salt, and these runs read no salt (and with offline_bulk_frc the SST
+    stays out of temp): every history record holds the start-up values (not, every other record, the untouched
+    second time slot, or the read SST)."""
+    his = _history(offline_runs[name]["dir"])
     for v in ("temp", "salt"):
         first = his[v].values[0]
         assert np.abs(first).max() > 0

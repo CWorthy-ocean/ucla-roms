@@ -194,13 +194,12 @@ module offline_step_mod
   ! the uniform-tracer constancy test, which must hold to roundoff, needs that;
   ! only the wind is read, and only with CDR-LiTE tracers.
   !
-  ! The column budget (*) therefore carries the freshwater flux,
-  !
-  ! with the swflx of n+1/2 that the corrector's omega uses (set by
-  ! offline_set_bulk just before offline_zeta_new), so omega's thickness change
-  ! and the layer thicknesses agree to roundoff.  Without it every layer below
-  ! the top would gain about dt*(P-E)/H per step.  The OFF-VOL budget includes
-  ! the term: colres_max and vol_resid are at roundoff, and pe_vol is the
+  ! The column budget (*) therefore carries the freshwater flux, with the swflx
+  ! of n+1/2 that the corrector's omega uses (set by offline_set_bulk just
+  ! before offline_zeta_new), so omega's thickness change and the layer
+  ! thicknesses agree to roundoff.  Without it every layer below the top would
+  ! gain about dt*(P-E)/H per step.  The OFF-VOL budget includes the term:
+  ! colres_max is at roundoff in 'diagnose' and 'carry', and pe_vol is the
   ! cumulative volume of P - E (m3, positive for rain) since the start.  With
   ! offline_bulk_frc = .false. swflx = 0 and nothing changes.  'read' takes the
   ! saved surface, which already holds P - E.
@@ -261,9 +260,15 @@ module offline_step_mod
   ! DIAGNOSTICS (offline_diagnostics)
   ! ---------------------------------
   ! Every ninfo steps (and at the last step) rank 0 prints
-  !   OFF-VOL  the column-volume-budget residual, the total domain volume and
-  !            its closure against the net volume inflow, and the difference
-  !            between the diagnosed and the saved free surface;
+  !   OFF-VOL  the column-volume-budget residual colres_max (including P - E), the
+  !            total domain volume vol and its closure vol_resid against the net
+  !            volume inflow (boundaries, rivers) and the P - E volume, the
+  !            difference between the diagnosed and the saved free surface
+  !            (zeta_dmax, zeta_drms), and the cumulative P - E volume pe_vol.
+  !            colres_max is at roundoff in 'diagnose' and 'carry'; vol_resid
+  !            only in 'carry': in 'diagnose' the reset to the saved surface
+  !            each step leaks volume by design, and in 'read' it measures how
+  !            far the saved surface is from the transports and P - E;
   !   OFF-INV  one line per tracer: domain inventory sum(t*Hz/(pm*pn)), the
   !            cumulative surface flux (stflx), the CDR gas-exchange part of it,
   !            the cumulative advective inflow through open boundaries and
@@ -611,9 +616,9 @@ contains
 
     ! Impose the column budget (*): advance the free surface with the divergence
     ! of the half-step barotropic flux and the freshwater flux P - E, and store
-    ! it in zeta(:,:,knp1).  The
-    ! surface it starts from is zeta(:,:,kn): the saved one ('diagnose'), or the
-    ! one carried from the previous step ('carry'; see the module header).
+    ! it in zeta(:,:,knp1).  The surface it starts from is zeta(:,:,kn): the
+    ! saved one ('diagnose'), or the one carried from the previous step ('carry';
+    ! see the module header).
     !
     ! The half-step flux is the trapezoidal mean of the two read levels, which is
     ! the flux the corrector (step3d_t) uses -- so this is the update that makes
