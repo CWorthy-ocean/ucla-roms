@@ -1,7 +1,8 @@
 ! MARBL settings file in mks units (lengths in m), because ucla-roms starts
 ! MARBL with unit_system_opt='mks' and MARBL uses the values in this file as
-! given, with no unit conversion. ROMS stops if parm_POC_diss is over 2000 m,
-! which means a file in cgs units (the generator's default).
+! given, with no unit conversion. ROMS stops if a particle length setting is
+! far above its mks value, which means a file in cgs units (the generator's
+! default).
 ! Generated from MARBL 0.45.0 with
 !   python $MARBL_ROOT/MARBL_tools/MARBL_generate_settings_file.py -u mks
 ! which reads $MARBL_ROOT/defaults/json/settings_latest.json (made by
