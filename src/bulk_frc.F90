@@ -59,6 +59,7 @@ module bulk_frc
 
   public init_arrays_bulk_frc
   public set_bulk_frc
+  public set_wind_frc
   public read_nml_surf_frc
 contains
 
@@ -187,6 +188,32 @@ contains
     endif
 
   end subroutine init_arrays_bulk_frc  !]
+! ----------------------------------------------------------------------
+  subroutine set_wind_frc ![
+    ! The 10 m wind only (uwnd, vwnd), for the gas-transfer velocity of the
+    ! CDR-LiTE tracers. The offline driver does not call set_bulk_frc, which
+    ! reads every atmospheric field and runs the bulk-flux iteration, none of
+    ! which a tracer-only run needs. nc_uwnd and nc_vwnd are allocated only
+    ! when bulk_frc_on (init_arrays_bulk_frc), so the caller must have bulk
+    ! forcing: the offline settings stop a run that would call this without it.
+    use surf_flux, only: uwnd, vwnd
+
+    implicit none
+
+#ifdef PARALLEL_IO
+    pio_file_is_open = 0
+    pio_gtype = '2Drr'
+#endif
+    call set_frc_data(nc_uwnd,uwnd,'r')
+    call set_frc_data(nc_vwnd,vwnd,'r')
+    call error_log%abort_check()
+#ifdef PARALLEL_IO
+    if (pio_file_is_open == 1) then
+      call PIO_closefile(pio_FileDesc)
+    endif
+    pio_file_is_open = 0
+#endif
+  end subroutine set_wind_frc  !]
 ! ----------------------------------------------------------------------
   subroutine set_bulk_frc(istr,iend,jstr,jend) ![
 

@@ -79,6 +79,10 @@ module roms_read_write
     logical                           :: ungridded = .false.
     character(len=max_name_size)       :: ungridded_forcing_file=''
     logical                           :: time_interpolation = .true.
+    ! If true, the time variable is converted to days from its 'units'
+    ! attribute (see time_scale_to_days). For files that do not carry the ROMS
+    ! forcing convention of days, e.g. saved history files (ocean_time in seconds).
+    logical                           :: convert_time_units = .false.
     ! If true and the variable is absent from all forcing files, leave
     ! the field at zero instead of aborting (used for optional tracers).
     ! Honoured by set_frc_data_1d/2d/surf; ncforce3d has no equivalent.
@@ -101,6 +105,7 @@ module roms_read_write
     logical                           :: ungridded = .false.
     character(len=max_name_size)       :: ungridded_forcing_file=''
     logical                           :: time_interpolation = .true.
+    logical                           :: convert_time_units = .false.  ! see ncforce
   end type ncforce3d
 
   integer(kind=4), target :: test_var
@@ -231,6 +236,8 @@ module roms_read_write
     character(len=nf90_max_name)        :: tname = ''
     logical                             :: cyclic = .false.  ! has a cycle_length attribute
     real(kind=8)                        :: cycle_length = -1._8
+    logical                             :: in_days = .false. ! t and cycle_length were converted to days (the cache key
+                                                             ! is tname and in_days, so a request never gets the other)
     real(kind=8), allocatable           :: t(:)              ! all values of tname
   end type frc_time_axis
   type frc_file_meta
@@ -296,6 +303,7 @@ module roms_read_write
   public :: set_frc_data
   public :: init_output_indices
   public :: find_new_record
+  public :: time_scale_to_days
   public :: close_frc_read_files
   public :: get_frc_dim_len
   public :: nc_check_units
@@ -1113,7 +1121,7 @@ contains
     endif
   end subroutine set_frc_data_2d  !]
 ! ----------------------------------------------------------------------
-  subroutine set_frc_data_3d(nc,var3d,obry)  ![
+  subroutine set_frc_data_3d(nc,var3d,obry,gtype,klev)  ![
     implicit none
     character(len=15) :: sr_name = "set_frc_data_3d"
 ! input/outputs
@@ -1121,12 +1129,15 @@ contains
     type(ncforce3d),      intent(inout) :: nc    ! derived type containing all neccesary supporting data
     real(kind=8),dimension(:,:,:),intent(out)   :: var3d ! time interpolated forcing data
     integer(kind=4),optional,   intent(in)    :: obry  ! bry=1, suppress terminal info, bry=2 display boundary
+    character(len=1),optional,  intent(in)    :: gtype ! horizontal grid of the field: 'r' (default), 'u' or 'v'
+    integer(kind=4),optional,   intent(in)    :: klev  ! only level klev of the record, returned in var3d(:,:,1)
 
     ! local
     real(kind=8)    :: cff1,cff2  ! for time interpolations
     real(kind=8)    :: modtime    ! model time
     real(kind=8)    :: dummy_modtime=0  ! a dummy variable that does nothing
     integer(kind=4) :: bry
+    character(len=1) :: gt
 
     integer(kind=4)           :: it1,it2
     logical :: first_fill     ! filling both slots for the first time (see frc_restart_exact)
@@ -1137,6 +1148,9 @@ contains
     else
       bry = 0
     endif
+
+    gt = 'r'
+    if (present(gtype)) gt = gtype
 
     if (frc_time == 'current') then
       modtime = tdays
@@ -1153,13 +1167,13 @@ contains
 
       first_fill = (nc%ifile == 0)
       if (first_fill) then      ! the first time, we need to fill both slots
-        call fill_frc_slice_aux3d(nc,modtime,it1,bry,first_fill=first_fill)
+        call fill_frc_slice_aux3d(nc,modtime,it1,bry,gtype=gt,first_fill=first_fill)
       else ! cycle it1,it2 between 1 and 2
         it1 = mod(it1,2) + 1
         it2 = mod(it2,2) + 1
       endif
 
-      call fill_frc_slice_aux3d(nc,modtime,it2,bry,first_fill=first_fill)
+      call fill_frc_slice_aux3d(nc,modtime,it2,bry,gtype=gt,first_fill=first_fill)
 
       ! If (new irec) is greater than (old irec-1), this means we skipped one or more
       ! forcing entries. Then we need to also do fill_frc_slice for it1,
@@ -1173,7 +1187,7 @@ contains
           nc%irec = ifile_max_recs(nc%ifile) + nc%irec - 2
         endif
 
-        call fill_frc_slice_aux3d(nc,dummy_modtime,it1,bry)
+        call fill_frc_slice_aux3d(nc,dummy_modtime,it1,bry,gtype=gt)
 
       endif
     endif
@@ -1185,7 +1199,11 @@ contains
       vtimes  = nc%times
       cff1=( vtimes(it2)-modtime )/( vtimes(it2)-vtimes(it1) )
       cff2=( modtime-vtimes(it1) )/( vtimes(it2)-vtimes(it1) )
-      var3d = cff1*nc%vdata(:,:,:,it1) + cff2*nc%vdata(:,:,:,it2)
+      if (present(klev)) then
+        var3d(:,:,1) = cff1*nc%vdata(:,:,klev,it1) + cff2*nc%vdata(:,:,klev,it2)
+      else
+        var3d = cff1*nc%vdata(:,:,:,it1) + cff2*nc%vdata(:,:,:,it2)
+      endif
 
       if (vtimes(it1)>modtime+dt.or.vtimes(it2)<modtime-dt) then
         write(error_info,*) 'set_frc_data :: ', nc%vname,frcfiles(nc%ifile),&
@@ -1196,7 +1214,11 @@ contains
         &info=error_info)
       endif
     else
-      var3d = nc%vdata(:,:,:,it1)
+      if (present(klev)) then
+        var3d(:,:,1) = nc%vdata(:,:,klev,it1)
+      else
+        var3d = nc%vdata(:,:,:,it1)
+      endif
     endif
   end subroutine set_frc_data_3d  !]
 ! ----------------------------------------------------------------------
@@ -1302,7 +1324,7 @@ contains
   end subroutine set_frc_data_surf  !]
 ! ----------------------------------------------------------------------
   subroutine find_new_record(vname,tname,time,ifile,irec,vtime,ungridded_filename,allow_missing,var_absent,first_fill,&
-  &hint) ![
+  &hint,convert_units) ![
     ! Finds the index for the filename and record number of the first record
     ! with a time that is larger than the model time. It will stores
     ! the corresponding time of the record in vtime.
@@ -1326,11 +1348,13 @@ contains
     logical, optional             ,intent(out)  :: var_absent    ! .true. if var was not in any file
     logical, optional             ,intent(in)   :: first_fill    ! set_frc_data is filling both slots for the first time
     character(len=*), optional    ,intent(in)   :: hint          ! appended to the error if the var is in no file
+    logical, optional             ,intent(in)   :: convert_units ! record times in days, from the 'units' of tname
     real(kind=8)    :: time_old
     logical :: found_var                ! is variable in file
     logical :: found_rec                ! is correct record found of var
     logical :: found_var_ever           ! if variable was found in any previous files
     logical :: allow_miss
+    logical :: to_days                  ! convert_units
     integer(kind=4) :: nfiles                   ! number of files to search
     integer(kind=4) :: irec_old, ifile_old
     integer(kind=4) :: max_recs                 ! total variable records in file
@@ -1344,6 +1368,8 @@ contains
     allow_miss = .false.
     if (present(allow_missing)) allow_miss = allow_missing
     if (present(var_absent)) var_absent = .false.
+    to_days = .false.
+    if (present(convert_units)) to_days = convert_units
     exact_rst = .false.
     if (present(first_fill)) then
       if (first_fill) exact_rst = frc_restart_exact
@@ -1385,7 +1411,7 @@ contains
         found_var      = .true.
         found_var_ever = .true.
 
-        itax = frc_time_axis_index(islot, tname)                   ! time values and cycle_length, read once
+        itax = frc_time_axis_index(islot, tname, to_days)          ! time values and cycle_length, read once
         ! Check if the time has a cycle length
         if (frc_meta(islot)%tax(itax)%cyclic) then
           cycle_length = frc_meta(islot)%tax(itax)%cycle_length
@@ -1618,23 +1644,29 @@ contains
 
   end function frc_file_has_var !]
 ! ----------------------------------------------------------------------
-  function frc_time_axis_index(islot, tname) result(itax) ![
+  function frc_time_axis_index(islot, tname, to_days) result(itax) ![
     ! Index into frc_meta(islot)%tax of the time variable tname: on the first
     ! call for this file and tname, read all its values and its cycle_length
     ! attribute. Errors are raised as the element-wise search raised them; the
     ! entry then has no records, and the run aborts at the next abort_check.
+    ! With to_days the entry holds the times (and cycle_length) in days, from the
+    ! variable's 'units' attribute; it is a separate entry from the unconverted
+    ! one of the same tname, so the two kinds of request never share values.
     implicit none
     character(len=19) :: sr_name = "frc_time_axis_index"
     integer(kind=4), intent(in)  :: islot
     character(len=*), intent(in) :: tname
+    logical,          intent(in) :: to_days
     integer(kind=4) :: itax
     type(frc_time_axis), allocatable :: grown(:)
     integer(kind=4) :: ncid, tid, ierr, nrec, n, read_size
     integer(kind=4), dimension(1) :: dimids
+    real(kind=8) :: tscale
 
     n = size(frc_meta(islot)%tax)
     do itax = 1, n
-      if (trim(frc_meta(islot)%tax(itax)%tname) == trim(tname)) return
+      if (trim(frc_meta(islot)%tax(itax)%tname) == trim(tname) .and.&
+      &   (frc_meta(islot)%tax(itax)%in_days .eqv. to_days)) return
     enddo
 
     allocate(grown(n+1))
@@ -1642,6 +1674,7 @@ contains
     call move_alloc(grown, frc_meta(islot)%tax)
     itax = n + 1
     frc_meta(islot)%tax(itax)%tname = tname
+    frc_meta(islot)%tax(itax)%in_days = to_days
 
     read_size = frc_meta_read_size                   ! chunksize is intent(inout): pass a copy
     ierr = nf90_open(frc_meta(islot)%fname, nf90_nowrite, ncid, chunksize=read_size)
@@ -1685,9 +1718,57 @@ contains
       &context=module_name//"/"//sr_name,&
       &info="error reading "//trim(tname)//" from "//trim(frc_meta(islot)%fname))
     end if
+    if (to_days) then
+      tscale = time_scale_to_days(ncid, tid, tname, frc_meta(islot)%fname)
+      frc_meta(islot)%tax(itax)%t = frc_meta(islot)%tax(itax)%t*tscale
+      if (frc_meta(islot)%tax(itax)%cyclic)&
+      &frc_meta(islot)%tax(itax)%cycle_length = frc_meta(islot)%tax(itax)%cycle_length*tscale
+    endif
     ierr = nf90_close(ncid)
 
   end function frc_time_axis_index !]
+! ----------------------------------------------------------------------
+  function time_scale_to_days(ncid, tid, tname, fname) result(scale) ![
+    ! Factor that takes the values of time variable tid (name tname) of the open
+    ! file ncid to days, from its 'units' attribute: 'seconds since ...' ->
+    ! 1/86400, 'hours since ...' -> 1/24, 'days since ...' -> 1. ROMS forcing
+    ! times are in days, saved ROMS output carries ocean_time in seconds. A
+    ! missing or other units attribute is an error (fname, if given, names the
+    ! file in it).
+    implicit none
+    character(len=18) :: sr_name = "time_scale_to_days"
+    integer(kind=4), intent(in)           :: ncid, tid
+    character(len=*), intent(in)          :: tname
+    character(len=*), intent(in), optional :: fname
+    real(kind=8) :: scale
+    integer(kind=4) :: ierr
+    character(len=128) :: units
+
+    scale = 1._8
+    units = ''
+    ierr = nf90_get_att(ncid, tid, 'units', units)
+    if (ierr == nf90_noerr) then
+      units = adjustl(units)
+      if (units(1:6) == 'second') then
+        scale = 1._8/86400._8
+        return
+      elseif (units(1:4) == 'hour') then
+        scale = 1._8/24._8
+        return
+      elseif (units(1:3) == 'day') then
+        return
+      endif
+      write(error_info,*) 'time variable ', trim(tname), ' has units "', trim(units),&
+      &'": expected seconds, hours or days since ...'
+    else
+      write(error_info,*) 'time variable ', trim(tname), ' has no units attribute'
+    endif
+    if (present(fname)) error_info = trim(error_info)//' in file '//trim(fname)
+    call error_log%raise_from_rank(&
+    &context=module_name//"/"//sr_name,&
+    &info=error_info)
+
+  end function time_scale_to_days !]
 ! ----------------------------------------------------------------------
   function frc_read_ncid(fname) result(ncid) ![
     ! netCDF id of fname, opened read-only and kept open across records (see
@@ -1837,7 +1918,7 @@ contains
         call find_new_record(vname,tname,modtime,ifile,irec,&
         &nc%times(it), nc%ungridded_forcing_file,&
         &allow_missing=nc%allow_missing, var_absent=var_absent, first_fill=first_fill,&
-        &hint=nc%missing_hint)
+        &hint=nc%missing_hint, convert_units=nc%convert_time_units)
 
         if (.not. var_absent) then
           ncid = frc_read_ncid(nc%ungridded_forcing_file)
@@ -1872,7 +1953,7 @@ contains
         call find_new_record(vname,tname,modtime,ifile,irec,&
         &nc%times(it),&
         &allow_missing=nc%allow_missing, var_absent=var_absent, first_fill=first_fill,&
-        &hint=nc%missing_hint)
+        &hint=nc%missing_hint, convert_units=nc%convert_time_units)
       endif
       call MPI_Bcast(var_absent,1,MPI_LOGICAL,0,ocean_grid_comm,ierr)
       if (var_absent) then
@@ -1889,7 +1970,7 @@ contains
       call find_new_record(vname,tname,modtime,ifile,irec,&
       &nc%times(it),&
       &allow_missing=nc%allow_missing, var_absent=var_absent, first_fill=first_fill,&
-      &hint=nc%missing_hint)
+      &hint=nc%missing_hint, convert_units=nc%convert_time_units)
       if (var_absent) then
         call mark_ncforce_missing(nc, bry)
         return
@@ -2085,7 +2166,7 @@ contains
 
   end function get_frc_dim_len !]
 ! ----------------------------------------------------------------------
-  subroutine fill_frc_slice_aux3d(nc,modtime,it,bry,first_fill) ![
+  subroutine fill_frc_slice_aux3d(nc,modtime,it,bry,first_fill,gtype) ![
     ! Fill a time slice of forcing data, not surface forcing
 
     use param, only: ocean_grid_comm
@@ -2099,8 +2180,10 @@ contains
     integer(kind=4)            ,intent(in)    :: it      ! index (1 or 2) of the forcing data
     integer(kind=4)            ,intent(in)    :: bry     ! suppress terminal output of boundary
     logical, optional          ,intent(in)    :: first_fill ! passed on to find_new_record
+    character(len=1), optional ,intent(in)    :: gtype   ! 'r' (default), 'u' or 'v': horizontal grid of the field
     ! local
     integer(kind=4) :: ierr,ncid
+    character(len=1) :: gt
 
     character(len=64)  :: vname  ! name of variable in input file
     character(len=64)  :: tname  ! time variable name for variable
@@ -2113,6 +2196,8 @@ contains
     ifile = nc%ifile
     vname = nc%vname
     tname = nc%tname
+    gt = 'r'
+    if (present(gtype)) gt = gtype
 
     if (nc%ungridded) then
       pio_gtype = '----'  ! ungridded data is read serially on rank 0 only;
@@ -2120,7 +2205,8 @@ contains
                           ! into a rank-0-only PIO collective (deadlock)
       if (mynode == 0) then
         call find_new_record(vname,tname,modtime,ifile,irec,&
-        &nc%times(it), nc%ungridded_forcing_file, first_fill=first_fill)
+        &nc%times(it), nc%ungridded_forcing_file, first_fill=first_fill,&
+        &convert_units=nc%convert_time_units)
         ncid = frc_read_ncid(nc%ungridded_forcing_file)
         call ncread(ncid,vname,nc%vdata(:,:,:,it),(/1,1,1,irec/))
       endif
@@ -2140,7 +2226,7 @@ contains
 #ifdef PARALLEL_IO
       if (mynode == 0) then
         call find_new_record(vname,tname,modtime,ifile,irec,&
-        &nc%times(it), first_fill=first_fill)
+        &nc%times(it), first_fill=first_fill, convert_units=nc%convert_time_units)
       endif
       call MPI_Bcast(irec,1,MPI_INTEGER,0,ocean_grid_comm,ierr)
       call MPI_Bcast(irec_stride,1,MPI_INTEGER,0,ocean_grid_comm,ierr)
@@ -2150,7 +2236,7 @@ contains
       call MPI_Bcast(nc%times(it),1,MPI_DOUBLE_PRECISION,0,ocean_grid_comm,ierr)
 #else
       call find_new_record(vname,tname,modtime,ifile,irec,&
-      &nc%times(it), first_fill=first_fill)
+      &nc%times(it), first_fill=first_fill, convert_units=nc%convert_time_units)
 #endif
 
       call abort_if_no_frc_record(ifile,irec,vname,sr_name,check_file=.true.)
@@ -2180,7 +2266,22 @@ contains
 #endif
       ! x0:x1,y0:y1 is the range the PIO decompositions read (as for the 2D
       ! gridded reads below); without PARALLEL_IO it equals i0:i1,j0:j1.
-      call ncread(ncid,vname,nc%vdata(x0:x1,y0:y1,:,it),(/1,1,1,irec/))
+      ! A u- or v-grid field has one point fewer in xi or eta: read it with the
+      ! staggered range, as fill_frc_slice_surf does for 2D. The caller sets
+      ! pio_gtype; for 'u' and 'v' it is set here to the matching decomposition.
+      if (gt=='u') then
+#ifdef PARALLEL_IO
+        pio_gtype = '3Dur'
+#endif
+        call ncread(ncid,vname,nc%vdata(x_:x1,y0:y1,:,it),(/1,1,1,irec/))
+      elseif (gt=='v') then
+#ifdef PARALLEL_IO
+        pio_gtype = '3Dvr'
+#endif
+        call ncread(ncid,vname,nc%vdata(x0:x1,y_:y1,:,it),(/1,1,1,irec/))
+      else
+        call ncread(ncid,vname,nc%vdata(x0:x1,y0:y1,:,it),(/1,1,1,irec/))
+      endif
 #ifdef PARALLEL_IO
       ! The serial (pio_gtype=='----') branch above opened its own ncid; close it.
       if (pio_gtype == '----') then
@@ -2265,7 +2366,7 @@ contains
       call find_new_record(vname,tname,modtime,ifile,irec,&
       &nc%times(it),&
       &allow_missing=nc%allow_missing, var_absent=var_absent, first_fill=first_fill,&
-      &hint=nc%missing_hint)
+      &hint=nc%missing_hint, convert_units=nc%convert_time_units)
     endif
     call MPI_Bcast(var_absent,1,MPI_LOGICAL,0,ocean_grid_comm,ierr)
     if (var_absent) then
@@ -2282,7 +2383,7 @@ contains
     call find_new_record(vname,tname,modtime,ifile,irec,&
     &nc%times(it),&
     &allow_missing=nc%allow_missing, var_absent=var_absent, first_fill=first_fill,&
-    &hint=nc%missing_hint)
+    &hint=nc%missing_hint, convert_units=nc%convert_time_units)
     if (var_absent) then
       call mark_ncforce_missing(nc, 0)
       return
