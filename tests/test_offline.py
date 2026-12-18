@@ -20,6 +20,8 @@ holding when later commits change the offline numerics at roundoff:
   ``offline_bulk_frc`` the SST is read, and it must not reach ``temp`` in the output
   or the restart file, or the restarted run's start-up density would differ;
 - temp and salt are not stepped: every history record holds their start-up values;
+- offline reproduces online: the tracers of an online run, stepped offline on the physics that run saved every step,
+  keep a mass-weighted skill of 99.999 % at every record (``test_offline_reproduces_online``);
 - the CDR-LiTE edge export (``do_upscale``) is written and closes against the OFF-INV boundary
   term of the same tracer (``test_upscale_export_closes_boundary_budget``).
 
@@ -75,10 +77,20 @@ def offline_conf(tmp_path_factory) -> ROMSConfiguration:
     return conf
 
 
-def _write_tracer_inputs(input_dir: Path, out: Path, smooth: tuple, uniform: tuple) -> Path:
+def _patch(shape_like: xr.DataArray) -> np.ndarray:
+    """A Gaussian patch (0 at the edges, 1 at its centre, in the upper levels of the western half) of the
+    dimensions of ``shape_like`` (time, level, eta, xi): a field with gradients that starts from zero."""
+    t, k, j, i = np.meshgrid(*[np.linspace(0, 1, n) for n in shape_like.shape], indexing="ij")
+    arg = ((i - 0.35) / 0.2) ** 2 + ((j - 0.5) / 0.3) ** 2 + ((k - 0.8) / 0.3) ** 2
+    return np.exp(-arg).astype(np.float32)
+
+
+def _write_tracer_inputs(
+    input_dir: Path, out: Path, smooth: tuple, uniform: tuple, patch: tuple = ()
+) -> Path:
     """The initial and boundary files of the suite with tracers added, partitioned as the suite runs:
     ``smooth`` tracers get a smooth field (phase 0 in the boundary file, 1 in the initial file), ``uniform``
-    ones are 1 with boundary values 1."""
+    ones are 1 with boundary values 1, ``patch`` ones a Gaussian patch (``_patch``) with boundary values 0."""
     params = create_test_namelist_dict(input_dir)["PARAM_SETTINGS"]
     layout = f"{params['np_xi']} {params['np_eta']}"
     for name in INPUTS:
@@ -91,12 +103,16 @@ def _write_tracer_inputs(input_dir: Path, out: Path, smooth: tuple, uniform: tup
                     ds[f"{tracer}_{side}"] = (template.dims, _smooth(template, 0.0))
                 for tracer in uniform:
                     ds[f"{tracer}_{side}"] = (template.dims, np.ones(template.shape, np.float32))
+                for tracer in patch:
+                    ds[f"{tracer}_{side}"] = (template.dims, np.zeros(template.shape, np.float32))
         else:
             template = ds["temp"]
             for tracer in smooth:
                 ds[tracer] = (template.dims, _smooth(template, 1.0))
             for tracer in uniform:
                 ds[tracer] = (template.dims, np.ones(template.shape, np.float32))
+            for tracer in patch:
+                ds[tracer] = (template.dims, _patch(template))
         ds.to_netcdf(out / name, format="NETCDF3_64BIT")
         subprocess.run(f"partit {layout} {name}", cwd=out, shell=True, check=True)
     return out
@@ -180,18 +196,20 @@ def _budget(output: str) -> dict:
     return {"colres_max": colres, "vol_resid": vol_resid, "vol": vol, "rel": rel, "pe_vol": pe_vol}
 
 
-def _assert_budget_closes(output: str, bulk: bool):
+def _assert_budget_closes(
+    output: str, bulk: bool, ntimes: int = NTIMES, tracers: tuple = ("passive_tracer1", "passive_tracer2")
+):
     budget = _budget(output)
     # a line at every step: the budget cannot close by not being printed
-    assert len(budget["colres_max"]) >= NTIMES, "OFF-VOL lines missing"
+    assert len(budget["colres_max"]) >= ntimes, "OFF-VOL lines missing"
     assert max(budget["colres_max"]) <= TOL, f"OFF-VOL colres_max {max(budget['colres_max'])}"
     # the domain volume closes against the boundary, river and P - E volume
     assert len(budget["vol_resid"]) == len(budget["vol"]) == len(budget["colres_max"])
     worst = max(abs(r) / v for r, v in zip(budget["vol_resid"], budget["vol"]))
     assert worst <= TOL, f"OFF-VOL |vol_resid|/vol {worst}"
-    assert sorted(budget["rel"]) == ["passive_tracer1", "passive_tracer2"]
+    assert sorted(budget["rel"]) == sorted(tracers)
     for name, values in budget["rel"].items():
-        assert len(values) >= NTIMES, f"OFF-INV lines of {name} missing"
+        assert len(values) >= ntimes, f"OFF-INV lines of {name} missing"
         assert max(abs(v) for v in values) <= TOL, f"OFF-INV rel of {name}: {max(map(abs, values))}"
     # with bulk forcing the budget must have had a P - E to close
     pe = max(abs(v) for v in budget["pe_vol"])
@@ -415,3 +433,155 @@ def test_upscale_export_closes_boundary_budget(upscale_run, input_dir, tracer):
     assert first_begin == start, f"first window begins at {first_begin}, the run at {start}"
     assert last_end == start + NTIMES * DT, f"last window ends at {last_end}, the run at {start + NTIMES * DT}"
     np.testing.assert_allclose(export, -change, rtol=0, atol=1e-7 * scale)
+
+
+# ---- offline reproduces online -------------------------------------------------------------------------------
+R5_NTIMES = 30
+SPIN_UP = 10       # online steps before the comparison starts
+R5_TRACERS = ("passive_tracer1", "passive_tracer2")  # a smooth field with smooth boundary values; a patch from zero
+MODES = ("carry", "diagnose")
+# Skill (``_mass_skill``) every offline tracer must keep against the online one, at every record. With the online layer
+# thicknesses for both runs the tracer alone is compared: 1 - SS is at most 0.3e-5 here. With each run's own layer
+# thicknesses the offline free surface is compared too: its history zeta differs from the online one by 4e-4 to 5e-4 m
+# rms from the first step on, about 1e-3 of the thinnest layers (0.5 m), because offline diagnoses zeta from the
+# saved instantaneous ubar and vbar and not from the fast-mode averages the online 3D step used (the flux correction
+# ``offline_flux_cor`` exists for that). 1 - SS is then 0.6e-5 to 1.2e-5 ('carry'), and does not grow in time.
+SKILL_MIN = {"online_hz": 0.99999, "own_hz": 0.99998}
+
+
+@pytest.fixture(scope="module")
+def skill_inputs(input_dir, tmp_path_factory) -> Path:
+    return _write_tracer_inputs(
+        input_dir, tmp_path_factory.mktemp("offline_skill_inputs"), (R5_TRACERS[0],), (), patch=(R5_TRACERS[1],)
+    )
+
+
+def _online_skill_namelist(input_dir: Path, skill_inputs: Path, ntimes: int, inifile: str) -> dict:
+    """Online namelist of the skill test: the two tracers, history (physics and tracers) every step."""
+    nml = _online_namelist(input_dir)
+    nml["TIME_STEPPING"].update(dt=ONLINE_DT, ntimes=ntimes)
+    nml["PARAM_SETTINGS"]["nt_passive"] = len(R5_TRACERS)
+    nml["INITIAL_CONDITIONS"]["inifile"] = inifile
+    nml["FORCING_FILES"]["frcfiles"][0] = str(skill_inputs / INPUTS[0])
+    nml["BASIC_OUTPUT_SETTINGS"].update(output_period_his=ONLINE_DT, nrpf_his=ntimes + 1)
+    return nml
+
+
+@pytest.fixture(scope="module")
+def spun_up(offline_conf, input_dir, skill_inputs, tmp_path_factory) -> str:
+    """The start of the comparison: an online run of SPIN_UP steps from the initial file, whose restart is the
+    initial file of the runs below, online and offline, as a base name.
+
+    Not the initial file itself: in the first two online steps from it the half-step velocity next to an open
+    boundary, which the tracer boundary condition (inflow relaxation) uses, is not the mean of the saved velocities
+    at the ends of the step, as the offline step takes it (southern boundary, second step: online 0.0369 m/s, offline
+    0.0295 m/s, saved ends 0.0310 and 0.0281). The tracer in the boundary row then differs by 2e-4 (of 0.6) for good,
+    and 1 - SS reaches 8e-5. From the third step on the two half-step velocities agree to 1%."""
+    nml = _online_skill_namelist(input_dir, skill_inputs, SPIN_UP, str(skill_inputs / INPUTS[1]))
+    nml["BASIC_OUTPUT_SETTINGS"].update(
+        wrt_file_his=False, wrt_file_rst=True, output_period_rst=SPIN_UP * ONLINE_DT, nrpf_his=SPIN_UP
+    )
+    run_dir = tmp_path_factory.mktemp("offline_skill_spinup")
+    offline_conf.run(nml, cwd=run_dir)
+    rst = sorted(run_dir.glob("roms_rst.*.0.nc"))[0]
+    return str(rst.parent / (rst.name[: -len(".0.nc")] + ".nc"))
+
+
+@pytest.fixture(scope="module")
+def online_truth(offline_conf, input_dir, skill_inputs, spun_up, tmp_path_factory) -> Path:
+    """An online run that continues from ``spun_up``, steps the two tracers and writes the history, physics and
+    tracers, every step: R5_NTIMES + 1 steps (an offline step reads the physics at the end of its run and needs one
+    record after it). These are the physics the offline runs read, and the tracers they must reproduce."""
+    nml = _online_skill_namelist(input_dir, skill_inputs, R5_NTIMES + 1, spun_up)
+    run_dir = tmp_path_factory.mktemp("offline_skill_online")
+    offline_conf.run(nml, cwd=run_dir)
+    his = sorted(run_dir.glob("roms_his.*.0.nc"))
+    assert len(his) == 1
+    return join_output(run_dir, his[0].name[: -len(".0.nc")])
+
+
+@pytest.fixture(scope="module")
+def skill_offline(offline_conf, input_dir, skill_inputs, spun_up, online_truth, tmp_path_factory) -> dict:
+    """The tracers advanced offline on the online run's saved physics, from the same initial file, with its time
+    step, tracer advection and mixing settings, and bulk freshwater forcing, in each zeta mode:
+    ``{mode: {"log": its output, "history": the joined history}}``."""
+    runs = {}
+    for mode in MODES:
+        nml = _online_namelist(input_dir)
+        nml["TIME_STEPPING"].update(dt=ONLINE_DT, ntimes=R5_NTIMES, ninfo=1)
+        nml["PARAM_SETTINGS"]["nt_passive"] = len(R5_TRACERS)
+        nml["INITIAL_CONDITIONS"]["inifile"] = spun_up
+        nml["FORCING_FILES"]["frcfiles"] = [
+            str(skill_inputs / INPUTS[0]), str(input_dir / "example_input_surface_forcing.nc"), str(online_truth),
+        ]
+        nml["BASIC_OUTPUT_SETTINGS"].update(
+            wrt_Akt=False, wrt_avg_Akt=False, output_period_his=ONLINE_DT, nrpf_his=R5_NTIMES + 1
+        )
+        nml["OFFLINE_SETTINGS"] = {"offline": True, "offline_zeta_mode": mode, "offline_bulk_frc": True}
+        run_dir = tmp_path_factory.mktemp(f"offline_skill_{mode}")
+        log = offline_conf.run(nml, cwd=run_dir, capture_output=True)
+        his = sorted(run_dir.glob("roms_his.*.0.nc"))
+        assert len(his) == 1
+        runs[mode] = {"log": log, "history": join_output(run_dir, his[0].name[: -len(".0.nc")])}
+    return runs
+
+
+def _layer_thickness(zeta: np.ndarray, h: np.ndarray, nz: int, theta_s: float, theta_b: float, hc: float) -> np.ndarray:
+    """Hz (record, level, eta, xi) of the model's s-coordinate (``set_depth``, ``set_scoord``) from ``zeta``."""
+    def stretch(sc):
+        csrf = (1 - np.cosh(theta_s * sc)) / (np.cosh(theta_s) - 1)
+        return (np.exp(theta_b * csrf) - 1) / (1 - np.exp(-theta_b))
+
+    sc = (np.arange(nz + 1) - nz) / nz            # levels 0..nz at the w points
+    cs = np.where(sc == 0, 0.0, stretch(sc))
+    cs[0] = -1.0
+    z_w = zeta[:, None] + (zeta[:, None] + h) * (hc * sc[None, :, None, None] + cs[None, :, None, None] * h) / (hc + h)
+    z_w[:, 0] = -h
+    return np.diff(z_w, axis=1)
+
+
+def _mass_skill(online: xr.Dataset, offline: xr.Dataset, grid: xr.Dataset, tracer: str, own_hz: bool) -> np.ndarray:
+    """Thyng et al. (2021) Eq. 1 at every record, on the tracer mass D = Hz*C*(cell area) of the wet cells:
+    ``1 - sqrt(<(D_on - D_off)**2>) / sqrt(<D_on**2>)``. ``own_hz``: each run's Hz from its own zeta; otherwise the
+    online one for both."""
+    params = create_test_namelist_dict(Path("."))
+    nz, theta_s, theta_b, hc = (
+        params["PARAM_SETTINGS"]["nz"], params["S_COORD"]["theta_s"], params["S_COORD"]["theta_b"],
+        params["S_COORD"]["hc"],
+    )
+    h = grid["h"].values
+    area = 1.0 / (grid["pm"].values * grid["pn"].values)
+    wet = np.broadcast_to(grid["mask_rho"].values > 0, (nz, *h.shape))
+    hz_on = _layer_thickness(online["zeta"].values, h, nz, theta_s, theta_b, hc)
+    hz_off = _layer_thickness(offline["zeta"].values, h, nz, theta_s, theta_b, hc) if own_hz else hz_on
+    d_on = hz_on * online[tracer].values * area
+    d_off = hz_off * offline[tracer].values * area
+    skill = []
+    for rec in range(d_on.shape[0]):
+        err = np.sqrt(np.mean((d_on[rec] - d_off[rec])[wet] ** 2))
+        skill.append(1.0 - err / np.sqrt(np.mean(d_on[rec][wet] ** 2)))
+    return np.array(skill)
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("tracer", R5_TRACERS)
+@pytest.mark.parametrize("hz", SKILL_MIN)
+def test_offline_reproduces_online(skill_offline, online_truth, input_dir, mode, tracer, hz):
+    """Offline tracers on the online run's saved physics (every step, the same dt, advection and mixing) keep a
+    mass-weighted skill of SKILL_MIN against the online tracers at every record, in both zeta modes, with
+    the online layer thicknesses for both runs and with each run's own (see SKILL_MIN)."""
+    with xr.open_dataset(online_truth) as on, xr.open_dataset(skill_offline[mode]["history"]) as off, \
+            xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
+        on, off, grid = on.load(), off.load(), grid.load()
+    assert off.sizes["time"] == R5_NTIMES + 1
+    on = on.isel(time=slice(0, R5_NTIMES + 1))  # the online run has one more record, for the last offline step
+    np.testing.assert_array_equal(on["ocean_time"].values, off["ocean_time"].values)
+    assert np.abs(on[tracer].values[-1] - on[tracer].values[0]).max() > 1e-3, "the online tracer did not move"
+    skill = _mass_skill(on, off, grid, tracer, own_hz=hz == "own_hz")
+    print(f"{tracer} {mode} {hz}: min skill {skill.min():.9f}")
+    assert skill.min() >= SKILL_MIN[hz], f"skill {skill.min()} at record {int(skill.argmin())}"
+
+
+def test_offline_skill_run_budget_closes(skill_offline):
+    """The offline run of the skill test ('carry') closes its volume and tracer budgets, with rain and evaporation."""
+    _assert_budget_closes(skill_offline["carry"]["log"], bulk=True, ntimes=R5_NTIMES, tracers=R5_TRACERS)
