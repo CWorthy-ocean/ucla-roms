@@ -98,8 +98,9 @@ contains  !]
 
     allocate( Hz(GLOBAL_2D_ARRAY,nz) )    ; Hz=init       ! height of rho-cell
     if (offline_on) then
-      ! Only set_HUV_tile (river block) and extract_data read them, and the offline step
-      ! builds its own transports (offline_flx_tile) and refuses extract_data: no storage
+      ! set_HUV_tile writes them at every face (so it must not run offline), and extract_data
+      ! only imports hz_u (and is refused offline); the offline step builds its own
+      ! transports (offline_flx_tile): no storage
       allocate( Hz_u(0,0,0) )
       allocate( Hz_v(0,0,0) )
     else

@@ -14,7 +14,7 @@ module offline_step_mod
   !   set_depth  on read zeta(n+1) -> recover DU(n+1)     offline_bar_flux
   !   set_depth  on read zeta(n)   -> recover DU(n)       offline_bar_flux
   !   set_depth  on the zeta(n) the tracers carry          (offline_zeta_mode)
-  !   offline_flx (set_HUV + flux fix) / omega            fluxes at n
+  !   offline_flx (FlxU,FlxV from u, flux fix) / omega     fluxes at n
   !   pre_step3d                                          predictor -> t(...,3,...)
   !   read tracer lateral boundary values (corrector)      set_bry_all
   !   offline_zeta_new                                    zeta(n+1) from budget (*)
@@ -22,7 +22,7 @@ module offline_step_mod
   !   river, CDR release, P-E / wind, carbonate           the forcing online
   !     sensitivity, surface tracer flux at n+1/2         set_forces gives omega
   !                                                        and step3d_t
-  !   offline_flx (set_HUV + flux fix) / omega            fluxes at n+1/2
+  !   offline_flx (FlxU,FlxV from u, flux fix) / omega     fluxes at n+1/2
   !   step3d_t                                            corrector -> t at n+1
   !   t3dmix, then wrt_upscale (do_upscale)               CDR-LiTE edge export of the step
   !
@@ -145,8 +145,9 @@ module offline_step_mod
   !
   ! NO Hz_u, Hz_v; NO START-UP TRANSPORTS
   ! --------------------------------------
-  ! Hz_u and Hz_v (ocean_vars) are read only by set_HUV's river block and by extract_data
-  ! (refused offline), so offline they have no storage, and roms_init skips its set_HUV and
+  ! set_HUV_tile writes Hz_u and Hz_v (ocean_vars) at every face, and extract_data only imports
+  ! hz_u (and is refused offline), so offline they have no storage, set_HUV never runs, and
+  ! roms_init skips its set_HUV and
   ! omega: the step builds its own FlxU, FlxV (offline_flx_tile) and We, Wi (omega) before it
   ! reads them.  What reads them between start-up and the first step: the initial history
   ! record (omega comes out 0 and w from zero FlxU, FlxV, not from the initial u, v) and the

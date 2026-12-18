@@ -564,7 +564,7 @@ contains
   end subroutine calc_average  !]
 !----------------------------------------------------------------------
   subroutine wrt_upscale ![
-    ! Called once per step from step3d_t, where time is the start of the step:
+    ! Called once per step from roms_step and roms_step_offline, where time is the start of the step:
     ! add the step's boundary fluxes to the current window, and write the
     ! window once it spans output_period_upscale.
     implicit none

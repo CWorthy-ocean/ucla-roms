@@ -336,7 +336,7 @@ def cdr_inputs(input_dir, tmp_path_factory) -> Path:
 def upscale_run(offline_conf, input_dir, cdr_inputs, physics, tmp_path_factory) -> dict:
     """An offline run of the two CDR_LITE tracers with ``do_upscale``, one ``_uscl`` record per step, and a
     boundary sponge on the tracers strong enough that much of what leaves goes by mixing (as in
-    test_upscaling.py): ``{"dir": run directory, "log": its output}``."""
+    test_upscaling.py; ALK1 only, DIC1 is uniform and has no mixing flux): ``{"dir": run directory, "log": its output}``."""
     nml = _offline_namelist(input_dir, cdr_inputs, physics, bulk=False)
     nml["PARAM_SETTINGS"].update(nt_passive=0, nt_cdr_oae=1)
     nml["INITIAL_CONDITIONS"]["inifile"] = str(cdr_inputs / INPUTS[1])
@@ -350,17 +350,21 @@ def upscale_run(offline_conf, input_dir, cdr_inputs, physics, tmp_path_factory) 
 
 
 def _upscale_export(run_dir: Path, tracer: str) -> tuple:
-    """The outward export of ``tracer`` through all open sides, integrated over the run, and the sum of the
-    absolute side totals: each ``_uscl`` record averages one window, ``[avg_begin_time, avg_end_time]``, of
-    the per-step boundary rates. Serial I/O writes one file per boundary rank, each with the sides of its own
-    tile."""
+    """The outward export of ``tracer`` through all open sides, integrated over the run; the sum of the
+    absolute side totals; and the first ``avg_begin_time`` and last ``avg_end_time``. Each ``_uscl`` record
+    averages one window, ``[avg_begin_time, avg_end_time]``, of the per-step boundary rates. Serial I/O writes
+    one file per boundary rank, each with the sides of its own tile."""
     total = 0.0
     scale = 0.0
     sides_seen = set()
+    begins, ends = [], []
     for piece in sorted(run_dir.glob("roms_uscl.*.nc")):
         with xr.open_dataset(piece, decode_times=False, decode_timedelta=False) as ds:
-            length = ds["avg_end_time"].values - ds["avg_begin_time"].values
+            begin, end = ds["avg_begin_time"].values, ds["avg_end_time"].values
+            length = end - begin
             np.testing.assert_allclose(length, DT, rtol=0, atol=1e-6)  # one step per record
+            begins.append(begin.min())
+            ends.append(end.max())
             for side in SIDES:
                 if f"{tracer}_add_{side}" not in ds:
                     continue
@@ -369,33 +373,45 @@ def _upscale_export(run_dir: Path, tracer: str) -> tuple:
                 scale += float(np.sum(np.abs(per_record) * length))
                 sides_seen.add(side)
     assert sides_seen == set(SIDES)
-    return total, scale
+    return total, scale, min(begins), max(ends)
 
 
-def _final_inflow(output: str, tracer: str) -> float:
-    """The cumulative boundary inflow ``bry`` of the last OFF-INV line of ``tracer``: net advective
-    and mixing flux through the open-boundary, river and wet/dry faces, as the budget counts it."""
+def _final_inventory_change(output: str, tracer: str) -> float:
+    """``inv - inv0`` of the last OFF-INV line of ``tracer``, which is the net inflow through the open-boundary,
+    river and wet/dry faces (``bry``) when the surface, gas and source terms are zero, as they are in this run;
+    inventories print 13 digits, ``bry`` only 7."""
     num = r"([-+0-9.EeD]+)"
-    values = re.findall(rf"OFF-INV .*? trc={tracer} .*? bry=\s*{num}", output)
-    assert len(values) >= NTIMES, f"OFF-INV lines of {tracer} missing"
-    return _number(values[-1])
+    lines = re.findall(
+        rf"OFF-INV .*? trc={tracer} inv=\s*{num} inv0=\s*{num} surf=\s*{num} gas=\s*{num} bry=.*? src=\s*{num}",
+        output,
+    )
+    assert len(lines) >= NTIMES, f"OFF-INV lines of {tracer} missing"
+    inv, inv0, surf, gas, src = map(_number, lines[-1])
+    assert surf == gas == src == 0.0, "the run was to have no surface, gas or source term"
+    return inv - inv0
 
 
 @pytest.mark.parametrize("tracer", CDR_TRACERS)
-def test_upscale_export_closes_boundary_budget(upscale_run, tracer):
-    """What the ``_uscl`` file exports of a CDR_LITE tracer, integrated over the run, is minus the OFF-INV
-    ``bry`` term of that tracer.
+def test_upscale_export_closes_boundary_budget(upscale_run, input_dir, tracer):
+    """What the ``_uscl`` file exports of a CDR_LITE tracer, integrated over the run, is minus the inventory
+    change of that tracer (its OFF-INV ``inv - inv0``, which is the ``bry`` term here).
 
-    The two are the same faces: the test run has no river, and its interior land has no flux, so the faces the
+    The faces are the same: the test run has no river, and its interior land has no flux, so the faces the
     budget counts (open-boundary and wet/dry faces, which ``offline_acc_bry_flux`` takes in step3d_t and t3dmix)
     carry flux only where ``wrt_upscale`` exports it (step3d_t's ``calc_forcing_rates`` and the
-    ``add_mixing_rates`` calls), outward instead of inward. They agree to the 7 digits the log prints (the sums
-    differ only in order).
-    A missing or misplaced ``wrt_upscale`` call, such as before ``t3dmix`` where the mixing flux
-    is lost, breaks it: the sponge's share is a large part of what crosses."""
-    # one record per step, in files that cover the run
+    ``add_mixing_rates`` calls), outward instead of inward. They agree to about 1e-9 (the sums differ in
+    order, the log prints the inventories to 13 digits).
+    Only ALK1 tests the mixing part: DIC1 is uniform (1, with boundary values 1), so its mixing flux is zero.
+    A missing ``wrt_upscale`` call, one before ``t3dmix`` (the mixing flux of the step is lost: ALK1 fails) or
+    one after ``time`` advances breaks it: every window is then labelled one step late, which the first
+    ``avg_begin_time`` and last ``avg_end_time`` checks catch."""
     assert sorted(upscale_run["dir"].glob("roms_uscl.*.nc")), "no _uscl file written"
-    export, scale = _upscale_export(upscale_run["dir"], tracer)
-    inflow = _final_inflow(upscale_run["log"], tracer)
-    assert scale > 0 and abs(inflow) > 0, "nothing crossed the boundary: the test cannot see an error"
-    np.testing.assert_allclose(export, -inflow, rtol=0, atol=1e-5 * scale)
+    export, scale, first_begin, last_end = _upscale_export(upscale_run["dir"], tracer)
+    change = _final_inventory_change(upscale_run["log"], tracer)
+    assert scale > 0 and abs(change) > 0, "nothing crossed the boundary: the test cannot see an error"
+    # the windows run from the start of the run to its end, not one step later
+    with xr.open_dataset(input_dir / INPUTS[1], decode_cf=False) as ini:
+        start = float(np.ravel(ini["ocean_time"].values)[0])
+    assert first_begin == start, f"first window begins at {first_begin}, the run at {start}"
+    assert last_end == start + NTIMES * DT, f"last window ends at {last_end}, the run at {start + NTIMES * DT}"
+    np.testing.assert_allclose(export, -change, rtol=0, atol=1e-7 * scale)
