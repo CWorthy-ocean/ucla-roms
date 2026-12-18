@@ -17,10 +17,11 @@ Write a history file (or an averages file) that holds, on the same grid as the o
 | `u`, `v` | `wrt_U`, `wrt_V` |
 | `AKs` | `wrt_Aks` (written only with `salinity = .true.`) |
 | `temp` | `wrt_temp` in [`TS_OUTPUT_SETTINGS`](runtime_settings.md#ts_output_settings) |
+| `swflx` (only with `offline_read_swflx = .true.`) | `wrt_swflx` in [`SURF_FLX_OUTPUT_SETTINGS`](runtime_settings.md#surf_flx_output_settings), in its own file, at the cadence of the physics records (time variable `ocean_time`) |
 
 All of these are on by default except that you must switch on the file itself (`wrt_file_his`). Only `temp` is used as a surface field, for the gas transfer velocity of CDR-LiTE tracers and for evaporation. Without `ubar` and `vbar` set `offline_ubar_from_u = .true.`; the barotropic flux is then taken from `u` and `v`, and the diagnosed free surface differs a little more from the saved one.
 
-How often to save is the choice that matters most. Offline ROMS interpolates the saved fields linearly in time between records and rebuilds the barotropic flux from them. The saved free surface and the flux then agree only when the records are close together. With records hours or days apart, `'diagnose'` leaks tracer at every step and `'carry'` drifts away from the saved surface (section 3). Save every step of the online run if you can, or at least every few steps. The offline `dt` need not equal the online one.
+How often to save is the choice that matters most. Offline ROMS interpolates the saved fields linearly in time between records and rebuilds the barotropic flux from them. The saved free surface and the flux then agree only when the records are close together. With records hours or days apart, `'diagnose'` leaks tracer at every step and `'carry'` drifts away from the saved surface (section 3). The flux correction (`offline_flux_cor`, made by `make_flux_cor.py`) makes the carried surface follow the saved one; if the online run had rain or evaporation, the correction is made with the saved `swflx` subtracted and the offline run must read the same one (`offline_read_swflx = .true.`). Save every step of the online run if you can, or at least every few steps. The offline `dt` need not equal the online one.
 
 Two more points:
 
@@ -63,6 +64,7 @@ What has to match the online run, because the offline run recomputes it:
 
 - Everything that acts on the tracers: the tracer advection ([`TRACER_ADVECTION_SETTINGS`](runtime_settings.md#tracer_advection_settings)), horizontal mixing (`tnu2`) and the sponge, the vertical mixing scheme (`'lmd'` or `'background'`; `AKs` is read, not computed), the grid, rivers and the open-boundary conditions.
 - With `offline_bulk_frc = .true.` (the default), the bulk forcing: `surf_frc_type = 'bulk'` and the same `bulk_tair_height` and `bulk_qair_height` as the online run, so that rain and evaporation come out the same. The surface forcing files must hold `swrad`, `lwrad`, `uwnd`, `vwnd`, `Tair`, `qair` and `rain`. With `offline_bulk_frc = .false.` there is no rain or evaporation, and only the wind is read, and only with CDR-LiTE tracers.
+- With `offline_read_swflx = .true.` (and `offline_bulk_frc = .false.`), the saved rain minus evaporation instead: the online run's `swflx` (m/s, positive for rain), read from the files in `frcfiles` that hold it, linear in time, at `n` and `n+1/2` of each step. The online run must have saved it at the physics cadence (`wrt_swflx`), and its records must cover the run as those of `zeta` do (checked at start-up). A run with a flux correction (`offline_flux_cor`) that has rain and evaporation needs this.
 
 `wrt_Akt` and `wrt_avg_Akt` default to `.true.` and must be `.false.`. `ndtfast` is not needed.
 
@@ -92,7 +94,7 @@ OFF-INV iic= ... tdays= ... trc=<name> inv= ... inv0= ... surf= ... gas= ... bry
 - `vol` is the volume of the domain and `colres_max` the largest residual of the column volume budget. It is at roundoff in `'diagnose'` and `'carry'`.
 - `vol_resid` is `vol` minus the starting volume, the net inflow through the open boundaries and rivers, and `pe_vol`. It is at roundoff only in `'carry'`. In `'diagnose'` the reset to the saved surface each step leaks volume by design; in `'read'` it measures how far the saved surface is from the saved transports and from rain minus evaporation.
 - `zeta_dmax` and `zeta_drms` are the largest and rms difference between the diagnosed and the saved free surface.
-- `pe_vol` is the cumulative volume of rain minus evaporation since the start (m3, positive for rain). It is nonzero only with `offline_bulk_frc = .true.`, which makes the diagnosed free surface include `dt*(P - E)` as the online run does.
+- `pe_vol` is the cumulative volume of rain minus evaporation since the start (m3, positive for rain). It is nonzero only with `offline_bulk_frc = .true.` or `offline_read_swflx = .true.`, which make the diagnosed free surface include `dt*(P - E)` as the online run does.
 
 `OFF-INV`, for each tracer: `inv` is the domain inventory and `inv0` its value at the start; `surf` is the cumulative surface flux, of which `gas` is the CDR-LiTE gas exchange; `bry` the cumulative advective inflow through open boundaries and rivers; `src` the cumulative CDR release. `resid` is `inv - inv0 - (surf + bry + src)` and `rel` that residual relative to the largest of the terms. A healthy `'carry'` run has `rel` at roundoff (the test suite requires 1e-12 or less) at every step.
 
@@ -111,4 +113,5 @@ ROMS stops at start-up, with a message that starts `OFFLINE_SETTINGS: offline = 
 - MARBL (`use_marbl`): offline advances passive and CDR-LiTE tracers only.
 - `fs_mode = 'implicit'` ([Implicit free surface](implicit_free_surface.md)): set the split free surface. The online run may have used either; this restriction is about the offline run only.
 - `passive_horizontal = 'mpdata'` and `passive_posdef_limit = .true.`: their fluxes are not part of the budget the offline run reads.
-- `offline_flux_cor = .true.` together with `offline_bulk_frc = .true.` is refused; see the [settings table](runtime_settings.md#offline_settings).
+- `offline_read_swflx = .true.` together with `offline_bulk_frc = .true.`: both would set the rain and evaporation.
+- `offline_flux_cor = .true.` together with `offline_bulk_frc = .true.`: the correction is made for the P - E the driver uses, the saved one (`offline_read_swflx = .true.`) or none, never the bulk recomputation. A correction file made with a saved `swflx` states it in its global attribute `swflx_source` (`none` when it subtracted none), and ROMS stops if that does not agree with `offline_read_swflx`; see the [settings table](runtime_settings.md#offline_settings).

@@ -31,11 +31,17 @@ module offline_settings_mod
   !                      bounded drift.
   ! offline_bulk_frc   : recompute rain and evaporation (swflx) with the bulk
   !                      formulas every half step (needs surf_frc_type =
-  !                      'bulk'); .false.: swflx = 0.
+  !                      'bulk'); .false.: swflx = 0 (or the saved one, with
+  !                      offline_read_swflx).
+  ! offline_read_swflx : read the saved P - E (swflx, m/s, positive for rain) from
+  !                      frcfiles, linear in time, instead of recomputing it or
+  !                      setting it to zero; not with offline_bulk_frc.
   ! offline_diagnostics: print the OFF-VOL and OFF-INV budgets every ninfo
   !                      steps.
   ! offline_flux_cor   : add the barotropic flux correction read from the file
-  !                      in frcfiles holding du_cor0 (needs 'carry').
+  !                      in frcfiles holding du_cor0 (needs 'carry'). It is made
+  !                      for the P - E the driver uses: the saved one
+  !                      (offline_read_swflx) or none, never offline_bulk_frc.
   ! offline_reuse_physics: take the physics at n of a step from the previous
   !                      step's n+1 instead of reading it again (the same
   !                      result, bit for bit).
@@ -49,6 +55,7 @@ module offline_settings_mod
   character(len=16), public, protected :: offline_zeta_mode     = 'diagnose'
   real(kind=8),      public, protected :: offline_relax_zeta    = 0._8
   logical,           public, protected :: offline_bulk_frc      = .true.
+  logical,           public, protected :: offline_read_swflx    = .false.
   logical,           public, protected :: offline_diagnostics   = .true.
   logical,           public, protected :: offline_flux_cor      = .false.
   logical,           public, protected :: offline_reuse_physics = .true.
@@ -75,7 +82,7 @@ contains
     character(len=16) :: sr_name = "read_nml_offline"
     character(len=256) :: msg
     namelist /OFFLINE_SETTINGS/ offline, offline_zeta_mode, offline_relax_zeta,&
-    &                           offline_bulk_frc, offline_diagnostics,&
+    &                           offline_bulk_frc, offline_read_swflx, offline_diagnostics,&
     &                           offline_flux_cor, offline_reuse_physics,&
     &                           offline_read_ts, offline_time_name,&
     &                           offline_ubar_from_u

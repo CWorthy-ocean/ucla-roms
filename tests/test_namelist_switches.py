@@ -267,8 +267,13 @@ STOPS = {
     "offline_flux_cor_with_bulk": ("OFFLINE_SETTINGS", {"offline_flux_cor": True, "offline_zeta_mode": "carry",
                                                         "offline_bulk_frc": True},
                                    ["OFFLINE_SETTINGS: offline = .true. with offline_flux_cor = .true. "
-                                    "needs offline_bulk_frc = .false.: the flux correction does not yet take "
-                                    "rain and evaporation out of the saved surface change"]),
+                                    "needs offline_bulk_frc = .false.: the correction is made for the P - E the "
+                                    "driver uses, the saved one (offline_read_swflx = .true.) or none, never the "
+                                    "bulk recomputation"]),
+    "offline_read_swflx_with_bulk": ("OFFLINE_SETTINGS", {"offline_read_swflx": True, "offline_bulk_frc": True},
+                                     ["OFFLINE_SETTINGS: offline = .true. with offline_read_swflx = .true. "
+                                      "needs offline_bulk_frc = .false.: both would set rain and evaporation "
+                                      "(P - E); set offline_bulk_frc = .false. or offline_read_swflx = .false."]),
     "offline_negative_relax_zeta": ("OFFLINE_SETTINGS", {"offline_relax_zeta": -1.0},
                                     ["OFFLINE_SETTINGS: offline = .true. needs offline_relax_zeta >= 0"]),
 }

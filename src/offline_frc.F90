@@ -20,6 +20,13 @@ module offline_frc
   ! write ocean_time in seconds) or in days (the forcing-file convention): the
   ! 'units' attribute of the time variable decides, per file.
   !
+  ! With offline_read_swflx the saved P - E (swflx, m/s, positive for rain; the online
+  ! run's wrt_swflx, in its own file with the same time variable) is read too, linear in
+  ! time at the caller's frc_time, in place of the bulk recomputation or zero.  Its files
+  ! must cover the run as those of zeta do.  A flux correction (offline_flux_cor) made
+  ! with a saved swflx is consistent only with this read; one made without is consistent
+  ! only with swflx = 0 (init_offline_flux_cor checks the file's swflx_source).
+  !
   ! The physics must cover the whole run: the first record must be at or before
   ! the start time and at least one record must lie strictly after
   ! start_time + ntimes*dt (the last step reads the physics at its end, n+1).
@@ -65,9 +72,11 @@ module offline_frc
   use param, only: nz, isalt, itemp, lm, mm, cdr_lite_on   ! lm,mm: GLOBAL_2D_ARRAY bounds
   use roms_read_write, only: ncforce, ncforce3d, set_frc_data
   use ocean_vars, only: zeta, ubar, vbar, u, v
+  use surf_flux, only: swflx
   use mixing, only: akt
   use tracers, only: t, iTandS
-  use offline_settings_mod, only: offline_read_ts, offline_time_name, offline_ubar_from_u
+  use offline_settings_mod, only: offline_read_ts, offline_time_name, offline_ubar_from_u,&
+  &                               offline_read_swflx
   use roms_mpi, only: exchange_xxx
   use error_handling_mod, only: error_log
   use pio_roms, only: pio_gtype
@@ -79,7 +88,7 @@ module offline_frc
   implicit none
   private
 
-  public :: init_offline_frc, set_offline_frc, read_temp, sst_frc
+  public :: init_offline_frc, set_offline_frc, set_offline_swflx, read_temp, sst_frc
   public :: init_offline_flux_cor, set_offline_flux_cor
 
   ! ---- settings (offline_settings_mod) --------------------------------------
@@ -115,6 +124,8 @@ module offline_frc
   type (ncforce3d) :: nc_aks  = ncforce3d(vname='AKs',  tname='ocean_time', convert_time_units=.true.)
   type (ncforce3d) :: nc_temp = ncforce3d(vname='temp', tname='ocean_time', convert_time_units=.true.)
   type (ncforce3d) :: nc_salt = ncforce3d(vname='salt', tname='ocean_time', convert_time_units=.true.)
+  ! the saved P - E (offline_read_swflx), m/s, positive for rain: the online run's swflx
+  type (ncforce)   :: nc_swflx = ncforce( vname='swflx', tname='ocean_time', convert_time_units=.true.)
 
   ! ---- barotropic flux correction (offline_step_mod, offline_flux_cor) ------
   ! Per correction interval [t_k, t_k+1) the file holds the coefficients of a
@@ -164,8 +175,10 @@ contains
     nc_aks%tname  = offline_time_name
     nc_temp%tname = offline_time_name
     nc_salt%tname = offline_time_name
+    nc_swflx%tname = offline_time_name
 
     call check_offline_time_coverage
+    if (offline_read_swflx) call check_swflx_units
 
     allocate( nc_zeta%vdata(GLOBAL_2D_ARRAY,2) )
     if (.not. offline_ubar_from_u) then
@@ -180,6 +193,7 @@ contains
     if (read_temp)       allocate( nc_temp%vdata(GLOBAL_2D_ARRAY,nz,2) )
     if (read_temp)       allocate( sst_frc(GLOBAL_2D_ARRAY,1,2) )
     if (offline_read_ts) allocate( nc_salt%vdata(GLOBAL_2D_ARRAY,nz,2) )
+    if (offline_read_swflx) allocate( nc_swflx%vdata(GLOBAL_2D_ARRAY,2) )
 
     ! The reader fills each record's domain; set_frc_data assigns the whole
     ! array, so the points beyond the physical boundary would carry whatever
@@ -193,6 +207,7 @@ contains
     if (read_temp)       nc_temp%vdata = 0._8
     if (read_temp)       sst_frc = 0._8
     if (offline_read_ts) nc_salt%vdata = 0._8
+    if (offline_read_swflx) nc_swflx%vdata = 0._8
 
   end subroutine init_offline_frc  !]
 
@@ -200,14 +215,30 @@ contains
   subroutine check_offline_time_coverage  ![
 
     ! Stop at startup, with a clear message, unless the saved physics covers the
-    ! run.  The forcing reader needs a record at or before the start time and a
-    ! record strictly after the end of the last step, start_time + ntimes*dt:
-    ! with no record after it the reader can run out of records and abort at the
-    ! very last step, after hours of work. (A record exactly at the end would do,
-    ! but rounding of times in days can go either way, so strictly after.)
+    ! run, and with offline_read_swflx the saved swflx too: each of the two
+    ! variables must be held by files in frcfiles that together cover it (the
+    ! rule is in check_var_time_coverage).
+
+    implicit none
+
+    call check_var_time_coverage( trim(nc_zeta%vname), 'the saved physics' )
+    if (offline_read_swflx) call check_var_time_coverage( trim(nc_swflx%vname), 'the saved '//trim(nc_swflx%vname) )
+
+  end subroutine check_offline_time_coverage  !]
+
+!----------------------------------------------------------------------
+  subroutine check_var_time_coverage( vname, what )  ![
+
+    ! The forcing reader needs, for variable vname, a record at or before the
+    ! start time and a record strictly after the end of the last step,
+    ! start_time + ntimes*dt: with no record after it the reader can run out of
+    ! records and abort at the very last step, after hours of work. (A record
+    ! exactly at the end would do, but rounding of times in days can go either
+    ! way, so strictly after.)
     !
-    ! Looks at every file in frcfiles that holds zeta (the time range of the
+    ! Looks at every file in frcfiles that holds vname (the time range of the
     ! files is their union) and reads only the time variable, on rank 0.
+    ! what names the variable's data in the messages.
 
     use netcdf, only: nf90_noerr, nf90_nowrite, nf90_open, nf90_close,&
     &nf90_inq_varid, nf90_inquire_variable, nf90_inquire_dimension,&
@@ -217,7 +248,8 @@ contains
     use param, only: mynode, ocean_grid_comm
     use mpi_f08, only: mpi_bcast, mpi_double_precision, mpi_integer
     implicit none
-    character(len=27) :: sr_name = "check_offline_time_coverage"
+    character(len=*), intent(in) :: vname, what
+    character(len=23) :: sr_name = "check_var_time_coverage"
     integer(kind=4)    :: ifile, ncid, vid, tid, ierr, nrec, nfound
     integer(kind=4), dimension(1) :: dimids
     real(kind=8), allocatable :: tvals(:)
@@ -232,7 +264,7 @@ contains
       do ifile=1,max_frc
         ierr = nf90_open(frcfiles(ifile), nf90_nowrite, ncid)
         if (ierr /= nf90_noerr) cycle                  ! find_new_record reports unreadable files
-        ierr = nf90_inq_varid(ncid, nc_zeta%vname, vid)
+        ierr = nf90_inq_varid(ncid, vname, vid)
         if (ierr == nf90_noerr) then
           ierr = nf90_inq_varid(ncid, trim(offline_time_name), tid)
           if (ierr == nf90_noerr) then
@@ -261,31 +293,80 @@ contains
     end_s   = start_time + dble(ntimes)*dt
 
     if (nfound == 0) then
-      write(msg,'(A)') 'no file in frcfiles holds the saved physics: need variable '''//&
-      &trim(nc_zeta%vname)//''' with time variable '''//trim(offline_time_name)//&
-      &''' (OFFLINE_SETTINGS offline_time_name)'
+      write(msg,'(A)') 'no file in frcfiles holds '//what//': need variable '''//vname//&
+      &''' with time variable '''//trim(offline_time_name)//''' (OFFLINE_SETTINGS offline_time_name)'
       call error_log%raise_global(context='offline_frc/'//sr_name, info=trim(msg))
     elseif (tmin > start_s + 1.e-6_8) then
-      write(msg,'(A,F14.1,A,F14.1,A)') 'the saved physics starts at t =', tmin,&
+      write(msg,'(A,F14.1,A,F14.1,A)') what//' starts at t =', tmin,&
       &' s but the run starts at t =', start_s,&
-      &' s (seconds from the reference date): the first physics record must be at or before the start'
+      &' s (seconds from the reference date): the first '//vname//' record must be at or before the start'
       call error_log%raise_global(context='offline_frc/'//sr_name, info=trim(msg))
     elseif (tmax <= end_s + 1.e-6_8) then
       nmax = max(0, ceiling((tmax-start_s)/dt) - 1)
-      write(msg,'(A,F14.1,A,F14.1,A,I0,A)') 'the saved physics ends at t =', tmax,&
+      write(msg,'(A,F14.1,A,F14.1,A,I0,A)') what//' ends at t =', tmax,&
       &' s but the run ends at t = start_time + ntimes*dt =', end_s,&
-      &' s: the last step reads the physics at the end of the run and needs one record strictly after it.'&
-      &//' Set ntimes <= ', nmax, ' or extend the physics files'
+      &' s: the last step reads '//vname//' at the end of the run and needs one record strictly after it.'&
+      &//' Set ntimes <= ', nmax, ' or extend the files holding '//vname
       call error_log%raise_global(context='offline_frc/'//sr_name, info=trim(msg))
     endif
     call error_log%abort_check()
 
     if (mynode == 0) then
-      write(*,'(/7x,A,2F15.1,A,2F15.1,A)') 'offline_frc: physics covers t =', tmin, tmax,&
+      write(*,'(/7x,A,2F15.1,A,2F15.1,A)') 'offline_frc: '//vname//' covers t =', tmin, tmax,&
       &' s; the run needs', start_s, end_s, ' s'
     endif
 
-  end subroutine check_offline_time_coverage  !]
+  end subroutine check_var_time_coverage  !]
+
+!----------------------------------------------------------------------
+  subroutine check_swflx_units  ![
+
+    ! Stop unless every file in frcfiles that holds swflx gives it in m/s: the
+    ! online writers use 'm/s' (surf_flux) and 'm s-1' (frc_output); a file
+    ! with other units, or none, would be read as m/s all the same.  Rank 0
+    ! reads the attribute.
+
+    use netcdf, only: nf90_noerr, nf90_nowrite, nf90_open, nf90_close,&
+    &nf90_inq_varid, nf90_get_att
+    use roms_read_write, only: frcfiles, max_frc
+    use param, only: mynode, ocean_grid_comm
+    use mpi_f08, only: mpi_bcast, mpi_integer
+    implicit none
+    character(len=17)  :: sr_name = "check_swflx_units"
+    integer(kind=4)    :: ifile, ncid, vid, ierr, nbad
+    character(len=64)  :: units
+    character(len=1024) :: msg, fname
+
+    nbad = 0 ; fname = ''
+    if (mynode == 0) then
+      do ifile=1,max_frc
+        ierr = nf90_open(frcfiles(ifile), nf90_nowrite, ncid)
+        if (ierr /= nf90_noerr) cycle
+        ierr = nf90_inq_varid(ncid, nc_swflx%vname, vid)
+        if (ierr == nf90_noerr) then
+          units = ''
+          ierr = nf90_get_att(ncid, vid, 'units', units)
+          if (ierr /= nf90_noerr) units = '(none)'
+          if (trim(adjustl(units)) /= 'm/s' .and. trim(adjustl(units)) /= 'm s-1') then
+            if (nbad == 0) then
+              fname = frcfiles(ifile)
+              write(msg,'(A)') 'the variable '//trim(nc_swflx%vname)//' of '//trim(fname)//' has units "'//&
+              &trim(units)//'": offline_read_swflx needs m/s (or m s-1), positive for rain'
+            endif
+            nbad = nbad + 1
+          endif
+        endif
+        ierr = nf90_close(ncid)
+      enddo
+    endif
+    call MPI_Bcast(nbad,1,MPI_INTEGER,0,ocean_grid_comm,ierr)
+    if (nbad > 0) then
+      if (mynode /= 0) msg = 'a file in frcfiles holds '//trim(nc_swflx%vname)//' in units other than m/s (see rank 0)'
+      call error_log%raise_global(context='offline_frc/'//sr_name, info=trim(msg))
+    endif
+    call error_log%abort_check()
+
+  end subroutine check_swflx_units  !]
 
 !----------------------------------------------------------------------
   subroutine set_offline_frc( itime, with_aks )  ![
@@ -370,6 +451,30 @@ contains
   end subroutine set_offline_frc  !]
 
 !----------------------------------------------------------------------
+  subroutine set_offline_swflx  ![
+
+    ! The saved P - E (swflx, m/s, positive for rain) at the time level of the
+    ! global `frc_time` flag, into surf_flux's swflx: the driver calls this where
+    ! online set_forces would set it (at n, and at n+1/2 with '1/2 fwd').  The
+    ! file's units are checked when the first record is read (check_swflx_units).
+
+    implicit none
+
+#ifdef PARALLEL_IO
+    pio_file_is_open = 0
+#endif
+    pio_gtype = '2Drr'
+    call set_frc_data( nc_swflx, swflx, 'r' )
+#ifdef PARALLEL_IO
+    if (pio_file_is_open == 1) then
+      call PIO_closefile(pio_FileDesc)
+    endif
+    pio_file_is_open = 0
+#endif
+
+  end subroutine set_offline_swflx  !]
+
+!----------------------------------------------------------------------
   subroutine init_offline_flux_cor  ![
 
     ! Allocate the correction buffers and check the correction file against
@@ -379,18 +484,22 @@ contains
     ! frcfiles holding du_cor0 and reads the global attribute dt, on rank 0.
 
     use netcdf, only: nf90_noerr, nf90_nowrite, nf90_open, nf90_close,&
-    &nf90_inq_varid, nf90_get_att, nf90_global
+    &nf90_inq_varid, nf90_get_att, nf90_global, nf90_inquire_attribute
     use roms_read_write, only: frcfiles, max_frc
     use scalars, only: dt
     use param, only: mynode, ocean_grid_comm
-    use mpi_f08, only: mpi_bcast, mpi_double_precision, mpi_integer
+    use mpi_f08, only: mpi_bcast, mpi_double_precision, mpi_integer, mpi_character
     implicit none
     character(len=21)  :: sr_name = "init_offline_flux_cor"
-    integer(kind=4)    :: ifile, ncid, vid, ierr, nfound
+    integer(kind=4)    :: ifile, ncid, vid, ierr, nfound, alen, src_state
     real(kind=8)       :: dt_file
     character(len=1024) :: msg, fname
+    character(len=1024) :: swflx_source
 
-    nfound = 0 ; dt_file = -1._8 ; fname = ''
+    ! src_state: the file's global attribute swflx_source, 0 absent, 1 'none' (no
+    ! saved swflx was subtracted: made for P - E = 0), 2 a description of the
+    ! saved source subtracted
+    nfound = 0 ; dt_file = -1._8 ; fname = '' ; src_state = 0 ; swflx_source = ''
     if (mynode == 0) then
       do ifile=1,max_frc
         ierr = nf90_open(frcfiles(ifile), nf90_nowrite, ncid)
@@ -401,12 +510,25 @@ contains
           fname = frcfiles(ifile)
           ierr = nf90_get_att(ncid, nf90_global, 'dt', dt_file)
           if (ierr /= nf90_noerr) dt_file = -1._8
+          ierr = nf90_inquire_attribute(ncid, nf90_global, 'swflx_source', len=alen)
+          if (ierr == nf90_noerr) then
+            src_state = 2
+            if (alen > len(swflx_source)) then
+              swflx_source = '(a description longer than 1024 characters)'
+            else
+              ierr = nf90_get_att(ncid, nf90_global, 'swflx_source', swflx_source)
+              if (ierr /= nf90_noerr) swflx_source = '(unreadable)'
+              if (trim(adjustl(swflx_source)) == 'none') src_state = 1
+            endif
+          endif
         endif
         ierr = nf90_close(ncid)
       enddo
     endif
     call MPI_Bcast(nfound,1,MPI_INTEGER,0,ocean_grid_comm,ierr)
     call MPI_Bcast(dt_file,1,MPI_DOUBLE_PRECISION,0,ocean_grid_comm,ierr)
+    call MPI_Bcast(src_state,1,MPI_INTEGER,0,ocean_grid_comm,ierr)
+    call MPI_Bcast(swflx_source,len(swflx_source),MPI_CHARACTER,0,ocean_grid_comm,ierr)
 
     if (nfound /= 1) then
       write(msg,'(A,I0,A)') 'offline_flux_cor needs exactly one file in frcfiles with '//&
@@ -417,8 +539,29 @@ contains
       &' s (global attribute dt) but the run has dt =', dt, ' s'
       call error_log%raise_global(context='offline_frc/'//sr_name, info=trim(msg))
     endif
+    if (nfound == 1) then
+      ! the correction is consistent only with the P - E it was made for (saved swflx, or none)
+      if (src_state == 1 .and. offline_read_swflx) then
+        write(msg,'(A)') 'the flux correction file '//trim(fname)//' states swflx_source = ''none'' (made for P - E = 0)'//&
+        &' but offline_read_swflx = .true.: set offline_read_swflx = .false., or remake the correction with the saved swflx'
+        call error_log%raise_global(context='offline_frc/'//sr_name, info=trim(msg))
+      elseif (src_state == 2 .and. .not. offline_read_swflx) then
+        write(msg,'(A)') 'the flux correction file '//trim(fname)//' states swflx_source = '''//trim(swflx_source)//&
+        &''' (made with a saved swflx subtracted) but offline_read_swflx = .false.: set offline_read_swflx = .true.'//&
+        &' (with offline_bulk_frc = .false.), or remake the correction without a saved swflx'
+        call error_log%raise_global(context='offline_frc/'//sr_name, info=trim(msg))
+      endif
+    endif
     call error_log%abort_check()
     if (mynode == 0) write(*,'(/7x,A,F10.3,A)') 'offline_flux_cor: '//trim(fname)//', dt =', dt_file, ' s'
+    if (mynode == 0) then
+      if (src_state == 0) then
+        write(*,'(7x,A)') 'offline_flux_cor: note: the file does not state the P - E it was made for '//&
+        &'(global attribute swflx_source), so it is not checked against offline_read_swflx'
+      else
+        write(*,'(7x,A)') 'offline_flux_cor: swflx_source = '//trim(swflx_source)
+      endif
+    endif
 
     allocate( nc_cu0%vdata(GLOBAL_2D_ARRAY,2), nc_cu1%vdata(GLOBAL_2D_ARRAY,2),&
     &         nc_cu2%vdata(GLOBAL_2D_ARRAY,2) )

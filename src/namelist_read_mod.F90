@@ -144,7 +144,7 @@ contains
     use scalars, only: ana_vmix_on
     use surf_flux, only: bulk_frc_on
     use offline_settings_mod, only: offline_bulk_frc, offline_read_ts, offline_zeta_mode,&
-    &                               offline_flux_cor, offline_relax_zeta
+    &                               offline_flux_cor, offline_relax_zeta, offline_read_swflx
     use sponge_tune, only: apply_sponge_tune
     use diagnostics, only: diag_uv, diag_trc
     use numerics_settings_mod, only: adv_isoneutral
@@ -202,9 +202,13 @@ contains
     &trim(offline_zeta_mode)//"'")
     if (offline_flux_cor .and. offline_zeta_mode /= 'carry') call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. with offline_flux_cor = .true. needs offline_zeta_mode = 'carry'")
+    if (offline_read_swflx .and. offline_bulk_frc) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. with offline_read_swflx = .true. needs offline_bulk_frc = .false.: "//&
+    &"both would set rain and evaporation (P - E); set offline_bulk_frc = .false. or offline_read_swflx = .false.")
     if (offline_flux_cor .and. offline_bulk_frc) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. with offline_flux_cor = .true. needs offline_bulk_frc = .false.: "//&
-    &"the flux correction does not yet take rain and evaporation out of the saved surface change")
+    &"the correction is made for the P - E the driver uses, the saved one (offline_read_swflx = .true.) or none, "//&
+    &"never the bulk recomputation")
     if (offline_relax_zeta < 0._8) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. needs offline_relax_zeta >= 0")
     if (adv_isoneutral) call error_log%raise_global(context=ctx,&

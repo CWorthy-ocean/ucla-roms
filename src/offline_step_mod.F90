@@ -72,7 +72,7 @@ module offline_step_mod
   !     zeta(n+1) - zeta(n) = -dt*pm*pn*div_h( DU ) + dt*swflx               (*)
   !
   ! where DU is the vertically integrated mass flux the tracer step uses and
-  ! swflx = P - E (see RAIN AND EVAPORATION; zero without offline_bulk_frc).
+  ! swflx = P - E (see RAIN AND EVAPORATION; zero without offline_bulk_frc or offline_read_swflx).
   ! offline_zeta_new imposes (*) by construction: it DIAGNOSES zeta(n+1) from the
   ! barotropic flux divergence rather than taking it from the file.  Constancy is
   ! then exact to roundoff everywhere -- interior, shelf, and open boundary alike.
@@ -187,8 +187,8 @@ module offline_step_mod
   ! tracers absent from the boundary files are zero.
   !
   !
-  ! RAIN AND EVAPORATION (offline_bulk_frc)
-  ! ----------------------------------------
+  ! RAIN AND EVAPORATION (offline_bulk_frc, offline_read_swflx)
+  ! ------------------------------------------------------------
   ! omega adds the freshwater flux swflx = P - E to the top of the column
   ! (omega_mod.F90 "rain water") and removes the resulting grid motion linearly in
   ! z, and step2d adds the same dt*swflx to zeta.  A passive tracer is therefore
@@ -204,6 +204,13 @@ module offline_step_mod
   ! the uniform-tracer constancy test, which must hold to roundoff, needs that;
   ! only the wind is read, and only with CDR-LiTE tracers.
   !
+  ! With offline_read_swflx = .true. (and offline_bulk_frc = .false.; the two are
+  ! refused together) swflx is instead the online run's own P - E, saved at the
+  ! physics cadence (wrt_swflx in SURF_FLX_OUTPUT_SETTINGS, m/s, positive for
+  ! rain): the driver reads it, linear in time, at n and at n+1/2 where it would
+  ! call set_bulk_frc (set_offline_swflx).  It needs no bulk forcing files and no
+  ! SST, and it is the P - E the flux correction below is made for.
+  !
   ! The column budget (*) therefore carries the freshwater flux, with the swflx
   ! of n+1/2 that the corrector's omega uses (set by offline_set_bulk just
   ! before offline_zeta_new), so omega's thickness change and the layer
@@ -211,8 +218,8 @@ module offline_step_mod
   ! gain about dt*(P-E)/H per step.  The OFF-VOL budget includes the term:
   ! colres_max is at roundoff in 'diagnose' and 'carry', and pe_vol is the
   ! cumulative volume of P - E (m3, positive for rain) since the start.  With
-  ! offline_bulk_frc = .false. swflx = 0 and nothing changes.  'read' takes the
-  ! saved surface, which already holds P - E.
+  ! neither offline_bulk_frc nor offline_read_swflx swflx = 0 and nothing changes.
+  ! 'read' takes the saved surface, which already holds P - E.
   !
   !
   ! RIVERS
@@ -259,11 +266,16 @@ module offline_step_mod
   ! potential at the open boundaries, no flux through land or river faces.  The
   ! file holds one record of the three fields per interval, read without time
   ! interpolation; s is the step's midpoint in its interval from step counts.
-  ! In 'carry' the inventory is then exact and the surface stays on the saved
-  ! one when the transports alone make up its change, i.e. with
-  ! offline_bulk_frc = .false. (the saved change already holds the online
-  ! P - E, which the driver would add a second time; the two settings are
-  ! refused together until the correction takes the saved P - E out).  Volume and tracer crossing the open
+  ! In 'carry' the inventory is then exact and the surface follows the saved
+  ! one.  The saved change holds the online P - E, which the transports alone do
+  ! not make up: the correction is made for the P - E the driver adds, dt*swflx
+  ! of the step's midpoint, linear in time between the saved records: the saved
+  ! swflx (make_flux_cor.py subtracts it from the saved change; the run then reads
+  ! the same one, offline_read_swflx = .true.), or none (swflx = 0).  It is never
+  ! made for the bulk recomputation, so offline_bulk_frc = .true. is refused with
+  ! offline_flux_cor, and a file that states its swflx_source is checked against
+  ! offline_read_swflx (init_offline_flux_cor).  A run with rain and a flux
+  ! correction therefore needs the saved swflx.  Volume and tracer crossing the open
   ! boundaries change by the correction's boundary flux, which bry counts.
   !
   !
@@ -292,7 +304,7 @@ module offline_step_mod
   use error_handling_mod, only: error_log
   use open_boundary_mod, only: ew_periodic, ns_periodic   ! the edge tests of compute_auxiliary_bounds.h
   use offline_settings_mod, only: offline_zeta_mode, offline_relax_zeta, offline_bulk_frc,&
-  &offline_diagnostics, offline_flux_cor, offline_reuse_physics, offline_ubar_from_u
+  &offline_read_swflx, offline_diagnostics, offline_flux_cor, offline_reuse_physics, offline_ubar_from_u
   implicit none
   private
 
@@ -646,7 +658,7 @@ contains
     integer(kind=4) :: istr,iend,jstr,jend, i,j
 # include "compute_auxiliary_bounds.h"
 
-    ! swflx is the n+1/2 P - E (zero without offline_bulk_frc) that the
+    ! swflx is the n+1/2 P - E (zero without offline_bulk_frc or offline_read_swflx) that the
     ! corrector's omega adds to the top of the column, as step2d does online
     do j = jstr,jend
       do i = istr,iend
@@ -921,7 +933,7 @@ contains
     &start_time, tdays, time, diff_on
     use roms_read_write, only: frc_time, frc_restart_exact
     use ocean_vars, only: zeta, u, v
-    use offline_frc, only: set_offline_frc, read_temp, set_offline_flux_cor, sst_frc
+    use offline_frc, only: set_offline_frc, set_offline_swflx, read_temp, set_offline_flux_cor, sst_frc
     use offline_diag_mod, only: bflx
     use boundary, only: set_bry_all
     use omega_mod, only: omega
@@ -986,6 +998,7 @@ contains
       call offline_set_bulk
       if (read_temp) t(:,:,nz,kn,itemp) = sst_keep(:,:)
     endif
+    if (offline_read_swflx) call set_offline_swflx    ! the saved P - E at n, frc_time = 'current'
 
     ! n+1, at the tdays the next step computes for its read at n (not 'forward',
     ! tdays + dt*sec2day, which rounds apart from it): so the physics reused at n
@@ -1087,6 +1100,7 @@ contains
     endif
     if (cdr_source) call set_cdr_frc
     if (offline_bulk_frc) call offline_set_bulk       ! P - E and the wind
+    if (offline_read_swflx) call set_offline_swflx    ! the saved P - E at n+1/2
     ! the wind alone, for the piston velocity (without bulk forcing k_gas = 0, as online)
     if (cdr_lite_on .and. bulk_frc_on .and. .not.offline_bulk_frc) call set_wind_frc
     if (cdr_lite_on) call set_carbonate_sensitivity   ! beta (ddic_dco2), eta (ddic_dalk)

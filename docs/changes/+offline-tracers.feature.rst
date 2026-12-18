@@ -1,4 +1,4 @@
 ``offline = .true.`` in the new ``OFFLINE_SETTINGS`` group advances only the passive and ``CDR_LITE`` tracers, on the saved physics of a completed run read from ``frcfiles``.
-- The saved physics is ``zeta``, ``ubar``, ``vbar``, ``u``, ``v``, ``AKs`` and ``temp``; ``offline_zeta_mode`` diagnoses the free surface from the transports, with rain and evaporation under ``offline_bulk_frc = .true.``, or reads it.
+- The saved physics is ``zeta``, ``ubar``, ``vbar``, ``u``, ``v``, ``AKs`` and ``temp``; ``offline_zeta_mode`` diagnoses the free surface from the transports, with rain and evaporation under ``offline_bulk_frc = .true.`` or the saved ``swflx`` under ``offline_read_swflx = .true.``, or reads it.
 - Each step prints volume and tracer budgets (``OFF-VOL`` and ``OFF-INV`` lines), restarts are exact, and ``do_upscale = .true.`` writes the ``_uscl`` export of the ``CDR_LITE`` tracers as online.
 - Give the offline run the online run's physics settings, ``bulk_tair_height`` and ``bulk_qair_height`` included; settings offline mode cannot serve, such as MARBL or the implicit free surface, stop at start-up.

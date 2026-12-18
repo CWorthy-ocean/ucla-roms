@@ -19,6 +19,11 @@ holding when later commits change the offline numerics at roundoff:
   multiple of 3, where a bug in reading the next step's physics once showed. With
   ``offline_bulk_frc`` the SST is read, and it must not reach ``temp`` in the output
   or the restart file, or the restarted run's start-up density would differ;
+- with ``offline_read_swflx`` the saved P - E (``swflx``, linear in time at the step midpoint) is what the driver adds:
+  ``pe_vol`` is the exact sum of ``dt*swflx*area``, the free surface differs from the run without P - E by the time
+  integral of the saved ``swflx``, the budget closes and the restart is exact (``SWFLX_*``);
+- the checks of the saved ``swflx`` (units, coverage of the run) and of the flux correction file's ``swflx_source`` stop a
+  run that would use the wrong P - E, and let the matching one through;
 - temp and salt are not stepped: every history record holds their start-up values;
 - offline reproduces online (pytest size: a small box, 20 minutes; not the 24 h regional comparison of the port plan):
   the tracers of an online run, stepped offline on the physics that run saved every step, keep a mass-weighted skill
@@ -40,7 +45,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from ._helpers import ROMSConfiguration, create_test_namelist_dict, join_output
+from ._helpers import ROMSConfiguration, assert_run_rejected, create_test_namelist_dict, join_output
 
 ONLINE_DT = 40
 # The offline dt differs from the online one (the physics is interpolated in time). With dt = 30 s and the
@@ -160,7 +165,8 @@ def physics(offline_conf, input_dir, tmp_path_factory) -> Path:
     return joined
 
 
-def _offline_namelist(input_dir, tracer_inputs, physics, bulk: bool, **offline) -> dict:
+def _offline_namelist(input_dir, tracer_inputs, physics, bulk: bool, swflx_file: Path | None = None, **offline) -> dict:
+    """``swflx_file``: a saved P - E file (``swflx_inputs``) to add to frcfiles; ``offline`` are OFFLINE_SETTINGS."""
     nml = _online_namelist(input_dir)
     nml["TIME_STEPPING"].update(dt=DT, ntimes=NTIMES, ninfo=1)
     nml["PARAM_SETTINGS"]["nt_passive"] = 2
@@ -170,6 +176,8 @@ def _offline_namelist(input_dir, tracer_inputs, physics, bulk: bool, **offline) 
         str(input_dir / "example_input_surface_forcing.nc"),
         str(physics),
     ]
+    if swflx_file is not None:
+        nml["FORCING_FILES"]["frcfiles"].append(str(swflx_file))
     nml["BASIC_OUTPUT_SETTINGS"].update(
         wrt_Akt=False, wrt_avg_Akt=False, output_period_his=DT, nrpf_his=NHALF,
         wrt_file_rst=True, output_period_rst=NHALF * DT,
@@ -219,10 +227,61 @@ def _assert_budget_closes(
     assert (pe > 0) == bulk, f"pe_vol {pe} with offline_bulk_frc = {bulk}"
 
 
+# ---- the saved P - E (offline_read_swflx) -------------------------------------------------------------------
+# S(t, x, y) = (SWFLX_A + SWFLX_B*(t - t_ref))*f(x, y): linear in time, so that the linear interpolation between the
+# records reproduces it exactly and the value at the step midpoint differs from the one at n (or at the record before)
+# by SWFLX_B*dt/2 (or more): about 3 % of S per step at the start, a visible error in the integral. f is smooth,
+# positive and not uniform. About 1e-7 m/s, as a heavy rain (a few metres a day), so that its effect on zeta, after
+# a few minutes, is 1e-4 m.
+SWFLX_A = 1.0e-7           # m/s at t_ref
+SWFLX_B = 2.0e-7 / 480.0   # m/s per s: S triples in 480 s
+SWFLX_FILE = "swflx.nc"
+
+
+def _swflx_pattern(shape: tuple) -> np.ndarray:
+    """f(x, y) of a field of shape (eta, xi): between 0.5 and 1.5."""
+    eta, xi = np.meshgrid(np.arange(shape[0]), np.arange(shape[1]), indexing="ij")
+    return 1.0 + 0.5 * np.sin(2 * np.pi * xi / shape[1]) * np.cos(np.pi * eta / shape[0])
+
+
+def _swflx_values(seconds, tref: float, pattern: np.ndarray) -> np.ndarray:
+    """S at the times ``seconds`` (record, eta, xi), in m/s."""
+    seconds = np.asarray(seconds, float)
+    return (SWFLX_A + SWFLX_B * (seconds - tref))[:, None, None] * pattern[None]
+
+
+def _write_swflx(out: Path, name: str, times: np.ndarray, time_attrs: dict, tref: float, pattern: np.ndarray,
+                 units: str = "m/s") -> Path:
+    """The saved P - E of the online run as ``wrt_swflx`` writes it: ``swflx`` (time, eta_rho, xi_rho) in
+    ``units`` and ``ocean_time`` in seconds at ``times`` (the attributes of the physics file's), written on the
+    whole grid and partitioned as the suite runs."""
+    ds = xr.Dataset()
+    ds["ocean_time"] = ("time", np.asarray(times, float), time_attrs)
+    ds["swflx"] = (("time", "eta_rho", "xi_rho"), _swflx_values(times, tref, pattern), {"units": units})
+    ds.to_netcdf(out / name, format="NETCDF3_64BIT")
+    params = create_test_namelist_dict(Path("."))["PARAM_SETTINGS"]
+    subprocess.run(f"partit {params['np_xi']} {params['np_eta']} {name}", cwd=out, shell=True, check=True)
+    return out / name
+
+
 @pytest.fixture(scope="module")
-def offline_runs(offline_conf, input_dir, tracer_inputs, physics, tmp_path_factory) -> dict:
+def swflx_inputs(physics, tmp_path_factory) -> dict:
+    """The saved P - E at the physics file's record times (so it covers the run with a record after its end), and
+    the pieces of S: ``{"dir", "file", "times", "attrs", "tref", "pattern"}``."""
+    out = tmp_path_factory.mktemp("offline_swflx_inputs")
+    with xr.open_dataset(physics, decode_cf=False) as ds:
+        times, attrs, shape = ds["ocean_time"].values.astype(float), dict(ds["ocean_time"].attrs), ds["zeta"].shape[1:]
+    pattern = _swflx_pattern(shape)
+    tref = float(times[0])
+    file = _write_swflx(out, SWFLX_FILE, times, attrs, tref, pattern)
+    return {"dir": out, "file": file, "times": times, "attrs": attrs, "tref": tref, "pattern": pattern}
+
+
+@pytest.fixture(scope="module")
+def offline_runs(offline_conf, input_dir, tracer_inputs, physics, swflx_inputs, tmp_path_factory) -> dict:
     """The full offline run (with its restart at step NHALF), the run restarted from that restart, and
-    the same pair with offline_bulk_frc: ``{name: {"dir": run directory, "log": its output}}``."""
+    the same pair with offline_bulk_frc and with offline_read_swflx (``bulk_``, ``read_swflx_``):
+    ``{name: {"dir": run directory, "log": its output}}``."""
     runs = {}
 
     def do(name, nml):
@@ -230,10 +289,14 @@ def offline_runs(offline_conf, input_dir, tracer_inputs, physics, tmp_path_facto
         log = offline_conf.run(nml, cwd=run_dir, capture_output=True)
         runs[name] = {"dir": run_dir, "log": log}
 
-    for prefix, bulk in (("", False), ("bulk_", True)):
-        do(f"{prefix}full", _offline_namelist(input_dir, tracer_inputs, physics, bulk=bulk))
+    cases = (
+        ("", False, {}), ("bulk_", True, {}),
+        ("read_swflx_", False, {"swflx_file": swflx_inputs["file"], "offline_read_swflx": True}),
+    )
+    for prefix, bulk, extra in cases:
+        do(f"{prefix}full", _offline_namelist(input_dir, tracer_inputs, physics, bulk=bulk, **extra))
         first_rst = sorted(runs[f"{prefix}full"]["dir"].glob("roms_rst.*.0.nc"))[0]
-        nml = _offline_namelist(input_dir, tracer_inputs, physics, bulk=bulk)
+        nml = _offline_namelist(input_dir, tracer_inputs, physics, bulk=bulk, **extra)
         nml["INITIAL_CONDITIONS"]["inifile"] = str(first_rst.parent / (first_rst.name[: -len(".0.nc")] + ".nc"))
         nml["TIME_STEPPING"]["ntimes"] = NTIMES - NHALF
         do(f"{prefix}restarted", nml)
@@ -259,6 +322,71 @@ def test_budget_closes_with_rain_and_evaporation(offline_runs):
     """With offline_bulk_frc the diagnosed free surface includes dt*(P - E), so the volume
     budget (which counts it) still closes, and so does the tracer inventory."""
     _assert_budget_closes(offline_runs["bulk_full"]["log"], bulk=True)
+
+
+def test_budget_closes_with_saved_rain_and_evaporation(offline_runs):
+    """With offline_read_swflx the diagnosed free surface includes dt*swflx of the saved P - E, so the volume budget
+    (which counts it) and the tracer inventory close. Guards the two ``set_offline_swflx`` calls in
+    ``roms_step_offline`` (without them swflx stays 0, ``pe_vol`` is 0 and this fails), and the ``swflx`` the
+    free-surface update and the budget share."""
+    _assert_budget_closes(offline_runs["read_swflx_full"]["log"], bulk=True)   # bulk: the run has a P - E to close
+
+
+def test_saved_pe_volume_is_the_integral_of_swflx(offline_runs, swflx_inputs, input_dir):
+    """The last ``pe_vol`` is the sum over the steps of dt * the wet-cell sum of S(t_n + dt/2) * area, with S the
+    saved P - E at the step midpoint (the corrector's value, linear in time between the saved records). It
+    would be about 3 % off with S at n instead of n + dt/2 and further off without time interpolation (both
+    checked below, so that the test can see the difference); the log prints pe_vol to 7 digits, so the
+    tolerance is 2e-6 (a rounding error is 5e-7). Guards the ``frc_time = '1/2 fwd'`` read of the second
+    ``set_offline_swflx`` call, and ``set_frc_data``'s time interpolation of ``nc_swflx``."""
+    with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
+        area = 1.0 / (grid["pm"].values * grid["pn"].values) * (grid["mask_rho"].values > 0)
+    area = area[1:-1, 1:-1]   # the model's interior points (LLm x MMm): the grid file has one more row and column each side
+    his = _history(offline_runs["read_swflx_full"]["dir"])
+    start = float(his["ocean_time"].values[0])
+    steps = start + DT * np.arange(NTIMES)
+
+    def volume(times):
+        values = _swflx_values(times, swflx_inputs["tref"], swflx_inputs["pattern"])[:, 1:-1, 1:-1]
+        return DT * float(np.sum(values * area[None]))
+
+    expected = volume(steps + DT / 2)
+    pe_vol = _budget(offline_runs["read_swflx_full"]["log"])["pe_vol"]
+    assert len(pe_vol) == NTIMES
+    assert pe_vol[-1] == pytest.approx(expected, rel=2e-6, abs=0)
+    assert abs(volume(steps) - expected) > 100 * 2e-6 * expected, "the test could not tell S at n from S at n + dt/2"
+    # a record before the midpoint (no time interpolation): the previous record time
+    records = swflx_inputs["times"]
+    before = records[np.searchsorted(records, steps + DT / 2, side="right") - 1]
+    assert abs(volume(before) - expected) > 100 * 2e-6 * expected, "the test could not tell interpolation from none"
+
+
+def test_saved_pe_changes_zeta_by_its_time_integral(offline_runs, swflx_inputs, input_dir):
+    """The free surface of the offline_read_swflx run minus that of the run without P - E is the time integral of
+    the saved S up to each record, at every wet point: both recover the barotropic flux from the same saved
+    geometry, so the only difference is the ``dt*swflx`` the first one adds each step. The history holds
+    ``zeta`` in double precision and the difference is 1e-4 m at the end: the tolerance is 1e-12 m, a million times
+    smaller than what reading S at n would change. The points compared are the model's interior wet points (the
+    grid file's outer ring is not stepped and the history holds 0 there). Guards the ``dt*swflx`` term of ``offline_zeta_new``
+    (with the n+1/2 value: ``frc_time`` of the second call) for the values the reader fills."""
+    with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
+        wet = grid["mask_rho"].values[1:-1, 1:-1] > 0
+    pe = _history(offline_runs["read_swflx_full"]["dir"])
+    ref = _history(offline_runs["full"]["dir"])
+    seconds = pe["ocean_time"].values
+    np.testing.assert_array_equal(seconds, ref["ocean_time"].values)
+    tref, pattern = swflx_inputs["tref"], swflx_inputs["pattern"]
+    t0 = seconds[0]
+    tau = seconds - t0
+    # integral of (A + B*(s - tref)) from t0 to t
+    integral = SWFLX_A * tau + SWFLX_B / 2 * ((seconds - tref) ** 2 - (t0 - tref) ** 2)
+    expected = (integral[:, None, None] * pattern[None])[:, 1:-1, 1:-1]
+    difference = (pe["zeta"].values - ref["zeta"].values)[:, 1:-1, 1:-1]
+    assert np.abs(expected[-1][wet]).max() > 1e-4, "the saved P - E must move the free surface measurably"
+    assert np.abs((difference - expected)[:, wet]).max() <= 1e-12
+    # S at n instead of n + dt/2 would integrate to this: the test must see that
+    at_n = np.concatenate([[0.0], np.cumsum(DT * (SWFLX_A + SWFLX_B * (seconds[:-1] - tref)))])
+    assert np.abs((at_n[:, None, None] * pattern[None, 1:-1, 1:-1] - expected)[:, wet]).max() > 1e-9
 
 
 def test_uniform_tracer_stays_uniform(offline_runs, input_dir):
@@ -288,7 +416,7 @@ def test_restart_read_time_rounds_apart(input_dir):
     assert step_n1 != next_n, f"start time {start}: the read times agree, the restart test cannot see the bug"
 
 
-@pytest.mark.parametrize("prefix", ["", "bulk_"], ids=["no_bulk_frc", "bulk_frc"])
+@pytest.mark.parametrize("prefix", ["", "bulk_", "read_swflx_"], ids=["no_bulk_frc", "bulk_frc", "read_swflx"])
 def test_restart_is_exact(offline_runs, prefix):
     """N steps equal N/2 steps plus a restart for the rest, bit for bit, in every history variable that
     is model state (all but FIRST_RECORD_DIAGNOSTICS at the restart record), rho included: offline does
@@ -342,6 +470,164 @@ def test_ndtfast_may_be_left_out(offline_conf, input_dir, tracer_inputs, physics
         assert int(ds.attrs["ndtfast"]) == 30
         assert float(ds.attrs["dtfast"]) == pytest.approx(DT / 30)
 
+
+# ---- the checks of the saved P - E and of the flux correction's swflx_source ------------------------------------
+def test_saved_pe_file_must_cover_the_run(offline_conf, input_dir, tracer_inputs, physics, swflx_inputs, tmp_path):
+    """A swflx file whose records all lie at or before the end of the run stops the run at start-up, naming swflx
+    (the physics file covers it). Guards ``check_var_time_coverage`` being called for ``nc_swflx``."""
+    short = _write_swflx(
+        tmp_path, "swflx_short.nc", swflx_inputs["times"][:3], swflx_inputs["attrs"], swflx_inputs["tref"],
+        swflx_inputs["pattern"],
+    )
+    assert swflx_inputs["times"][2] <= swflx_inputs["times"][0] + NTIMES * DT   # the run needs more
+    nml = _offline_namelist(input_dir, tracer_inputs, physics, bulk=False, swflx_file=short, offline_read_swflx=True)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    assert_run_rejected(
+        offline_conf, nml, run_dir,
+        ["the saved swflx ends at t =", "the last step reads swflx at the end of the run", "files holding swflx"],
+        label="short swflx file", absent=["MPI_run_time ="],
+    )
+
+
+@pytest.mark.parametrize("units", ["kg m-2 s-1", "mm/s"])
+def test_saved_pe_units_must_be_metres_per_second(
+    offline_conf, input_dir, tracer_inputs, physics, swflx_inputs, tmp_path, units
+):
+    """A swflx file in other units than m/s (or m s-1) stops the run at start-up, naming the file and the units.
+    Guards ``check_swflx_units``."""
+    wrong = _write_swflx(
+        tmp_path, "swflx_units.nc", swflx_inputs["times"], swflx_inputs["attrs"], swflx_inputs["tref"],
+        swflx_inputs["pattern"], units=units,
+    )
+    nml = _offline_namelist(input_dir, tracer_inputs, physics, bulk=False, swflx_file=wrong, offline_read_swflx=True)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    assert_run_rejected(
+        offline_conf, nml, run_dir, ["swflx_units", f'has units "{units}"', "needs m/s (or m s-1)"],
+        label=f"swflx in {units}", absent=["MPI_run_time ="],
+    )
+
+
+def test_saved_pe_in_metres_per_second_alternative_spelling_runs(
+    offline_conf, input_dir, tracer_inputs, physics, swflx_inputs, offline_runs, tmp_path
+):
+    """``m s-1`` (frc_output's spelling) is accepted, and the run is the one that reads ``m/s``: the same zeta.
+    Guards ``check_swflx_units`` against refusing the second spelling."""
+    alt = _write_swflx(
+        tmp_path, "swflx_alt.nc", swflx_inputs["times"], swflx_inputs["attrs"], swflx_inputs["tref"],
+        swflx_inputs["pattern"], units="m s-1",
+    )
+    nml = _offline_namelist(input_dir, tracer_inputs, physics, bulk=False, swflx_file=alt, offline_read_swflx=True)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    offline_conf.run(nml, cwd=run_dir)
+    np.testing.assert_array_equal(_history(run_dir)["zeta"].values, _history(offline_runs["read_swflx_full"]["dir"])["zeta"].values)
+
+
+COR_FILE = "flux_cor.nc"
+COR_EVERY = 4        # steps per correction interval (4 * DT = 120 s, the physics record spacing)
+
+
+def _write_zero_flux_cor(out: Path, physics: Path, input_dir: Path, source: str | None, name: str = COR_FILE) -> Path:
+    """A flux correction file in the format ``init_offline_flux_cor`` and ``set_offline_flux_cor`` read, with zero
+    correction: ``du_cor0/1/2`` on the u faces, ``dv_cor0/1/2`` on the v faces, ``cor_time`` in seconds (one record
+    at the start of each interval of COR_EVERY steps and a closing one after the run), global attribute ``dt`` and,
+    unless ``source`` is None, ``swflx_source``; partitioned as the suite runs."""
+    with xr.open_dataset(physics, decode_cf=False) as ds:
+        nu, nv = ds["ubar"].shape[1:], ds["vbar"].shape[1:]
+        attrs = dict(ds["ocean_time"].attrs)
+    with xr.open_dataset(input_dir / INPUTS[1], decode_cf=False) as ini:
+        start = float(np.ravel(ini["ocean_time"].values)[0])
+    nint = -(-NTIMES // COR_EVERY)
+    seconds = start + COR_EVERY * DT * np.arange(nint + 1)
+    ds = xr.Dataset(attrs={"dt": float(DT)} | ({} if source is None else {"swflx_source": source}))
+    ds["cor_time"] = ("cor_time", seconds, attrs)
+    for stem, shape, dims in (("du_cor", nu, ("eta_rho", "xi_u")), ("dv_cor", nv, ("eta_v", "xi_rho"))):
+        for k in range(3):
+            ds[f"{stem}{k}"] = (("cor_time", *dims), np.zeros((nint + 1, *shape)))
+    ds.to_netcdf(out / name, format="NETCDF3_64BIT")
+    params = create_test_namelist_dict(input_dir)["PARAM_SETTINGS"]
+    subprocess.run(f"partit {params['np_xi']} {params['np_eta']} {name}", cwd=out, shell=True, check=True)
+    return out / name
+
+
+def _flux_cor_namelist(input_dir, tracer_inputs, physics, cor: Path, swflx_file: Path, read_swflx: bool,
+                       ntimes: int = NTIMES) -> dict:
+    nml = _offline_namelist(
+        input_dir, tracer_inputs, physics, bulk=False, swflx_file=swflx_file if read_swflx else None,
+        offline_flux_cor=True, offline_read_swflx=read_swflx,
+    )
+    nml["FORCING_FILES"]["frcfiles"].append(str(cor))
+    nml["TIME_STEPPING"]["ntimes"] = ntimes
+    return nml
+
+
+@pytest.mark.parametrize(
+    "source, read_swflx, name",
+    [("none", False, "none"), ("the online run's swflx, saved every 120 s", True, "saved")],
+)
+def test_flux_cor_swflx_source_matching_runs(
+    offline_conf, input_dir, tracer_inputs, physics, swflx_inputs, offline_runs, tmp_path, source, read_swflx, name
+):
+    """A correction file that states the P - E it was made for runs with that P - E, and a zero correction changes
+    nothing: every history variable equals that of the run without the correction (``full``, or ``read_swflx_full``
+    for the saved P - E). Guards ``init_offline_flux_cor``'s ``swflx_source`` comparison against refusing a match
+    (either way round), and the reading of the file's format by the test itself."""
+    cor = _write_zero_flux_cor(tmp_path, physics, input_dir, source)
+    nml = _flux_cor_namelist(input_dir, tracer_inputs, physics, cor, swflx_inputs["file"], read_swflx)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    log = offline_conf.run(nml, cwd=run_dir, capture_output=True)
+    assert f"offline_flux_cor: swflx_source = {source}" in log
+    ref = _history(offline_runs["read_swflx_full" if read_swflx else "full"]["dir"])
+    got = _history(run_dir)
+    assert "zeta" in got and "passive_tracer1" in got
+    for v in got.data_vars:
+        if got[v].dims and got[v].dims[0] == "time" and v != "time_step":
+            assert np.array_equal(got[v].values, ref[v].values), f"{v} differs from the run without the zero correction"
+
+
+@pytest.mark.parametrize(
+    "source, read_swflx, messages",
+    [
+        ("none", True, ["states swflx_source = 'none' (made for P - E = 0)", "but offline_read_swflx = .true.",
+                        "set offline_read_swflx = .false., or remake the correction with the saved swflx"]),
+        ("the online run's swflx", False,
+         ["states swflx_source = 'the online run's swflx' (made with a saved swflx subtracted)",
+          "but offline_read_swflx = .false.", "set offline_read_swflx = .true."]),
+    ],
+    ids=["none_with_read_swflx", "saved_without_read_swflx"],
+)
+def test_flux_cor_swflx_source_mismatch_stops(
+    offline_conf, input_dir, tracer_inputs, physics, swflx_inputs, tmp_path, source, read_swflx, messages
+):
+    """A correction file made for another P - E than the run uses stops the run at start-up, naming the file, what it
+    states and what to set. Guards each of the two mismatch branches of ``init_offline_flux_cor``."""
+    cor = _write_zero_flux_cor(tmp_path, physics, input_dir, source)
+    nml = _flux_cor_namelist(input_dir, tracer_inputs, physics, cor, swflx_inputs["file"], read_swflx)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    assert_run_rejected(
+        offline_conf, nml, run_dir, [str(cor.with_suffix("")), "the flux correction file", *messages],
+        label=f"swflx_source {source!r}, offline_read_swflx = {read_swflx}", absent=["MPI_run_time ="],
+    )
+
+
+@pytest.mark.parametrize("read_swflx", [False, True], ids=["no_read_swflx", "read_swflx"])
+def test_flux_cor_without_swflx_source_runs_with_a_note(
+    offline_conf, input_dir, tracer_inputs, physics, swflx_inputs, tmp_path, read_swflx
+):
+    """A correction file that does not state its P - E (older files) runs with either setting, printing one note that
+    it is not checked. Guards the absent-attribute branch of ``init_offline_flux_cor`` (it must neither stop nor
+    stay silent)."""
+    cor = _write_zero_flux_cor(tmp_path, physics, input_dir, None)
+    nml = _flux_cor_namelist(input_dir, tracer_inputs, physics, cor, swflx_inputs["file"], read_swflx, ntimes=2)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    log = offline_conf.run(nml, cwd=run_dir, capture_output=True)
+    assert log.count("does not state the P - E it was made for") == 1
+    assert "swflx_source =" not in log
 
 # ---- CDR-LiTE edge export (do_upscale) --------------------------------------------------------------------
 CDR_TRACERS = ("CDR_OAE_ALK1", "CDR_OAE_DIC1")
