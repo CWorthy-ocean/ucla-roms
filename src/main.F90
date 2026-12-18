@@ -439,13 +439,18 @@ contains
 
 
 !R      write(*,*)  ' -4' MYID
-    do tile=my_last,my_first,-1
-      call set_HUV
-    enddo
+    ! Offline: the step builds its own transports and omega (offline_flx, omega) before any
+    ! read, and set_HUV would write Hz_u/Hz_v, which offline does not allocate. The initial
+    ! history record then has omega = 0 and a w from FlxU = FlxV = 0 (not set yet).
+    if (.not. offline_on) then
+      do tile=my_last,my_first,-1
+        call set_HUV
+      enddo
 !$  OMP BARRIER
 !     R      write(*,*)  ' -3' MYID
 
-    call omega
+      call omega
+    endif
 
     call rho_eos(nrhs)
 !R      write(*,*)  ' -2' MYID

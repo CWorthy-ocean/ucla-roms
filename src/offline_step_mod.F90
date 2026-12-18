@@ -143,6 +143,15 @@ module offline_step_mod
   ! goes to sst_frc (offline_frc), not into t, so t's slots keep the start-up
   ! temperature.
   !
+  ! NO Hz_u, Hz_v; NO START-UP TRANSPORTS
+  ! --------------------------------------
+  ! Hz_u and Hz_v (ocean_vars) are read only by set_HUV's river block and by extract_data
+  ! (refused offline), so offline they have no storage, and roms_init skips its set_HUV and
+  ! omega: the step builds its own FlxU, FlxV (offline_flx_tile) and We, Wi (omega) before it
+  ! reads them.  What reads them between start-up and the first step: the initial history
+  ! record (omega comes out 0 and w from zero FlxU, FlxV, not from the initial u, v) and the
+  ! start-up diag line (its Courant numbers read 0).  Restarts and averages do not.
+  !
   ! TEMPERATURE AND SALINITY ARE NOT STEPPED
   ! ----------------------------------------
   ! Offline, pre_step3d, step3d_t, t3dmix and exchange_tracers loop over

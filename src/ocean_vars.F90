@@ -7,6 +7,7 @@ module ocean_vars
   use param, only: lm, mm
   use scalars, only: init, nz
   use nhmg_settings_mod, only: nhmg_on
+  use offline_settings_mod, only: offline_on
   implicit none
   private
 
@@ -96,8 +97,15 @@ contains  !]
     allocate( Wi(GLOBAL_2D_ARRAY,0:nz) ) ; Wi=init        ! implicit
 
     allocate( Hz(GLOBAL_2D_ARRAY,nz) )    ; Hz=init       ! height of rho-cell
-    allocate( Hz_u(GLOBAL_2D_ARRAY,nz) )  ; Hz_u=init     ! height of cell at u-interface
-    allocate( Hz_v(GLOBAL_2D_ARRAY,nz) )  ; Hz_v=init     ! height of cell at v-interface
+    if (offline_on) then
+      ! Only set_HUV_tile (river block) and extract_data read them, and the offline step
+      ! builds its own transports (offline_flx_tile) and refuses extract_data: no storage
+      allocate( Hz_u(0,0,0) )
+      allocate( Hz_v(0,0,0) )
+    else
+      allocate( Hz_u(GLOBAL_2D_ARRAY,nz) )  ; Hz_u=init   ! height of cell at u-interface
+      allocate( Hz_v(GLOBAL_2D_ARRAY,nz) )  ; Hz_v=init   ! height of cell at v-interface
+    endif
     allocate( z_r(GLOBAL_2D_ARRAY,nz) )   ; z_r=init      ! depth at rho-points
     allocate( z_w(GLOBAL_2D_ARRAY,0:nz) ) ; z_w=init      ! depth at   w-points
     allocate( Hz0(GLOBAL_2D_ARRAY,nz) )   ; Hz0=init      ! height of rho-cell with zero SSH

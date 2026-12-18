@@ -33,7 +33,7 @@ scoord.o : scoord.F90 set_global_definitions.h param.o error_handling_mod.o name
 random_output.o : random_output.F90 set_global_definitions.h param.o namelist_open_mod.o dimensions.o roms_read_write.o nc_read_write.o scalars.o ocean_vars.o error_handling_mod.o pio_roms.o
 coupling.o : coupling.F90 set_global_definitions.h param.o scalars.o
 bgc_forces.o : bgc_forces.F90 set_global_definitions.h param.o
-ocean_vars.o : ocean_vars.F90 set_global_definitions.h param.o scalars.o nhmg_settings_mod.o
+ocean_vars.o : ocean_vars.F90 set_global_definitions.h param.o scalars.o nhmg_settings_mod.o offline_settings_mod.o
 utils_mod.o : utils_mod.F90
 insert_node_mod.o : insert_node_mod.F90 param.o error_handling_mod.o
 comm_vars.o : comm_vars.F90 set_global_definitions.h param.o

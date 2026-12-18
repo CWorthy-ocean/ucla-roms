@@ -731,3 +731,5 @@ With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SE
 `ndtfast` (`TIME_STEPPING`) is not required offline, since the barotropic mode is not stepped.
 
 Offline, temperature, salinity and density are not stepped: the output and restart files carry `temp` as read at start-up (the surface temperature that CDR_LITE tracers and `offline_bulk_frc = .true.` read each step is kept out of it), `salt` as read at start-up, or each step with `offline_read_ts = .true.` (then the output carries the saved salt), and `rho` from start-up. After a restart of an `offline_read_ts` run, `rho` comes from the restart file's salt.
+
+Offline, ROMS does not allocate `Hz_u` and `Hz_v` and computes no transports at start-up, so the initial history record has `omega` = 0 and a `w` computed from zero transports (and the start-up `diag` line reports zero Courant numbers); every later record has them from the step.
