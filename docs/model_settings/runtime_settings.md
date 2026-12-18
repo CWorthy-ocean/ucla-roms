@@ -37,7 +37,7 @@ Required.
 | ------------- | ------------- |
 | `ntimes` | Number of time steps in this run (required: the run stops without it) |
 | `dt` | Time step (seconds) (required: the run stops without it) |
-| `ndtfast` | Mode-splitting ratio. Number of "fast" time-steps (for 2D equations) per "slow" timestep (`dt`). Not used with `fs_mode = 'implicit'` (`IMPLICIT_FS`), where it may be left out; required with the split free surface: the run stops without it |
+| `ndtfast` | Mode-splitting ratio. Number of "fast" time-steps (for 2D equations) per "slow" timestep (`dt`). Not used with `fs_mode = 'implicit'` (`IMPLICIT_FS`) or `offline = .true.` (`OFFLINE_SETTINGS`), where it may be left out; required with the split free surface: the run stops without it |
 | `ninfo` | Number of steps between runtime diagnostics printed to standard output (default 1) |
 | `code_check_mode` | Format the runtime diagnostics in standard output for code testing (default `.false.`) |
 | `reference_date` | Calendar date (year, month, day) of model time zero (default `2000, 1, 1`). It sets the dates in output file names and the reference date in the description (`long_name`) of the output time variable. Use the reference date the input files were made with (roms-tools' `model_reference_date`, by default 2000-01-01) |

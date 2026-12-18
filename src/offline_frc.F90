@@ -217,7 +217,7 @@ contains
     use param, only: mynode, ocean_grid_comm
     use mpi_f08, only: mpi_bcast, mpi_double_precision, mpi_integer
     implicit none
-    character(len=26) :: sr_name = "check_offline_time_coverage"
+    character(len=27) :: sr_name = "check_offline_time_coverage"
     integer(kind=4)    :: ifile, ncid, vid, tid, ierr, nrec, nfound
     integer(kind=4), dimension(1) :: dimids
     real(kind=8), allocatable :: tvals(:)

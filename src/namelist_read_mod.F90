@@ -109,8 +109,9 @@ contains
    call read_nml_tracers
    call read_nml_implicit_fs
    call read_nml_tracer_adv
-   ! The barotropic mode is not stepped offline, so ndtfast is not needed there
-   if (.not. offline_on) call check_ndtfast(fs_on)   ! TIME_STEPPING ndtfast: required with the split free surface
+   ! TIME_STEPPING ndtfast: required with the split free surface. The barotropic mode is not
+   ! stepped offline, so there it falls back as with the implicit free surface.
+   call check_ndtfast(fs_on .or. offline_on)
    call read_nml_nhmg
    if (nhmg_on .and. fs_on) call error_log%raise_global(context=trim(module_name)//"/read_namelists",&
    &info="nhmg = .true. (NHMG_SETTINGS) does not work with fs_mode = 'implicit' (IMPLICIT_FS)")

@@ -27,7 +27,7 @@ title = "my roms run"     ! title used in output metadata
 !-------------
 ntimes = 20               ! (required) Number of time steps in this run
 dt = 40                   ! (required) Time step (seconds)
-ndtfast = 30              ! (required with the split free surface) Number of fast time-steps per slow timestep; not used with fs_mode = 'implicit'
+ndtfast = 30              ! (required with the split free surface) Number of fast time-steps per slow timestep; not used with fs_mode = 'implicit' or offline = .true.
 ninfo = 1                 ! Number of steps between runtime diagnostics (STDOUT)
 code_check_mode = .false. ! Runtime diagnostics (STDOUT) formatted for code testing
 reference_date = 2000, 1, 1 ! Model reference date: year, month, day

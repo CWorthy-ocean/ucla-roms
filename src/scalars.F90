@@ -317,7 +317,7 @@ contains
       if (ntimes == nml_unset_int) call error_log%raise_global( &
       &   context = module_name//'/'//sr_name, info='TIME_STEPPING ntimes is required (no default)')
       ! ndtfast is required with the split free surface only: read_namelists checks it, and
-      ! sets dtfast, once IMPLICIT_FS has been read
+      ! sets dtfast, once IMPLICIT_FS and OFFLINE_SETTINGS have been read
     end if
     mpi_master_only write(*, &
     &  '(5x,A,I10,3x,A/9x,A,F11.4,2x,A/4x,A,I10,3x,A/6x,A,I10,3x,2A)' &
@@ -371,14 +371,15 @@ contains
     close(namelist_unit)
   end subroutine read_nml_scalars
 
-  subroutine check_ndtfast(implicit_fs)
+  subroutine check_ndtfast(no_split)
 !     TIME_STEPPING ndtfast has no default and the split free surface needs it. The implicit
-!     free surface does not use it (only set_weights and the output attributes read it), so
-!     there it falls back to a harmless 30. Called once IMPLICIT_FS is read; sets dtfast.
+!     free surface and offline mode do not use it (only set_weights and the output attributes
+!     read it), so there (no_split) it falls back to a harmless 30. Called once IMPLICIT_FS and
+!     OFFLINE_SETTINGS are read; sets dtfast.
     use error_handling_mod, only: error_log
-    logical, intent(in) :: implicit_fs
+    logical, intent(in) :: no_split
     if (ndtfast == nml_unset_int) then
-      if (implicit_fs) then
+      if (no_split) then
         ndtfast = 30
       else
         call error_log%raise_global(context=module_name//'/check_ndtfast', &

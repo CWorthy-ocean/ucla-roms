@@ -328,6 +328,21 @@ def test_temp_and_salt_keep_their_start_up_values(offline_runs, name):
             assert np.array_equal(his[v].values[rec], first), f"{v} at record {rec} differs from the start-up values"
 
 
+def test_ndtfast_may_be_left_out(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
+    """Offline steps no barotropic mode, so TIME_STEPPING ndtfast may be left out. It then falls back to 30,
+    as with the implicit free surface, and sets dtfast; the output attributes must not carry the 'not set'
+    marker."""
+    nml = _offline_namelist(input_dir, tracer_inputs, physics, bulk=False)
+    del nml["TIME_STEPPING"]["ndtfast"]
+    nml["TIME_STEPPING"]["ntimes"] = 2
+    offline_conf.run(nml, cwd=tmp_path)
+    his = sorted(tmp_path.glob("roms_his.*.0.nc"))
+    assert his, "the run wrote no history"
+    with xr.open_dataset(his[0], decode_cf=False) as ds:
+        assert int(ds.attrs["ndtfast"]) == 30
+        assert float(ds.attrs["dtfast"]) == pytest.approx(DT / 30)
+
+
 # ---- CDR-LiTE edge export (do_upscale) --------------------------------------------------------------------
 CDR_TRACERS = ("CDR_OAE_ALK1", "CDR_OAE_DIC1")
 SENSITIVITY = "carbonate_sensitivity.nc"
