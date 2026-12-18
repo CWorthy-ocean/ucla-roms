@@ -447,14 +447,16 @@ contains
 
 !----------------------------------------------------------------------
   subroutine nc_set_record_nofill(ncid)  ![
-    ! Switch off netCDF fill mode on rank 0's serial open of a PIO output
-    ! file, which only writes the time value of a new record before PIO
-    ! writes the fields. In fill mode, netCDF would first write _FillValue
-    ! into the whole new record of every record variable, from rank 0
-    ! alone, and PIO would then overwrite it (half the time of a 3-D
-    ! history write). The serial writers already open their files in
-    ! no-fill mode. A record variable that a writer does not write on
-    ! every record must then be filled explicitly (nc_fill_record).
+    ! Switch off netCDF fill mode on rank 0's serial opens of a PIO output
+    ! file, which write only a new record's time value before PIO writes
+    ! the fields (for a restart record, the fill value), and for a restart
+    ! record its scalars and time after them (see wrt_restart_file). In
+    ! fill mode, netCDF would first write _FillValue into the whole new
+    ! record of every record variable, from rank 0 alone, and PIO would
+    ! then overwrite it (half the time of a 3-D history write). The serial
+    ! writers already open their files in no-fill mode. A record variable
+    ! that a writer does not write on every record must then be filled
+    ! explicitly (nc_fill_record).
     !
     ! With mpi_masking all-land tiles have no rank, so no rank writes
     ! their points and the fill is what leaves them at _FillValue: keep it.
