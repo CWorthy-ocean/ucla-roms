@@ -78,7 +78,6 @@ Run it as any other case: `mpirun -n <np> ./roms namelist.nml`. Without PIO ROMS
 | `'carry'` | Each step starts from the surface the previous step diagnosed. The tracer inventory and the volume are both exact. The surface can drift from the saved one (OFF-VOL `zeta_dmax`); `offline_relax_zeta` (1/s) pulls it back at the cost of a small continuity residual. | For budgets and CDR accounting, and when you restart runs. This is what the test suite uses. |
 | `'read'` | The saved surface, without the budget. A uniform tracer does not stay uniform. | Only to compare with the other two. |
 
-
 ## 4. Reading the budget lines
 
 Every `ninfo` steps (`TIME_STEPPING`) the log gets one `OFF-VOL` line and one `OFF-INV` line per tracer, unless `offline_diagnostics = .false.`:
@@ -99,7 +98,7 @@ OFF-INV iic= ... tdays= ... trc=<name> inv= ... inv0= ... surf= ... gas= ... bry
 
 ## 5. Restarts, output and the upscaling export
 
-**Restarts.** With `offline_zeta_mode = 'carry'` a restarted run is bit for bit the continuous run (guaranteed and tested): restart files hold the carried free surface. Start the second run with the restart file as `inifile` and the physics file still in `frcfiles`. The one exception is `rho` with `offline_read_ts = .true.`: the start-up density of the restarted run is computed from the salt in the restart file, not the start-up salt.
+**Restarts.** With `offline_zeta_mode = 'carry'` a restarted run is bit for bit the continuous run, because restart files hold the carried free surface; in `'diagnose'` and `'read'` it is not guaranteed. Start the second run with the restart file as `inifile` and the physics file still in `frcfiles`. The one exception is `rho` with `offline_read_ts = .true.`: the start-up density of the restarted run is computed from the salt in the restart file, not the start-up salt.
 
 **Output.** `temp` and `salt` are not stepped. The history, averages and restart files hold their start-up values in every record. With `offline_read_ts = .true.` (needs `salinity = .true.`) the saved salt is read every step and the files carry it. The surface temperature read for CDR-LiTE or evaporation is not written to `temp`. In the first history record `omega` is 0, and `w` is computed from zero transports; every later record is computed by the step.
 
