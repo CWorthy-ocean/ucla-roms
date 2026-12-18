@@ -846,21 +846,19 @@ contains                  !]
     total_rec_rst = total_rec_rst +1
     rec_rst = rec_rst + 1
 
+    ! The record's time goes in last, after every field, and marks the
+    ! record complete. The file shows the new record before its fields are
+    ! in, whatever the order: rank 0's write below adds it to the record
+    ! count (at nf90_close), as PnetCDF would with the first field. So
+    ! rank 0 first writes the fill value as the record's time, and a run
+    ! killed before the end leaves a record whose time reads as fill, not
+    ! one step after the record before it (the check of get_init's exact
+    ! restart). With mpi_masking this open is in fill mode and fills the
+    ! whole record (see nc_set_record_nofill).
     if (mynode == 0) then
       ierr=nf90_open(fname_rst,nf90_write,ncid)
       call nc_set_record_nofill(ncid)
-
-      call ncwrite(ncid,'ocean_time',(/time/),(/rec_rst/))
-
-      call write_time_step( ncid, rec_rst, total_rec_rst)
-      call fs_rst_wrt_scal(ncid, rec_rst)      ! fs_mode = 'implicit': restart scalars
-      call frc_rst_wrt_scal(ncid, rec_rst)     ! the forcing record pairs held
-      if (apply_sponge_tune) then                        ! wrt_rst_ub writes the open sides only
-        if (.not. obc_west)  call nc_fill_record(ncid,'ub_west',rec_rst)
-        if (.not. obc_east)  call nc_fill_record(ncid,'ub_east',rec_rst)
-        if (.not. obc_north) call nc_fill_record(ncid,'ub_north',rec_rst)
-        if (.not. obc_south) call nc_fill_record(ncid,'ub_south',rec_rst)
-      endif
+      call nc_fill_record(ncid,'ocean_time',rec_rst)
       ierr=nf90_close (ncid)
     endif
     call error_log%abort_check()
@@ -940,13 +938,30 @@ contains                  !]
     if (use_marbl) call marbldrv_write_ss_vars_to_rst(ncid,rec_rst)
 #endif
 
+    call PIO_closefile(pio_FileDesc)
+    call MPI_Barrier(ocean_grid_comm, ierr)   ! every rank's fields are in the file
+
+    ! Rank 0 writes the record's scalars, and its time_step and time last.
     if (mynode == 0) then
+      ierr=nf90_open(fname_rst,nf90_write,ncid)
+      call nc_set_record_nofill(ncid)          ! the record exists: nothing to fill
+      call fs_rst_wrt_scal(ncid, rec_rst)      ! fs_mode = 'implicit': restart scalars
+      call frc_rst_wrt_scal(ncid, rec_rst)     ! the forcing record pairs held
+      if (apply_sponge_tune) then                        ! wrt_rst_ub writes the open sides only
+        if (.not. obc_west)  call nc_fill_record(ncid,'ub_west',rec_rst)
+        if (.not. obc_east)  call nc_fill_record(ncid,'ub_east',rec_rst)
+        if (.not. obc_north) call nc_fill_record(ncid,'ub_north',rec_rst)
+        if (.not. obc_south) call nc_fill_record(ncid,'ub_south',rec_rst)
+      endif
+      call write_time_step( ncid, rec_rst, total_rec_rst)
+      call ncwrite(ncid,'ocean_time',(/time/),(/rec_rst/))
+      ierr=nf90_close (ncid)
+
       write(*,'(7x,A,1x,F11.4,2x,A,I7,1x,A,I4,A,I4,1x,A,I3)')&
       &'ocean_vars :: wrote restart, tdays =', tdays,&
       &'step =', iic, 'rec =', rec_rst, '/', total_rec_rst
     endif
-
-    call PIO_closefile(pio_FileDesc)
+    call error_log%abort_check()
 
 #else ! PARALLEL_IO
 
