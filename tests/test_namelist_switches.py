@@ -251,9 +251,6 @@ STOPS = {
                         ["OFFLINE_SETTINGS: offline = .true. does not work with diag_uv = .true."]),
     "offline_diag_trc": ("DIAGNOSTICS_SETTINGS", {"diag_trc": True},
                          ["OFFLINE_SETTINGS: offline = .true. does not work with diag_trc = .true."]),
-    "offline_upscale": ("UPSCALE_SETTINGS", {"do_upscale": True},
-                        ["OFFLINE_SETTINGS: offline = .true. does not write the upscaling output: "
-                         "set do_upscale = .false."]),
     "offline_isoneutral": ("NUMERICS_SETTINGS", {"adv_isoneutral": True},
                            ["OFFLINE_SETTINGS: offline = .true. does not work with adv_isoneutral = .true."]),
     "offline_cdr_volume": ("CDR_FRC_SETTINGS", {"cdr_volume": True},
@@ -306,8 +303,6 @@ def test_switch_stops(physics_conf, input_dir, tmp_path, case):
         nml["PARAM_SETTINGS"]["nt_passive"] = max(nml["PARAM_SETTINGS"].get("nt_passive", 0), 1)
         if case == "offline_sponge_tune":  # apply_sponge_tune stops on its own without calc_pflx
             nml.setdefault("CALC_PFLX_SETTINGS", {}).update(calc_pflx=True, pflx_timescale=3600)
-        if case == "offline_upscale":  # do_upscale stops on its own without MARBL or CDR_LITE tracers
-            nml["PARAM_SETTINGS"]["nt_cdr_oae"] = 1
     if case in RATE_LEFT_OUT:
         # a rate the switch needs is left out
         rate = {"restore_sst": "dSSTdt", "restore_sss": "dSSSdt", "restore_dic_alk": "dCdt"}[next(iter(keys))]

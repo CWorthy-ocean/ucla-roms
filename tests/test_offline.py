@@ -19,7 +19,9 @@ holding when later commits change the offline numerics at roundoff:
   multiple of 3, where a bug in reading the next step's physics once showed. With
   ``offline_bulk_frc`` the SST is read, and it must not reach ``temp`` in the output
   or the restart file, or the restarted run's start-up density would differ;
-- temp and salt are not stepped: every history record holds their start-up values.
+- temp and salt are not stepped: every history record holds their start-up values;
+- the CDR-LiTE edge export (``do_upscale``) is written and closes against the OFF-INV boundary
+  term of the same tracer (``test_upscale_export_closes_boundary_budget``).
 
 The test uses ``offline_zeta_mode = 'carry'``, where the inventory is exact and the
 volume budget (``vol_resid``) closes. With ``offline_read_ts`` the saved salt is read
@@ -73,10 +75,10 @@ def offline_conf(tmp_path_factory) -> ROMSConfiguration:
     return conf
 
 
-@pytest.fixture(scope="module")
-def tracer_inputs(input_dir, tmp_path_factory) -> Path:
-    """The initial and boundary files of the suite with two passive tracers added, partitioned as the suite runs."""
-    out = tmp_path_factory.mktemp("offline_inputs")
+def _write_tracer_inputs(input_dir: Path, out: Path, smooth: tuple, uniform: tuple) -> Path:
+    """The initial and boundary files of the suite with tracers added, partitioned as the suite runs:
+    ``smooth`` tracers get a smooth field (phase 0 in the boundary file, 1 in the initial file), ``uniform``
+    ones are 1 with boundary values 1."""
     params = create_test_namelist_dict(input_dir)["PARAM_SETTINGS"]
     layout = f"{params['np_xi']} {params['np_eta']}"
     for name in INPUTS:
@@ -85,15 +87,27 @@ def tracer_inputs(input_dir, tmp_path_factory) -> Path:
         if name == INPUTS[0]:
             for side in SIDES:
                 template = ds[f"temp_{side}"]
-                ds[f"passive_tracer1_{side}"] = (template.dims, _smooth(template, 0.0))
-                ds[f"passive_tracer2_{side}"] = (template.dims, np.ones(template.shape, np.float32))
+                for tracer in smooth:
+                    ds[f"{tracer}_{side}"] = (template.dims, _smooth(template, 0.0))
+                for tracer in uniform:
+                    ds[f"{tracer}_{side}"] = (template.dims, np.ones(template.shape, np.float32))
         else:
             template = ds["temp"]
-            ds["passive_tracer1"] = (template.dims, _smooth(template, 1.0))
-            ds["passive_tracer2"] = (template.dims, np.ones(template.shape, np.float32))
+            for tracer in smooth:
+                ds[tracer] = (template.dims, _smooth(template, 1.0))
+            for tracer in uniform:
+                ds[tracer] = (template.dims, np.ones(template.shape, np.float32))
         ds.to_netcdf(out / name, format="NETCDF3_64BIT")
         subprocess.run(f"partit {layout} {name}", cwd=out, shell=True, check=True)
     return out
+
+
+@pytest.fixture(scope="module")
+def tracer_inputs(input_dir, tmp_path_factory) -> Path:
+    """The initial and boundary files of the suite with two passive tracers added, partitioned as the suite runs."""
+    return _write_tracer_inputs(
+        input_dir, tmp_path_factory.mktemp("offline_inputs"), ("passive_tracer1",), ("passive_tracer2",)
+    )
 
 
 def _online_namelist(input_dir: Path) -> dict:
@@ -291,3 +305,97 @@ def test_temp_and_salt_keep_their_start_up_values(offline_runs, name):
         assert np.abs(first).max() > 0
         for rec in range(1, his.sizes["time"]):
             assert np.array_equal(his[v].values[rec], first), f"{v} at record {rec} differs from the start-up values"
+
+
+# ---- CDR-LiTE edge export (do_upscale) --------------------------------------------------------------------
+CDR_TRACERS = ("CDR_OAE_ALK1", "CDR_OAE_DIC1")
+SENSITIVITY = "carbonate_sensitivity.nc"
+
+
+@pytest.fixture(scope="module")
+def cdr_inputs(input_dir, tmp_path_factory) -> Path:
+    """The initial and boundary files with the two CDR_LITE tracers of ``nt_cdr_oae = 1``: ALK1 smooth, DIC1 uniform."""
+    out = _write_tracer_inputs(
+        input_dir, tmp_path_factory.mktemp("offline_cdr_inputs"), (CDR_TRACERS[0],), (CDR_TRACERS[1],)
+    )
+    # CDR_LITE tracers read the carbonate sensitivities of their air-sea CO2 flux from frcfiles. Zero marks a
+    # missing record (no gas exchange), which keeps the surface flux out of the budget; the records bracket the run
+    with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
+        shape = (2, *grid["mask_rho"].shape)
+    ds = xr.Dataset()
+    for name in ("ddic_dco2", "ddic_dalk"):
+        ds[f"{name}_time"] = (f"{name}_time", np.array([3600.0, 3700.0]), {"units": "days since 2000-01-01"})
+        ds[name] = ((f"{name}_time", "eta_rho", "xi_rho"), np.zeros(shape))
+    ds.to_netcdf(out / SENSITIVITY, format="NETCDF3_64BIT")
+    params = create_test_namelist_dict(input_dir)["PARAM_SETTINGS"]
+    subprocess.run(f"partit {params['np_xi']} {params['np_eta']} {SENSITIVITY}", cwd=out, shell=True, check=True)
+    return out
+
+
+@pytest.fixture(scope="module")
+def upscale_run(offline_conf, input_dir, cdr_inputs, physics, tmp_path_factory) -> dict:
+    """An offline run of the two CDR_LITE tracers with ``do_upscale``, one ``_uscl`` record per step, and a
+    boundary sponge on the tracers strong enough that much of what leaves goes by mixing (as in
+    test_upscaling.py): ``{"dir": run directory, "log": its output}``."""
+    nml = _offline_namelist(input_dir, cdr_inputs, physics, bulk=False)
+    nml["PARAM_SETTINGS"].update(nt_passive=0, nt_cdr_oae=1)
+    nml["INITIAL_CONDITIONS"]["inifile"] = str(cdr_inputs / INPUTS[1])
+    nml["FORCING_FILES"]["frcfiles"][0] = str(cdr_inputs / INPUTS[0])
+    nml["FORCING_FILES"]["frcfiles"].append(str(cdr_inputs / SENSITIVITY))
+    nml["V_SPONGE_SETTINGS"]["v_sponge"] = 400.0
+    nml["UPSCALE_SETTINGS"].update(do_upscale=True, output_period_upscale=DT, nrpf_upscale=NHALF)  # divides the restart period
+    run_dir = tmp_path_factory.mktemp("offline_upscale")
+    log = offline_conf.run(nml, cwd=run_dir, capture_output=True)
+    return {"dir": run_dir, "log": log}
+
+
+def _upscale_export(run_dir: Path, tracer: str) -> tuple:
+    """The outward export of ``tracer`` through all open sides, integrated over the run, and the sum of the
+    absolute side totals: each ``_uscl`` record averages one window, ``[avg_begin_time, avg_end_time]``, of
+    the per-step boundary rates. Serial I/O writes one file per boundary rank, each with the sides of its own
+    tile."""
+    total = 0.0
+    scale = 0.0
+    sides_seen = set()
+    for piece in sorted(run_dir.glob("roms_uscl.*.nc")):
+        with xr.open_dataset(piece, decode_times=False, decode_timedelta=False) as ds:
+            length = ds["avg_end_time"].values - ds["avg_begin_time"].values
+            np.testing.assert_allclose(length, DT, rtol=0, atol=1e-6)  # one step per record
+            for side in SIDES:
+                if f"{tracer}_add_{side}" not in ds:
+                    continue
+                per_record = ds[f"{tracer}_add_{side}"].values.reshape(len(length), -1).sum(axis=1)
+                total += float(np.sum(per_record * length))
+                scale += float(np.sum(np.abs(per_record) * length))
+                sides_seen.add(side)
+    assert sides_seen == set(SIDES)
+    return total, scale
+
+
+def _final_inflow(output: str, tracer: str) -> float:
+    """The cumulative boundary inflow ``bry`` of the last OFF-INV line of ``tracer``: net advective
+    and mixing flux through the open-boundary, river and wet/dry faces, as the budget counts it."""
+    num = r"([-+0-9.EeD]+)"
+    values = re.findall(rf"OFF-INV .*? trc={tracer} .*? bry=\s*{num}", output)
+    assert len(values) >= NTIMES, f"OFF-INV lines of {tracer} missing"
+    return _number(values[-1])
+
+
+@pytest.mark.parametrize("tracer", CDR_TRACERS)
+def test_upscale_export_closes_boundary_budget(upscale_run, tracer):
+    """What the ``_uscl`` file exports of a CDR_LITE tracer, integrated over the run, is minus the OFF-INV
+    ``bry`` term of that tracer.
+
+    The two are the same faces: the test run has no river, and its interior land has no flux, so the faces the
+    budget counts (open-boundary and wet/dry faces, which ``offline_acc_bry_flux`` takes in step3d_t and t3dmix)
+    carry flux only where ``wrt_upscale`` exports it (step3d_t's ``calc_forcing_rates`` and the
+    ``add_mixing_rates`` calls), outward instead of inward. They agree to the 7 digits the log prints (the sums
+    differ only in order).
+    A missing or misplaced ``wrt_upscale`` call, such as before ``t3dmix`` where the mixing flux
+    is lost, breaks it: the sponge's share is a large part of what crosses."""
+    # one record per step, in files that cover the run
+    assert sorted(upscale_run["dir"].glob("roms_uscl.*.nc")), "no _uscl file written"
+    export, scale = _upscale_export(upscale_run["dir"], tracer)
+    inflow = _final_inflow(upscale_run["log"], tracer)
+    assert scale > 0 and abs(inflow) > 0, "nothing crossed the boundary: the test cannot see an error"
+    np.testing.assert_allclose(export, -inflow, rtol=0, atol=1e-5 * scale)

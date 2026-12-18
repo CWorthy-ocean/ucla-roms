@@ -24,6 +24,7 @@ module offline_step_mod
   !                                                        and step3d_t
   !   offline_flx (set_HUV + flux fix) / omega            fluxes at n+1/2
   !   step3d_t                                            corrector -> t at n+1
+  !   t3dmix, then wrt_upscale (do_upscale)               CDR-LiTE edge export of the step
   !
   ! Skipped relative to online: prsgrd, step3d_uv1/2, set_HUV1, the step2d loop,
   ! visc3d, set_weights, lmd_vmix (AKs is read, not computed), rho_eos.
@@ -922,6 +923,7 @@ contains
     use param, only: itemp
     use t3dmix_mod, only: t3dmix => t3dmix_s
     use cdr_frc, only: set_cdr_frc, cdr_source
+    use upscale_output, only: wrt_upscale, do_upscale
     use bulk_frc, only: set_wind_frc
     use surf_flux, only: set_carbonate_sensitivity, bulk_frc_on
     implicit none
@@ -1108,6 +1110,11 @@ contains
     call step3d_t(0, tstep=iic)      ! -> t at n+1, incl. vertical diffusion
 
     if (diff_on) call t3dmix         ! horizontal diffusion, incl. the open-boundary sponge
+
+    ! CDR-LiTE edge export, as in roms_step: after t3dmix, so the boundary rates hold this
+    ! step's advective flux (step3d_t) plus its horizontal mixing flux (t3dmix), and before
+    ! time advances (wrt_upscale labels the window with the start of the step)
+    if (do_upscale) call wrt_upscale
 
     if (offline_diagnostics) then    ! advective (step3d_t) + diffusive (t3dmix) inflow
       cum_bry(:) = cum_bry(:) + dt*bflx(:)

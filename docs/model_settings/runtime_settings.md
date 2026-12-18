@@ -455,7 +455,7 @@ Every point of a nesting file needs parent water around it to interpolate from. 
 ### `UPSCALE_SETTINGS`
 (read by module `upscale_output.F90`)
 
-Optional: without the group there is no such output. ROMS stops on `do_upscale = .true.` unless the run has MARBL tracers (`use_marbl = .true.`) or `CDR_LITE` tracers (`nt_cdr_oae` or `nt_cdr_dor` > 0), and with `spherical = .false.` ([`GRID_SETTINGS`](#grid_settings)). The ALK and DIC fluxes are written only with the MARBL tracers, the `CDR_LITE` fluxes with or without them.
+Optional: without the group there is no such output. ROMS stops on `do_upscale = .true.` unless the run has MARBL tracers (`use_marbl = .true.`) or `CDR_LITE` tracers (`nt_cdr_oae` or `nt_cdr_dor` > 0), and with `spherical = .false.` ([`GRID_SETTINGS`](#grid_settings)). The ALK and DIC fluxes are written only with the MARBL tracers, the `CDR_LITE` fluxes with or without them. With `offline = .true.` ([`OFFLINE_SETTINGS`](#offline_settings)) the run has no MARBL tracers, so the file holds the `CDR_LITE` fluxes, which the offline step computes as the online step does.
 
 Settings controlling CDR upscaling: recording the fluxes of CDR-relevant tracers through the open boundaries of a child domain, so that its parent domain can be re-run with them as CDR forcing to follow their further propagation. The fluxes cover advection and horizontal mixing, for the ALK and DIC perturbations (relative to their ALT_CO2 analogues) and for any `CDR_LITE` tracers.
 
@@ -719,7 +719,6 @@ With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SE
 - `use_marbl = .true.` (MARBL builds): offline advances passive and CDR_LITE tracers only.
 - `fs_mode = 'implicit'` (`IMPLICIT_FS`), `nhmg = .true.` (`NHMG_SETTINGS`), `adv_isoneutral = .true.` (`NUMERICS_SETTINGS`).
 - `do_extract = .true.` (`EXTRACT_DATA_SETTINGS`), `pipe_source = .true.` (`PIPE_FRC_SETTINGS`), `apply_sponge_tune = .true.`, `diag_uv = .true.` or `diag_trc = .true.`.
-- `do_upscale = .true.` (`UPSCALE_SETTINGS`): the offline step does not write the upscaling output.
 - `cdr_volume = .true.` (`CDR_FRC_SETTINGS`): offline zeta is diagnosed from the saved barotropic flux, which has no source volume.
 - `wrt_Akt` or `wrt_avg_Akt` `.true.` (both default `.true.`): offline keeps one Akt slot; set both to `.false.`.
 - `vmix_scheme = 'analytical'`: `ana_vmix` would overwrite the saved Akt.
