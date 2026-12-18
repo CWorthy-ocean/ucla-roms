@@ -15,19 +15,20 @@ Write a history file (or an averages file) that holds, on the same grid as the o
 | `zeta` | `wrt_Z` |
 | `ubar`, `vbar` | `wrt_Ub`, `wrt_Vb` |
 | `u`, `v` | `wrt_U`, `wrt_V` |
-| `AKs` | `wrt_Aks` |
+| `AKs` | `wrt_Aks` (written only with `salinity = .true.`) |
 | `temp` | `wrt_temp` in [`TS_OUTPUT_SETTINGS`](runtime_settings.md#ts_output_settings) |
 
 All of these are on by default except that you must switch on the file itself (`wrt_file_his`). Only `temp` is used as a surface field, for the gas transfer velocity of CDR-LiTE tracers and for evaporation. Without `ubar` and `vbar` set `offline_ubar_from_u = .true.`; the barotropic flux is then taken from `u` and `v`, and the diagnosed free surface differs a little more from the saved one.
 
-How often to save is the choice that matters most. Offline ROMS interpolates the saved fields linearly in time between records and rebuilds the barotropic flux from them. The saved free surface and the flux then agree only when the records are close together. With records hours or days apart, `'diagnose'` leaks tracer at every restart and `'carry'` drifts away from the saved surface (section 3). Save every step of the online run if you can, or at least every few steps. The offline `dt` need not equal the online one.
+How often to save is the choice that matters most. Offline ROMS interpolates the saved fields linearly in time between records and rebuilds the barotropic flux from them. The saved free surface and the flux then agree only when the records are close together. With records hours or days apart, `'diagnose'` leaks tracer at every step and `'carry'` drifts away from the saved surface (section 3). Save every step of the online run if you can, or at least every few steps. The offline `dt` need not equal the online one.
 
 Two more points:
 
-- Set `wrt_swflx = .true.` in [`SURF_FLX_OUTPUT_SETTINGS`](runtime_settings.md#surf_flx_output_settings) as well. It is not read today, but the flux correction that will take rain and evaporation out of the saved surface change needs it (section 6).
 - The saved records must cover the offline run plus one record: the first record at or before the start time, and at least one record strictly after `start_time + ntimes*dt`. ROMS checks this at start-up and stops if it is not so.
 
 ## 2. The offline namelist
+
+Start from the online namelist. Offline stops at start-up on settings it cannot serve (NHMG, `diag_uv`/`diag_trc`, extraction, sponge tuning, CDR volume sources, isoneutral advection, analytical vertical mixing, ...), and each message names the key to change; the list is under [`OFFLINE_SETTINGS`](runtime_settings.md#offline_settings).
 
 List the physics file in `frcfiles`, next to the usual boundary and surface forcing files, and add the group:
 
@@ -38,6 +39,10 @@ List the physics file in `frcfiles`, next to the usual boundary and surface forc
 
 &PARAM_SETTINGS
   nt_passive = 2
+/
+
+&SURF_FRC_SETTINGS
+  surf_frc_type = 'bulk'
 /
 
 &OFFLINE_SETTINGS
@@ -59,9 +64,9 @@ What has to match the online run, because the offline run recomputes it:
 - Everything that acts on the tracers: the tracer advection ([`TRACER_ADVECTION_SETTINGS`](runtime_settings.md#tracer_advection_settings)), horizontal mixing (`tnu2`) and the sponge, the vertical mixing scheme (`'lmd'` or `'background'`; `AKs` is read, not computed), the grid, rivers and the open-boundary conditions.
 - With `offline_bulk_frc = .true.` (the default), the bulk forcing: `surf_frc_type = 'bulk'` and the same `bulk_tair_height` and `bulk_qair_height` as the online run, so that rain and evaporation come out the same. The surface forcing files must hold `swrad`, `lwrad`, `uwnd`, `vwnd`, `Tair`, `qair` and `rain`. With `offline_bulk_frc = .false.` there is no rain or evaporation, and only the wind is read, and only with CDR-LiTE tracers.
 
-`wrt_Akt` and `wrt_avg_Akt` default to `.true.` and must be `.false.`: an offline run has one `Akt` slot, which holds the saved `AKs`. `ndtfast` is not needed.
+`wrt_Akt` and `wrt_avg_Akt` default to `.true.` and must be `.false.`. `ndtfast` is not needed.
 
-Run it as any other case: `mpirun -n <np> ./roms namelist.nml`. Without PIO each rank reads its own piece of the physics files, so the offline run needs the same `NP_XI` by `NP_ETA` as the online run, or the files joined with `ncjoin` and split again with `partit`. Tracer initial values, boundary values and river concentrations are read as in an online run; a tracer missing from the boundary file has the boundary value 0.
+Run it as any other case: `mpirun -n <np> ./roms namelist.nml`. Without PIO ROMS reads the physics file of each rank, `<name>.<rank>.nc`: list the history file in `frcfiles` without the rank number, and run offline on the online run's `NP_XI` by `NP_ETA`. With `make PIO=yes` the name is read as written, so a joined file works. Tracer initial values, boundary values and river concentrations are read as in an online run; a tracer missing from the boundary file has the boundary value 0.
 
 ## 3. Which free surface the tracers carry
 
@@ -69,11 +74,10 @@ Run it as any other case: `mpirun -n <np> ./roms namelist.nml`. Without PIO each
 
 | Mode | What it does | Use it |
 |---|---|---|
-| `'diagnose'` (default) | Each step starts from the saved free surface. The free surface never drifts from the file, but the tracer content (`t*Hz`) jumps by the difference between the diagnosed and the saved surface from one step to the next, so the tracer inventory is not conserved to roundoff. | When the saved records are close together and a small inventory error is acceptable. |
+| `'diagnose'` (default) | Each step starts from the saved free surface. The free surface never drifts from the file, but the tracer content jumps by the difference between the diagnosed and the saved surface from one step to the next, so the tracer inventory is not conserved to roundoff. | When the saved records are close together and a small inventory error is acceptable. |
 | `'carry'` | Each step starts from the surface the previous step diagnosed. The tracer inventory and the volume are both exact. The surface can drift from the saved one (OFF-VOL `zeta_dmax`); `offline_relax_zeta` (1/s) pulls it back at the cost of a small continuity residual. | For budgets and CDR accounting, and when you restart runs. This is what the test suite uses. |
 | `'read'` | The saved surface, without the budget. A uniform tracer does not stay uniform. | Only to compare with the other two. |
 
-`offline_reuse_physics` (default `.true.`) takes the physics at the start of a step from the end of the previous step instead of reading it again. The result is the same bit for bit, with fewer reads. Leave it on.
 
 ## 4. Reading the budget lines
 
@@ -95,9 +99,9 @@ OFF-INV iic= ... tdays= ... trc=<name> inv= ... inv0= ... surf= ... gas= ... bry
 
 ## 5. Restarts, output and the upscaling export
 
-**Restarts.** With `offline_zeta_mode = 'carry'` a restarted run is bit for bit the continuous run: restart files hold the carried free surface. Start the second run with the restart file as `inifile` and the physics file still in `frcfiles`. The one exception is `rho` with `offline_read_ts = .true.`: the start-up density of the restarted run is computed from the salt in the restart file, not the start-up salt.
+**Restarts.** With `offline_zeta_mode = 'carry'` a restarted run is bit for bit the continuous run (guaranteed and tested): restart files hold the carried free surface. Start the second run with the restart file as `inifile` and the physics file still in `frcfiles`. The one exception is `rho` with `offline_read_ts = .true.`: the start-up density of the restarted run is computed from the salt in the restart file, not the start-up salt.
 
-**Output.** `temp` and `salt` are not stepped. The history, averages and restart files hold their start-up values in every record. With `offline_read_ts = .true.` (needs `salinity = .true.`) the saved salt is read every step and the files carry it. The surface temperature read for CDR-LiTE or evaporation is not written to `temp`. In the first history record `omega` is 0, and `w` is computed from zero transports (the start-up `diag` line reports zero Courant numbers); every later record is computed by the step.
+**Output.** `temp` and `salt` are not stepped. The history, averages and restart files hold their start-up values in every record. With `offline_read_ts = .true.` (needs `salinity = .true.`) the saved salt is read every step and the files carry it. The surface temperature read for CDR-LiTE or evaporation is not written to `temp`. In the first history record `omega` is 0, and `w` is computed from zero transports; every later record is computed by the step.
 
 **Upscaling export.** `do_upscale = .true.` in [`UPSCALE_SETTINGS`](runtime_settings.md#upscale_settings) writes the CDR-LiTE edge fluxes (`<tracer>_add_<side>` in the `_uscl` files) from an offline run just as an online run does, so that the parent grid can be run with them. It needs CDR-LiTE tracers (`nt_cdr_oae` or `nt_cdr_dor`), since there is no MARBL offline.
 
@@ -108,4 +112,4 @@ ROMS stops at start-up, with a message that starts `OFFLINE_SETTINGS: offline = 
 - MARBL (`use_marbl`): offline advances passive and CDR-LiTE tracers only.
 - `fs_mode = 'implicit'` ([Implicit free surface](implicit_free_surface.md)): set the split free surface. The online run may have used either; this restriction is about the offline run only.
 - `passive_horizontal = 'mpdata'` and `passive_posdef_limit = .true.`: their fluxes are not part of the budget the offline run reads.
-- `offline_flux_cor = .true.` together with `offline_bulk_frc = .true.`: the flux correction (the file with the coefficients `du_cor0` and following, which makes the carried surface follow the interpolated saved one when records are far apart) does not yet remove rain and evaporation from the saved surface change, so for now a corrected run (`'carry'`, `offline_bulk_frc = .false.`) has no rain or evaporation.
+- `offline_flux_cor = .true.` together with `offline_bulk_frc = .true.` is refused; see the [settings table](runtime_settings.md#offline_settings).
