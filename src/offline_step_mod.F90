@@ -273,8 +273,8 @@ module offline_step_mod
   ! swflx (make_flux_cor.py subtracts it from the saved change; the run then reads
   ! the same one, offline_read_swflx = .true.), or none (swflx = 0).  It is never
   ! made for the bulk recomputation, so offline_bulk_frc = .true. is refused with
-  ! offline_flux_cor, and a file that states its swflx_source is checked against
-  ! offline_read_swflx (init_offline_flux_cor).  A run with rain and a flux
+  ! offline_flux_cor, and a file that states its swflx_source ('saved:NAME' or
+  ! 'none') is checked against offline_read_swflx (init_offline_flux_cor).  A run with rain and a flux
   ! correction therefore needs the saved swflx.  Volume and tracer crossing the open
   ! boundaries change by the correction's boundary flux, which bry counts.
   !

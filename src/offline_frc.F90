@@ -25,7 +25,8 @@ module offline_frc
   ! time at the caller's frc_time, in place of the bulk recomputation or zero.  Its files
   ! must cover the run as those of zeta do.  A flux correction (offline_flux_cor) made
   ! with a saved swflx is consistent only with this read; one made without is consistent
-  ! only with swflx = 0 (init_offline_flux_cor checks the file's swflx_source).
+  ! only with swflx = 0 (init_offline_flux_cor checks the file's swflx_source,
+  ! 'saved:NAME' or 'none').
   !
   ! The physics must cover the whole run: the first record must be at or before
   ! the start time and at least one record must lie strictly after
