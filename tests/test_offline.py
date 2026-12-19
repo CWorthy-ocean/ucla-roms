@@ -482,6 +482,43 @@ def test_temp_and_salt_keep_their_start_up_values(offline_runs, name):
             assert np.array_equal(his[v].values[rec], first), f"{v} at record {rec} differs from the start-up values"
 
 
+def _physics_with_temp(physics: Path, out: Path, levels: slice, shift: float = 8.0) -> Path:
+    """A copy of the saved physics (the per-rank files the runs read, next to the joined ``physics`` file) with ``shift``
+    added to ``temp`` at ``levels`` (the vertical axis, level 1 first, level nz last); returns the joined file's name in ``out``."""
+    tiles = sorted(physics.parent.glob(physics.name[: -len(".nc")] + ".?.nc"))
+    assert tiles, "the physics run left no per-rank files"
+    for tile in tiles:
+        with xr.open_dataset(tile, decode_cf=False) as ds:
+            ds = ds.load()
+        temp = ds["temp"].values.copy()
+        temp[:, levels] += shift
+        ds["temp"] = (ds["temp"].dims, temp, ds["temp"].attrs)
+        ds.to_netcdf(out / tile.name, format="NETCDF3_64BIT", unlimited_dims=["time"])
+    return out / physics.name
+
+
+def test_sst_is_the_top_level_of_the_saved_temp(offline_conf, input_dir, tracer_inputs, physics, offline_runs, tmp_path_factory):
+    """Offline uses the saved ``temp`` at its top level (``k = nz``) only: here with ``offline_bulk_frc`` the evaporation, so
+    the P - E volume of the budget (``pe_vol``). Changing every level but the top one changes nothing; changing the top one
+    does. A reader that took another level (level 1, the bottom), or averaged the levels, would fail the first check."""
+    with xr.open_dataset(physics, decode_cf=False) as ds:
+        nz = ds.sizes["s_rho"]
+    reference = _budget(offline_runs["bulk_full"]["log"])["pe_vol"]
+    assert len(reference) >= NTIMES and max(abs(v) for v in reference) > 0
+
+    def pe_vol(name: str, levels: slice) -> list:
+        out = tmp_path_factory.mktemp(f"offline_sst_{name}")
+        (out / "physics").mkdir()  # not the run directory: the run writes a history of the same name
+        moved = _physics_with_temp(physics, out / "physics", levels)
+        log = offline_conf.run(
+            _offline_namelist(input_dir, tracer_inputs, moved, bulk=True), cwd=out, capture_output=True
+        )
+        return _budget(log)["pe_vol"]
+
+    assert pe_vol("below_top", slice(0, nz - 1)) == reference, "a level below the top one reached the SST"
+    assert pe_vol("top", slice(nz - 1, nz)) != reference, "the top level did not reach the SST: the test cannot see an error"
+
+
 def test_ndtfast_may_be_left_out(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
     """Offline steps no barotropic mode, so TIME_STEPPING ndtfast may be left out. It then falls back to 30,
     as with the implicit free surface, and sets dtfast; the output attributes must not carry the 'not set'

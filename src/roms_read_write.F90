@@ -106,6 +106,12 @@ module roms_read_write
     character(len=max_name_size)       :: ungridded_forcing_file=''
     logical                           :: time_interpolation = .true.
     logical                           :: convert_time_units = .false.  ! see ncforce
+    ! 0 (default): the whole record is read and returned. >0: only level klev of the
+    ! record is wanted and set_frc_data returns it in var3d(:,:,1). Without
+    ! PARALLEL_IO only that level is read (start k = klev, count 1) and vdata has one
+    ! level; with PARALLEL_IO the read decomposition is the whole 3-D field, so vdata
+    ! holds all levels and level klev of it is returned.
+    integer(kind=4)                           :: klev = 0
   end type ncforce3d
 
   integer(kind=4), target :: test_var
@@ -1121,7 +1127,7 @@ contains
     endif
   end subroutine set_frc_data_2d  !]
 ! ----------------------------------------------------------------------
-  subroutine set_frc_data_3d(nc,var3d,obry,gtype,klev)  ![
+  subroutine set_frc_data_3d(nc,var3d,obry,gtype)  ![
     implicit none
     character(len=15) :: sr_name = "set_frc_data_3d"
 ! input/outputs
@@ -1130,18 +1136,22 @@ contains
     real(kind=8),dimension(:,:,:),intent(out)   :: var3d ! time interpolated forcing data
     integer(kind=4),optional,   intent(in)    :: obry  ! bry=1, suppress terminal info, bry=2 display boundary
     character(len=1),optional,  intent(in)    :: gtype ! horizontal grid of the field: 'r' (default), 'u' or 'v'
-    integer(kind=4),optional,   intent(in)    :: klev  ! only level klev of the record, returned in var3d(:,:,1)
 
     ! local
     real(kind=8)    :: cff1,cff2  ! for time interpolations
     real(kind=8)    :: modtime    ! model time
     real(kind=8)    :: dummy_modtime=0  ! a dummy variable that does nothing
     integer(kind=4) :: bry
+    integer(kind=4) :: kk      ! level of vdata returned when nc%klev > 0
     character(len=1) :: gt
 
     integer(kind=4)           :: it1,it2
     logical :: first_fill     ! filling both slots for the first time (see frc_restart_exact)
     real(kind=8),dimension(2) :: vtimes
+
+    ! nc%klev > 0: vdata holds one level (index 1) or, with PARALLEL_IO, all of them
+    kk = 0
+    if (nc%klev > 0) kk = min(nc%klev, size(nc%vdata,3))
 
     if (present(obry)) then
       bry = obry
@@ -1199,8 +1209,8 @@ contains
       vtimes  = nc%times
       cff1=( vtimes(it2)-modtime )/( vtimes(it2)-vtimes(it1) )
       cff2=( modtime-vtimes(it1) )/( vtimes(it2)-vtimes(it1) )
-      if (present(klev)) then
-        var3d(:,:,1) = cff1*nc%vdata(:,:,klev,it1) + cff2*nc%vdata(:,:,klev,it2)
+      if (nc%klev > 0) then
+        var3d(:,:,1) = cff1*nc%vdata(:,:,kk,it1) + cff2*nc%vdata(:,:,kk,it2)
       else
         var3d = cff1*nc%vdata(:,:,:,it1) + cff2*nc%vdata(:,:,:,it2)
       endif
@@ -1214,8 +1224,8 @@ contains
         &info=error_info)
       endif
     else
-      if (present(klev)) then
-        var3d(:,:,1) = nc%vdata(:,:,klev,it1)
+      if (nc%klev > 0) then
+        var3d(:,:,1) = nc%vdata(:,:,kk,it1)
       else
         var3d = nc%vdata(:,:,:,it1)
       endif
@@ -2191,6 +2201,7 @@ contains
     character(len=300) :: frcstr
     integer(kind=4)            :: irec,ifile
     integer(kind=4)            :: msg_size
+    integer(kind=4)            :: k0     ! first level read
 
     irec  = nc%irec
     ifile = nc%ifile
@@ -2198,6 +2209,14 @@ contains
     tname = nc%tname
     gt = 'r'
     if (present(gtype)) gt = gtype
+
+    ! nc%klev > 0 reads that level only (vdata has one level, so ncread's count is
+    ! one level); with PARALLEL_IO the read decomposition is the whole 3-D field,
+    ! so every level is read and set_frc_data_3d returns level klev of it.
+    k0 = 1
+#ifndef PARALLEL_IO
+    if (nc%klev > 0) k0 = nc%klev
+#endif
 
     if (nc%ungridded) then
       pio_gtype = '----'  ! ungridded data is read serially on rank 0 only;
@@ -2208,7 +2227,7 @@ contains
         &nc%times(it), nc%ungridded_forcing_file, first_fill=first_fill,&
         &convert_units=nc%convert_time_units)
         ncid = frc_read_ncid(nc%ungridded_forcing_file)
-        call ncread(ncid,vname,nc%vdata(:,:,:,it),(/1,1,1,irec/))
+        call ncread(ncid,vname,nc%vdata(:,:,:,it),(/1,1,k0,irec/))
       endif
       call MPI_Barrier(ocean_grid_comm, ierr)
       msg_size = size(nc%vdata(:,:,:,it))
@@ -2273,14 +2292,14 @@ contains
 #ifdef PARALLEL_IO
         pio_gtype = '3Dur'
 #endif
-        call ncread(ncid,vname,nc%vdata(x_:x1,y0:y1,:,it),(/1,1,1,irec/))
+        call ncread(ncid,vname,nc%vdata(x_:x1,y0:y1,:,it),(/1,1,k0,irec/))
       elseif (gt=='v') then
 #ifdef PARALLEL_IO
         pio_gtype = '3Dvr'
 #endif
-        call ncread(ncid,vname,nc%vdata(x0:x1,y_:y1,:,it),(/1,1,1,irec/))
+        call ncread(ncid,vname,nc%vdata(x0:x1,y_:y1,:,it),(/1,1,k0,irec/))
       else
-        call ncread(ncid,vname,nc%vdata(x0:x1,y0:y1,:,it),(/1,1,1,irec/))
+        call ncread(ncid,vname,nc%vdata(x0:x1,y0:y1,:,it),(/1,1,k0,irec/))
       endif
 #ifdef PARALLEL_IO
       ! The serial (pio_gtype=='----') branch above opened its own ncid; close it.
