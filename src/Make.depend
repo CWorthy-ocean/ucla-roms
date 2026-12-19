@@ -107,4 +107,4 @@ offline_step_mod.o : offline_step_mod.F90 set_global_definitions.h param.o error
 offline_frc.o : offline_frc.F90 set_global_definitions.h param.o roms_read_write.o ocean_vars.o surf_flux.o mixing.o tracers.o offline_settings_mod.o roms_mpi.o error_handling_mod.o pio_roms.o scalars.o
 offline_settings_mod.o : offline_settings_mod.F90 set_global_definitions.h namelist_open_mod.o error_handling_mod.o param.o
 offline_diag_mod.o : offline_diag_mod.F90 set_global_definitions.h open_boundary_mod.o param.o dimensions.o grid.o offline_substep_mod.o
-offline_substep_mod.o : offline_substep_mod.F90 set_global_definitions.h param.o dimensions.o open_boundary_mod.o ocean_vars.o error_handling_mod.o grid.o roms_mpi.o scalars.o offline_settings_mod.o tracers.o omega_mod.o
+offline_substep_mod.o : offline_substep_mod.F90 set_global_definitions.h param.o dimensions.o open_boundary_mod.o ocean_vars.o error_handling_mod.o grid.o roms_mpi.o scalars.o offline_settings_mod.o river_frc.o tracers.o omega_mod.o

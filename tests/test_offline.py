@@ -440,15 +440,10 @@ def test_restart_read_time_rounds_apart(input_dir):
     assert step_n1 != next_n, f"start time {start}: the read times agree, the restart test cannot see the bug"
 
 
-@pytest.mark.parametrize("prefix", ["", "bulk_", "read_swflx_"], ids=["no_bulk_frc", "bulk_frc", "read_swflx"])
-def test_restart_is_exact(offline_runs, prefix):
-    """N steps equal N/2 steps plus a restart for the rest, bit for bit, in every history variable that
-    is model state (all but FIRST_RECORD_DIAGNOSTICS at the restart record), rho included: offline does
-    not step temp and salt, so every record, and the restart, must carry their start-up values. With ``read_swflx_``
-    it also catches a missing read of the saved P - E at n (the predictor's omega then sees another swflx than the
-    continuous run's, which the restart does not repeat)."""
-    full = _history(offline_runs[f"{prefix}full"]["dir"])
-    restarted = _history(offline_runs[f"{prefix}restarted"]["dir"])
+def _assert_restart_exact(full_dir: Path, restarted_dir: Path):
+    """The restarted run's history equals the continuous run's from the restart on, bit for bit."""
+    full = _history(full_dir)
+    restarted = _history(restarted_dir)
     times_full = full["ocean_time"].values
     times_restarted = restarted["ocean_time"].values
     assert times_restarted[0] == NHALF * DT + times_full[0]
@@ -467,6 +462,16 @@ def test_restart_is_exact(offline_runs, prefix):
             if not np.array_equal(restarted[v].values[ir], full[v].values[jf]):
                 differ.append((v, float(times_restarted[ir])))
     assert differ == [], f"restart differs from the continuous run in {differ[:10]}"
+
+
+@pytest.mark.parametrize("prefix", ["", "bulk_", "read_swflx_"], ids=["no_bulk_frc", "bulk_frc", "read_swflx"])
+def test_restart_is_exact(offline_runs, prefix):
+    """N steps equal N/2 steps plus a restart for the rest, bit for bit, in every history variable that
+    is model state (all but FIRST_RECORD_DIAGNOSTICS at the restart record), rho included: offline does
+    not step temp and salt, so every record, and the restart, must carry their start-up values. With ``read_swflx_``
+    it also catches a missing read of the saved P - E at n (the predictor's omega then sees another swflx than the
+    continuous run's, which the restart does not repeat)."""
+    _assert_restart_exact(offline_runs[f"{prefix}full"]["dir"], offline_runs[f"{prefix}restarted"]["dir"])
 
 
 @pytest.mark.parametrize("name", ["full", "bulk_full"])
@@ -1392,3 +1397,148 @@ def test_skipping_is_exact_on_one_rank(offline_conf, input_dir, skip_inputs, phy
     for name in SKIP_TRACERS:
         assert np.array_equal(ha[name].values, hb[name].values), f"{name} differs"
     assert _skip_steps(logs["skip"]) == {"CDR_OAE_ALK1": 3, "CDR_OAE_DIC1": 3, "CDR_OAE_ALK3": 9, "CDR_OAE_DIC3": 9}
+
+
+# ---- local sub-steps (offline_substeps, offline_substep_mod.F90) -------------------------------------------------------
+# The box straddles both rank seams of the 2x2 layout (xi 20|21, eta 10|11) and sits clear of the open boundaries, where
+# no zone is made. The test box has no column near Courant number 0.9, so the zone is forced.
+BOX = [15, 24, 6, 13]
+ZONE_LINE = re.compile(r"OFFLINE substeps: step (\d+) N (\d+) zone columns (\d+)")
+
+
+def _zone_lines(log: str) -> list:
+    """``[(N, zone columns)]`` of every logged step."""
+    return [(int(n), int(c)) for _, n, c in ZONE_LINE.findall(log)]
+
+
+def _substep_nml(input_dir, tracer_inputs, physics, **offline) -> dict:
+    return _offline_namelist(input_dir, tracer_inputs, physics, bulk=False, offline_substeps=True, **offline)
+
+
+def _wet_values(input_dir, his, name="passive_tracer2"):
+    """The history values of ``name`` at the wet points, every record and level."""
+    with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
+        mask = grid["mask_rho"].values > 0
+    values = his[name].values
+    return values[np.broadcast_to(mask, values.shape)]
+
+
+@pytest.fixture(scope="module")
+def substep_runs(offline_conf, input_dir, tracer_inputs, physics, tmp_path_factory) -> dict:
+    """The switch on with no box ('empty'), with the forced box and N = 3 ('box'), and that run restarted ('box_restarted')."""
+    runs = {}
+
+    def do(name, nml):
+        run_dir = tmp_path_factory.mktemp(f"substep_{name}")
+        runs[name] = {"dir": run_dir, "log": offline_conf.run(nml, cwd=run_dir, capture_output=True)}
+
+    box = {"offline_substep_box": BOX, "offline_substep_n": 3}
+    do("empty", _substep_nml(input_dir, tracer_inputs, physics))
+    do("box", _substep_nml(input_dir, tracer_inputs, physics, **box))
+    first_rst = sorted(runs["box"]["dir"].glob("roms_rst.*.0.nc"))[0]
+    nml = _substep_nml(input_dir, tracer_inputs, physics, **box)
+    nml["INITIAL_CONDITIONS"]["inifile"] = str(first_rst.parent / (first_rst.name[: -len(".0.nc")] + ".nc"))
+    nml["TIME_STEPPING"]["ntimes"] = NTIMES - NHALF
+    do("box_restarted", nml)
+    return runs
+
+
+def test_substeps_without_a_zone_change_nothing(offline_runs, substep_runs):
+    """T1: the switch on, no box and no fast column: every tracer of every record equals the switch-off run."""
+    off, on = _history(offline_runs["full"]["dir"]), _history(substep_runs["empty"]["dir"])
+    for name in ("passive_tracer1", "passive_tracer2"):
+        assert np.array_equal(off[name].values, on[name].values), name
+    assert set(_zone_lines(substep_runs["empty"]["log"])) == {(0, 0)}
+
+
+def test_substeps_in_a_forced_box(offline_runs, substep_runs, input_dir):
+    """T2: a box across both rank seams, N = 3: the budget closes, a uniform tracer stays uniform, the zone exists and
+    changed the other tracer."""
+    log = substep_runs["box"]["log"]
+    _assert_budget_closes(log, bulk=False)
+    his = _history(substep_runs["box"]["dir"])
+    assert np.abs(_wet_values(input_dir, his) - 1.0).max() <= TOL
+    zones = _zone_lines(log)
+    assert len(zones) == NTIMES and all(n == 3 and c > 0 for n, c in zones)
+    off = _history(offline_runs["full"]["dir"])
+    assert np.abs(his["passive_tracer1"].values - off["passive_tracer1"].values).max() > 1e-6
+
+
+def test_substeps_restart_is_exact(substep_runs):
+    """T3: with the forced box, a run restarted mid-way equals the continuous run."""
+    _assert_restart_exact(substep_runs["box"]["dir"], substep_runs["box_restarted"]["dir"])
+
+
+def test_substeps_keep_to_the_rank_layout(offline_conf, input_dir, tracer_inputs, physics, substep_runs, tmp_path):
+    """T6: the forced-box run on 2x1 ranks equals the one on 2x2."""
+    nml = _relayout(_substep_nml(input_dir, tracer_inputs, physics, offline_substep_box=BOX, offline_substep_n=3),
+                    tmp_path / "inputs", 2, 1)
+    (tmp_path / "run").mkdir()
+    offline_conf.run(nml, cwd=tmp_path / "run", capture_output=True)
+    a, b = _history(substep_runs["box"]["dir"]), _history(tmp_path / "run")
+    for name in ("passive_tracer1", "passive_tracer2"):
+        assert np.array_equal(a[name].values, b[name].values), name
+
+
+def test_substep_zone_leaves_river_cells_out(offline_conf, input_dir, tracer_inputs, physics, substep_runs, tmp_path):
+    """T4: a box around the river's wet cells: the budget closes with the river (concentration 1 in the uniform tracer), and
+    the zone has fewer columns than the same box without the river, whose faces keep the ordinary flux."""
+    with xr.open_dataset(input_dir / "example_input_river_forcing.nc") as ex:
+        j, i = np.argwhere(ex["river_index"].values > 0)[0]
+    box = [max(int(i) - 4, 1), int(i) + 4, max(int(j) - 4, 1), int(j) + 4]
+    river = _river_file(tmp_path, input_dir, "river_box.nc", _ramp_times(0.0), 1.0, nt=4)
+    nml = _substep_nml(input_dir, tracer_inputs, physics, offline_substep_box=box, offline_substep_n=3)
+    nml["FORCING_FILES"]["frcfiles"].append(str(river))
+    nml["RIVER_FRC_SETTINGS"].update(river_source=True, nriv=1)
+    (tmp_path / "run").mkdir()
+    log = offline_conf.run(nml, cwd=tmp_path / "run", capture_output=True)
+    _assert_budget_closes(log, bulk=False)
+    with_river = _zone_lines(log)[0][1]
+    nml = _substep_nml(input_dir, tracer_inputs, physics, offline_substep_box=box, offline_substep_n=3)
+    (tmp_path / "plain").mkdir()
+    without = _zone_lines(offline_conf.run(nml, cwd=tmp_path / "plain", capture_output=True))[0][1]
+    assert 0 < with_river < without, (with_river, without, box)
+
+
+def test_substeps_are_closer_to_the_small_step(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
+    """T5: the whole interior forced, N = 2 at 2*DT, against plain runs at DT and 2*DT (histories at the same times):
+    the sub-stepped run is closer to the plain run at DT than the plain run at 2*DT is."""
+    his = {}
+    for name, dt, offline in (("small", DT, {}), ("big", 2 * DT, {}),
+                              ("sub", 2 * DT, {"offline_substeps": True, "offline_substep_n": 2, "offline_substep_box": [1, 39, 1, 19]})):
+        nml = _offline_namelist(input_dir, tracer_inputs, physics, bulk=False, **offline)
+        nml["TIME_STEPPING"].update(dt=dt, ntimes=NTIMES * DT // dt)
+        nml["BASIC_OUTPUT_SETTINGS"].update(output_period_his=2 * DT, nrpf_his=NTIMES // 2, output_period_rst=NTIMES * DT)
+        (tmp_path / name).mkdir()
+        offline_conf.run(nml, cwd=tmp_path / name, capture_output=True)
+        his[name] = _history(tmp_path / name)["passive_tracer1"].values
+    assert his["small"].shape == his["sub"].shape == his["big"].shape
+    wet = his["small"] != 0
+    dist = lambda a: np.linalg.norm((a - his["small"])[wet]) / np.linalg.norm(his["small"][wet])
+    d_sub, d_plain = dist(his["sub"]), dist(his["big"])
+    print(f"T5 truncation: d_sub = {d_sub:.4e}, d_plain = {d_plain:.4e}")
+    assert d_sub < d_plain
+
+
+@pytest.mark.parametrize("case", ["no_offline", "hsimt", "upscale", "n17", "box"])
+def test_substeps_stops(offline_conf, input_dir, tracer_inputs, physics, tmp_path, case):
+    """T7: the settings the sub-steps cannot serve stop the run, naming themselves."""
+    nml = _substep_nml(input_dir, tracer_inputs, physics)
+    off = nml["OFFLINE_SETTINGS"]
+    if case == "no_offline":
+        off["offline"] = False
+        message = "offline_substeps = .true. needs offline = .true."
+    elif case == "hsimt":
+        nml["TRACER_ADVECTION_SETTINGS"] = {"passive_horizontal": "hsimt"}
+        message = "needs passive_horizontal = 'u3'"
+    elif case == "upscale":
+        nml["UPSCALE_SETTINGS"] = {"do_upscale": True}
+        nml["PARAM_SETTINGS"]["nt_cdr_oae"] = 1     # do_upscale needs CDR_LITE tracers
+        message = "does not work with do_upscale = .true."
+    elif case == "n17":
+        off["offline_substep_n"] = 17
+        message = "needs 0 <= offline_substep_n <= 16"
+    else:
+        off["offline_substep_box"] = [10, 5, 1, 4]
+        message = "needs offline_substep_box = i0 i1 j0 j1 with i0 <= i1 and j0 <= j1"
+    assert_run_rejected(offline_conf, nml, tmp_path, [message], label=case, absent=["MPI_run_time ="])

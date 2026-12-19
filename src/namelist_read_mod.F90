@@ -148,7 +148,6 @@ contains
     &                               offline_substeps, offline_substep_n, offline_substep_box
     use tracer_adv_mod, only: passive_horizontal
     use upscale_output, only: do_upscale
-    use river_frc, only: river_source
     use sponge_tune, only: apply_sponge_tune
     use diagnostics, only: diag_uv, diag_trc
     use numerics_settings_mod, only: adv_isoneutral
@@ -223,10 +222,6 @@ contains
       &info="OFFLINE_SETTINGS: offline = .true. with offline_substeps = .true. needs passive_horizontal = 'u3' "//&
       &"(TRACER_ADVECTION_SETTINGS): the sub-steps replace the third-order upstream fluxes; "//&
       &"set passive_horizontal = 'u3' or offline_substeps = .false.")
-      if (river_source) call error_log%raise_global(context=ctx,&
-      &info="OFFLINE_SETTINGS: offline = .true. with offline_substeps = .true. does not work with river_source = .true. "//&
-      &"(RIVER_FRC_SETTINGS): the river faces use the thickness of each sub-step, so the budget would not close; "//&
-      &"set river_source = .false. or offline_substeps = .false.")
       if (do_upscale) call error_log%raise_global(context=ctx,&
       &info="OFFLINE_SETTINGS: offline = .true. with offline_substeps = .true. does not work with do_upscale = .true. "//&
       &"(UPSCALE_SETTINGS): the edge export would count the sub-steps; set do_upscale = .false. or offline_substeps = .false.")

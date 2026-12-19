@@ -1,0 +1,2 @@
+Offline runs can advance a zone of fast columns (outflow Courant number above 0.9) with ``N`` sub-steps of ``dt/N`` (``offline_substeps`` in ``OFFLINE_SETTINGS``, prototype, off by default); a run without fast columns is unchanged.
+- A correctness prototype, not a speed-up yet; it needs ``passive_horizontal = 'u3'`` and ``do_upscale = .false.``, and the zone avoids open boundaries and river faces.

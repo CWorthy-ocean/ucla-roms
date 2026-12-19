@@ -49,6 +49,7 @@ module offline_substep_mod
   real(kind=8), allocatable :: zone(:,:)        ! 1 in the zone (with halo), 0 outside
   real(kind=8), allocatable :: zraw(:,:)        ! 1 in a fast column, 0 elsewhere
   real(kind=8), allocatable :: ccol(:,:)        ! column outflow Courant number at dt (interior)
+  real(kind=8), allocatable :: rexcl(:,:)       ! 1 on a wet cell next to a river face (never in the zone)
 
   ! edge faces: u-faces (i,j) between cells (i-1,j) and (i,j), v-faces between (i,j-1) and (i,j), one of the
   ! two in the zone, both wet; esum_* hold the flux summed over the sub-steps times dt/N, per level and tracer
@@ -121,7 +122,8 @@ contains
     logical         :: in_box, grown
 
     if (.not. allocated(zone)) then
-      allocate( zone(GLOBAL_2D_ARRAY), zraw(GLOBAL_2D_ARRAY), ccol(GLOBAL_2D_ARRAY) )
+      allocate( zone(GLOBAL_2D_ARRAY), zraw(GLOBAL_2D_ARRAY), ccol(GLOBAL_2D_ARRAY), rexcl(GLOBAL_2D_ARRAY) )
+      call mark_river_cells
     endif
     zone = 0._8 ; zraw = 0._8 ; ccol = 0._8
     phase = PH_NONE ; in_inner_pass = .false. ; nsub = 0
@@ -142,7 +144,7 @@ contains
           in_box = iSW_corn+i >= offline_substep_box(1) .and. iSW_corn+i <= offline_substep_box(2) .and.&
           &        jSW_corn+j >= offline_substep_box(3) .and. jSW_corn+j <= offline_substep_box(4)
         endif
-        if ((c > c_fast .or. in_box) .and. .not. near_open(i,j)) zraw(i,j) = 1._8
+        if ((c > c_fast .or. in_box) .and. .not. near_open(i,j) .and. rexcl(i,j) < 0.5_8) zraw(i,j) = 1._8
       enddo
     enddo
     call exchange_xxx(zraw)
@@ -150,7 +152,7 @@ contains
     ! grow by ngrow cells (8-neighbour, repeated: the square of side 2*ngrow+1), same exclusions
     do j=1,ny
       do i=1,nx
-        if (rmask(i,j) < 0.5_8 .or. near_open(i,j)) cycle
+        if (rmask(i,j) < 0.5_8 .or. near_open(i,j) .or. rexcl(i,j) > 0.5_8) cycle
         grown = .false.
         do jj=j-ngrow,j+ngrow
           do ii=i-ngrow,i+ngrow
@@ -203,6 +205,34 @@ contains
     allocate( esum_u(nz,nt,max(neu,1)), esum_v(nz,nt,max(nev,1)) )
     esum_u = 0._8 ; esum_v = 0._8
   end subroutine substep_zone  !]
+
+  !----------------------------------------------------------------------
+  subroutine mark_river_cells  ![
+    ! The wet cells on either side of a river face (the lists calc_river_flux built when the river
+    ! locations were read, before the first step) stay out of the zone, so a river face keeps the
+    ! ordinary step's single flux and its budget term.
+    use grid, only: rmask
+    use river_frc, only: river_source, nriv_u, nriv_v, riv_u_i, riv_u_j, riv_v_i, riv_v_j
+    implicit none
+    integer(kind=4) :: f
+
+    rexcl = 0._8
+    if (.not. river_source) return
+    do f=1,nriv_u
+      call mark(riv_u_i(f)-1, riv_u_j(f))
+      call mark(riv_u_i(f),   riv_u_j(f))
+    enddo
+    do f=1,nriv_v
+      call mark(riv_v_i(f), riv_v_j(f)-1)
+      call mark(riv_v_i(f), riv_v_j(f))
+    enddo
+  contains
+    subroutine mark(i, j)
+      integer(kind=4), intent(in) :: i, j
+      if (i < -1 .or. i > nx+2 .or. j < -1 .or. j > ny+2) return
+      if (rmask(i,j) > 0.5_8) rexcl(i,j) = 1._8
+    end subroutine mark
+  end subroutine mark_river_cells  !]
 
   !----------------------------------------------------------------------
   subroutine build_edge_faces  ![
