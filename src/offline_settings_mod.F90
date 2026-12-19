@@ -58,6 +58,12 @@ module offline_settings_mod
   !                      from its units attribute).
   ! offline_ubar_from_u: the physics files hold no ubar/vbar; the barotropic
   !                      flux is the vertical integral of the saved u, v.
+  ! offline_substeps   : prototype: in a zone of fast columns (horizontal outflow Courant
+  !                      number above 0.9) advance the tracers N times with dt/N while the
+  !                      cells outside hold (offline_substep_mod).
+  ! offline_substep_n  : testing: N of the sub-steps; 0 = from the Courant number.
+  ! offline_substep_box: testing: global interior indices i0 i1 j0 j1 (1-based) forced
+  !                      into the zone; all 0 = none.
   character(len=16), public, protected :: offline_zeta_mode     = 'diagnose'
   real(kind=8),      public, protected :: offline_relax_zeta    = 0._8
   logical,           public, protected :: offline_bulk_frc      = .true.
@@ -69,6 +75,9 @@ module offline_settings_mod
   logical,           public, protected :: offline_skip_zero_tracers = .true.
   character(len=64), public, protected :: offline_time_name     = 'ocean_time'
   logical,           public, protected :: offline_ubar_from_u   = .false.
+  logical,           public, protected :: offline_substeps      = .false.
+  integer(kind=4),   public, protected :: offline_substep_n     = 0
+  integer(kind=4),   public, protected :: offline_substep_box(4) = 0
 
   public :: read_nml_offline
 
@@ -92,7 +101,8 @@ contains
     &                           offline_bulk_frc, offline_read_swflx, offline_diagnostics,&
     &                           offline_flux_cor, offline_reuse_physics,&
     &                           offline_read_ts, offline_time_name,&
-    &                           offline_ubar_from_u, offline_skip_zero_tracers
+    &                           offline_ubar_from_u, offline_skip_zero_tracers,&
+    &                           offline_substeps, offline_substep_n, offline_substep_box
 
     offline = .false.
     call open_namelist_file(namelist_unit)
@@ -109,7 +119,11 @@ contains
     end if
     offline_on = offline
 
-    if (.not. offline_on) return
+    if (.not. offline_on) then
+      if (offline_substeps) call error_log%raise_global(context=trim(module_name)//"/"//sr_name,&
+      &info="OFFLINE_SETTINGS: offline_substeps = .true. needs offline = .true.")
+      return
+    endif
 
     if (mynode == 0) write(*,'(/1x,A)') 'OFFLINE_SETTINGS: offline = .true. '//&
     &'(tracer-only run on saved physics, offline_zeta_mode = '''//trim(offline_zeta_mode)//''')'

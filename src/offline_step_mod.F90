@@ -307,7 +307,8 @@ module offline_step_mod
   use open_boundary_mod, only: ew_periodic, ns_periodic   ! the edge tests of compute_auxiliary_bounds.h
   use offline_settings_mod, only: offline_zeta_mode, offline_relax_zeta, offline_bulk_frc,&
   &offline_read_swflx, offline_diagnostics, offline_flux_cor, offline_reuse_physics, offline_ubar_from_u,&
-  &offline_skip_zero_tracers
+  &offline_skip_zero_tracers, offline_substeps
+  use offline_substep_mod, only: substep_zone, substep_inner, substep_outer_finish, substep_save_hz_n
   implicit none
   private
 
@@ -1198,6 +1199,7 @@ contains
     endif
 
     !=== predictor: fluxes at n, geometry already Hz(n) ==================
+    if (offline_substeps) call substep_save_hz_n   ! Hz(n), which the sub-steps interpolate from
     call offline_flx( 0, du_n, dv_n ) ! FlxU,FlxV from u(nrhs=nstp), Hz(n)
     call omega                       ! We,Wi at n
 
@@ -1266,7 +1268,12 @@ contains
     endif
 
     call update_skipped_tracers( .true. )   ! the inputs the corrector reads: release, flux, river
+    if (offline_substeps) then       ! the zone of fast columns takes N sub-steps first (offline_substep_mod)
+      call substep_zone
+      call substep_inner( pre_step3d, step3d_t )
+    endif
     call step3d_t(0, tstep=iic)      ! -> t at n+1, incl. vertical diffusion
+    if (offline_substeps) call substep_outer_finish   ! the zone cells take the sub-steps' end value
 
     if (diff_on) call t3dmix         ! horizontal diffusion, incl. the open-boundary sponge
 

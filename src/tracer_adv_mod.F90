@@ -80,6 +80,7 @@ module tracer_adv_mod
   public :: read_nml_tracer_adv, init_tracer_adv, record_tracer_adv_settings
   public :: posdef_ratio, exchange_posdef_ratio, posdef_tally, report_posdef_limit
   public :: LIM_ADV, LIM_DIFF
+  public :: passive_horizontal      ! read by the offline_substeps check (namelist_read_mod)
   public :: scheme, vscheme, split_flux, posdef_limit, mpdata_iters, mpdata_plain
   public :: first_thickness_aware
   public :: SCHEME_DEFAULT, SCHEME_MPDATA, SCHEME_HSIMT

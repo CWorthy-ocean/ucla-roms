@@ -30,6 +30,7 @@ module offline_diag_mod
   use param, only: np_xi, np_eta, nt
   use dimensions, only: inode, jnode, nx, ny
   use grid, only: rmask
+  use offline_substep_mod, only: in_inner_pass
 
   implicit none
   private
@@ -114,6 +115,7 @@ contains
     integer(kind=4) :: i, j
     real(kind=8)    :: acc
 
+    if (in_inner_pass) return     ! the sub-steps of a zone leave the budget to the ordinary step that follows
     acc = 0._8
     do iface=1,nfu
       i = fu_i(iface) ; j = fu_j(iface)

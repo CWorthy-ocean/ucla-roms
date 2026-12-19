@@ -715,6 +715,9 @@ Offline tracer mode: ROMS advances only the passive and CDR_LITE tracers (temper
 | `offline_time_name` | Time variable of the saved physics, in seconds or days (default `'ocean_time'`) |
 | `offline_ubar_from_u` | The physics files hold no ubar, vbar: the barotropic flux is the vertical integral of u, v if `.true.` (default `.false.`) |
 | `offline_skip_zero_tracers` | Leave out of the step each passive, `CDR_OAE` or `CDR_DOR` tracer that is zero in every time slot on every rank and has no input yet (release, surface flux, river values, boundary data in the files), if `.true.` (default; the results are identical, only the cost changes). A tracer is stepped from the first step an input is nonzero, the two tracers of a `CDR_OAE` pair together; a tracer present in the boundary files is always stepped, its values zero or not; see [Offline tracers](offline_tracers.md) |
+| `offline_substeps` | Prototype, off by default. In a zone of fast columns (horizontal outflow Courant number of the step's transports above 0.9, grown by 2 cells, never on land or within 2 cells of an open boundary) advance the tracers `N` times with `dt/N` while the cells outside hold; the faces between the zone and the outside carry the flux summed over the sub-steps, which the ordinary step then applies. `N` is `ceil(cmax/0.8)` over the zone, at least 2, at most 16 (more stops the run). The inner pass reruns the whole tile `N` times, so it is a correctness prototype, not a speed-up. Rank 0 logs `N` and the zone's column count every `ninfo` steps. Needs `offline = .true.`, `passive_horizontal = 'u3'`, `do_upscale = .false.` and `river_source = .false.` |
+| `offline_substep_n` | Testing: use this `N` (1 to 16) whenever a zone exists, instead of the one from the Courant number (default `0`: from the Courant number) |
+| `offline_substep_box` | Testing: four global interior indices `i0 i1 j0 j1` (1-based, as in the grid file) of a box forced into the zone, even where the Courant number is low (default `0, 0, 0, 0`: none) |
 
 With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SETTINGS: offline = .true.`) for:
 
@@ -728,6 +731,7 @@ With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SE
 - `offline_read_swflx = .true.` with `offline_bulk_frc = .true.`: both would set the rain and evaporation; set `offline_bulk_frc = .false.`.
 - `offline_read_ts = .true.` without `salinity = .true.` (`PARAM_SETTINGS`): salt would go to a passive tracer slot.
 - `passive_horizontal = 'mpdata'` or `passive_posdef_limit = .true.` (`TRACER_ADVECTION_SETTINGS`): their fluxes bypass the budget the offline run reads.
+- `offline_substeps = .true.` with `passive_horizontal` other than `'u3'`, with `do_upscale = .true.` or with `river_source = .true.` (the river faces would use each sub-step's thickness and the budget would not close); `offline_substep_n` below 0 or above 16; `offline_substep_box` with `i0 > i1` or `j0 > j1` (all zero is none).
 - no passive or CDR_LITE tracer (`nt_passive`, `nt_cdr_oae`, `nt_cdr_dor` all zero).
 - `offline_zeta_mode` not one of the three choices, `offline_flux_cor` without `'carry'` or with `offline_bulk_frc = .true.` (the correction is made for the saved rain and evaporation or none, not for the bulk recomputation), or a negative `offline_relax_zeta`.
 

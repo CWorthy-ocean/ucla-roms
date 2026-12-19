@@ -23,6 +23,9 @@
 # include "compute_horiz_river_fluxes.h"
       endif
 
+      ! Offline sub-steps: the faces between the sub-stepped zone and the cells outside it
+      if (offline_substeps) call offline_sub_edge_flux(itrc,k,istr,iend,jstr,jend,FX,FE)
+
       ! Offline budget: net advective flux through the open-boundary, river and
       ! wet/dry faces (FX,FE are final here)
       if (offline_on) call offline_acc_bry_flux(itrc,istr,iend,jstr,jend,FX,FE,1._8)

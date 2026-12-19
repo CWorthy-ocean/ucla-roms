@@ -1,0 +1,445 @@
+module offline_substep_mod
+
+  ! Local sub-steps of the offline tracer step (OFFLINE_SETTINGS offline_substeps), a
+  ! correctness prototype.
+  !
+  ! In a zone of fast columns the tracers advance N times with dt/N while the cells outside
+  ! the zone hold; the faces between the zone and the outside carry the flux summed over the
+  ! sub-steps, which the ordinary step then applies to the outside cells. The inner pass
+  ! reruns the ordinary predictor (pre_step3d) and corrector (step3d_t) over the whole tile
+  ! N times and keeps only the zone: it is not a speed-up. The transports (FlxU, FlxV, total W)
+  ! are the corrector's and stay fixed; the layer thickness moves linearly from Hz(n) to
+  ! Hz(n+1), so each sub-step is 1/N of the step's own volume budget and a uniform tracer
+  ! stays uniform.
+  !
+  ! Per step, from roms_step_offline (offline_step_mod), after the corrector's omega:
+  !   substep_zone         the zone, its edge faces and N, once; every hook reads them
+  !   substep_inner        N sub-steps; the step's own state is saved before and restored after
+  !   (the ordinary step3d_t, which calls offline_sub_edge_flux on the edge faces)
+  !   substep_outer_finish the zone cells take the end value of the sub-steps
+  ! offline_sub_edge_flux is called by step3d_t after its horizontal fluxes are final and
+  ! before the offline budget. This module does not use step3d_t (which uses it): the two
+  ! stages are passed to substep_inner as arguments.
+  !
+  ! Constants: a column is fast above Courant number 0.9; the zone is the fast columns grown
+  ! by 2 cells (8-neighbour, twice); N = ceil(cmax/0.8), at least 2 and at most 16.
+
+#include "set_global_definitions.h"
+
+  use param, only: nz, lm, mm, nt, mynode, ocean_grid_comm, np_xi, np_eta, iSW_corn, jSW_corn
+  use dimensions, only: nx, ny, inode, jnode
+  use open_boundary_mod, only: ew_periodic, ns_periodic, obc_west, obc_east, obc_south, obc_north
+  implicit none
+  private
+
+  public :: substep_zone, substep_inner, substep_outer_finish, offline_sub_edge_flux, substep_save_hz_n
+  public :: in_inner_pass
+
+  real(kind=8),    parameter :: c_fast = 0.9_8     ! a column is fast above this Courant number
+  real(kind=8),    parameter :: c_sub  = 0.8_8     ! the Courant number a sub-step aims at
+  integer(kind=4), parameter :: ngrow  = 2         ! the zone is grown by this many cells
+  integer(kind=4), parameter :: nmax   = 16        ! the most sub-steps
+
+  ! what offline_sub_edge_flux does: nothing (no zone this step), accumulate (inner pass) or apply (outer pass)
+  integer(kind=4), parameter :: PH_NONE = 0, PH_INNER = 1, PH_OUTER = 2
+  integer(kind=4) :: phase = PH_NONE
+  logical :: in_inner_pass = .false.            ! the budget accumulation is off during the inner pass
+
+  integer(kind=4) :: nsub = 0                   ! N of this step
+  real(kind=8), allocatable :: zone(:,:)        ! 1 in the zone (with halo), 0 outside
+  real(kind=8), allocatable :: zraw(:,:)        ! 1 in a fast column, 0 elsewhere
+  real(kind=8), allocatable :: ccol(:,:)        ! column outflow Courant number at dt (interior)
+
+  ! edge faces: u-faces (i,j) between cells (i-1,j) and (i,j), v-faces between (i,j-1) and (i,j), one of the
+  ! two in the zone, both wet; esum_* hold the flux summed over the sub-steps times dt/N, per level and tracer
+  integer(kind=4) :: neu = 0, nev = 0
+  integer(kind=4), allocatable :: eu_i(:), eu_j(:), ev_i(:), ev_j(:)
+  real(kind=8),    allocatable :: esum_u(:,:,:), esum_v(:,:,:)
+
+  ! thickness at n (saved by the driver) and n+1, the step's own We, Wi, the two splits for dt/N
+  real(kind=8), allocatable :: hz_n(:,:,:), hz_np1(:,:,:)
+  real(kind=8), allocatable :: we_s(:,:,:), wi_s(:,:,:), we_p(:,:,:), wi_p(:,:,:), we_c(:,:,:), wi_c(:,:,:)
+  ! the three tracer slots of the stepped tracers at entry, and the zone's value at the end of the sub-steps
+  real(kind=8), allocatable :: tsv(:,:,:,:,:), tend(:,:,:,:)
+
+  ! run-scoped scalars of the step, swapped for the inner pass
+  real(kind=8)    :: dt_s
+  integer(kind=4) :: fws_s, nrhs_s, nnew_s
+
+  abstract interface
+    subroutine pre_stage_i(tile)
+      integer(kind=4) tile
+    end subroutine pre_stage_i
+    subroutine cor_stage_i(tile, tstep)
+      integer(kind=4) tile
+      integer(kind=4), intent(in) :: tstep
+    end subroutine cor_stage_i
+  end interface
+
+  character(len=19) :: module_name = "offline_substep_mod"
+
+contains
+
+  !----------------------------------------------------------------------
+  subroutine substep_save_hz_n  ![
+    ! Keep the thickness at n, which the predictor used: called by the driver before the geometry
+    ! becomes Hz(n+1).
+    use ocean_vars, only: hz
+    implicit none
+
+    if (.not. allocated(hz_n)) allocate( hz_n(GLOBAL_2D_ARRAY,nz) )
+    hz_n(:,:,:) = hz(:,:,:)
+  end subroutine substep_save_hz_n  !]
+
+  !----------------------------------------------------------------------
+  logical function near_open(i, j)  ![
+    ! Within 2 cells of an open boundary, at the physical edges of the domain only.
+    implicit none
+    integer(kind=4), intent(in) :: i, j
+
+    near_open = (WESTERN_EDGE  .and. obc_west  .and. i <= 2)    .or.&
+    &           (EASTERN_EDGE  .and. obc_east  .and. i >= nx-1)  .or.&
+    &           (SOUTHERN_EDGE .and. obc_south .and. j <= 2)     .or.&
+    &           (NORTHERN_EDGE .and. obc_north .and. j >= ny-1)
+  end function near_open  !]
+
+  !----------------------------------------------------------------------
+  subroutine substep_zone  ![
+    ! The zone of fast columns, its edge faces and N, from the transports and thickness of the
+    ! corrector (Hz = Hz(n+1), FlxU, FlxV as offline_flx left them). Sets phase = PH_NONE when
+    ! no rank has a zone column, which leaves the ordinary step untouched.
+    use mpi_f08, only: mpi_allreduce, mpi_in_place, mpi_sum, mpi_max, mpi_integer, mpi_double_precision
+    use error_handling_mod, only: error_log
+    use grid, only: pm, pn, rmask
+    use ocean_vars, only: hz, flxu, flxv
+    use roms_mpi, only: exchange_xxx
+    use scalars, only: dt, iic, ntstart, ntimes, ninfo
+    use offline_settings_mod, only: offline_substep_n, offline_substep_box
+    implicit none
+    integer(kind=4) :: i, j, k, ii, jj, ierr, nzone, ng
+    real(kind=8)    :: c, cc, cmax
+    logical         :: in_box, grown
+
+    if (.not. allocated(zone)) then
+      allocate( zone(GLOBAL_2D_ARRAY), zraw(GLOBAL_2D_ARRAY), ccol(GLOBAL_2D_ARRAY) )
+    endif
+    zone = 0._8 ; zraw = 0._8 ; ccol = 0._8
+    phase = PH_NONE ; in_inner_pass = .false. ; nsub = 0
+
+    ! fast columns: the largest outflow Courant number over the levels, at dt
+    do j=1,ny
+      do i=1,nx
+        if (rmask(i,j) < 0.5_8) cycle
+        c = 0._8
+        do k=1,nz
+          cc = dt*pm(i,j)*pn(i,j)*( max(FlxU(i+1,j,k),0._8) - min(FlxU(i,j,k),0._8)&
+          &                        +max(FlxV(i,j+1,k),0._8) - min(FlxV(i,j,k),0._8) )/Hz(i,j,k)
+          c = max(c, cc)
+        enddo
+        ccol(i,j) = c
+        in_box = .false.
+        if (any(offline_substep_box /= 0)) then
+          in_box = iSW_corn+i >= offline_substep_box(1) .and. iSW_corn+i <= offline_substep_box(2) .and.&
+          &        jSW_corn+j >= offline_substep_box(3) .and. jSW_corn+j <= offline_substep_box(4)
+        endif
+        if ((c > c_fast .or. in_box) .and. .not. near_open(i,j)) zraw(i,j) = 1._8
+      enddo
+    enddo
+    call exchange_xxx(zraw)
+
+    ! grow by ngrow cells (8-neighbour, repeated: the square of side 2*ngrow+1), same exclusions
+    do j=1,ny
+      do i=1,nx
+        if (rmask(i,j) < 0.5_8 .or. near_open(i,j)) cycle
+        grown = .false.
+        do jj=j-ngrow,j+ngrow
+          do ii=i-ngrow,i+ngrow
+            if (zraw(ii,jj) > 0.5_8) grown = .true.
+          enddo
+        enddo
+        if (grown) zone(i,j) = 1._8
+      enddo
+    enddo
+    call exchange_xxx(zone)
+
+    ! global column count and the largest Courant number in the zone
+    nzone = 0 ; cmax = 0._8
+    do j=1,ny
+      do i=1,nx
+        if (zone(i,j) > 0.5_8) then
+          nzone = nzone + 1
+          cmax = max(cmax, ccol(i,j))
+        endif
+      enddo
+    enddo
+    call mpi_allreduce(mpi_in_place, nzone, 1, mpi_integer, mpi_sum, ocean_grid_comm, ierr)
+    call mpi_allreduce(mpi_in_place, cmax, 1, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
+
+    if (nzone > 0) then
+      if (offline_substep_n > 0) then
+        nsub = offline_substep_n
+      else
+        nsub = max(2, ceiling(cmax/c_sub))
+      endif
+      if (nsub > nmax) then
+        call error_log%raise_global(context=trim(module_name)//"/substep_zone",&
+        &info="offline_substeps: the fastest column needs more than 16 sub-steps (outflow Courant number "//&
+        &"too high for the local sub-steps)")
+      endif
+      call error_log%abort_check()
+    endif
+
+    if (mynode == 0) then
+      ng = iic - ntstart + 1
+      if (mod(ng,max(ninfo,1)) == 0 .or. ng == ntimes) &
+      &  write(*,'(1x,A,I0,A,I0,A,I0)') 'OFFLINE substeps: step ', iic, ' N ', nsub, ' zone columns ', nzone
+    endif
+
+    if (nzone == 0) return
+    phase = PH_OUTER     ! set to PH_INNER by substep_inner; the edge sums exist from here
+    call build_edge_faces
+    if (allocated(esum_u)) deallocate(esum_u)
+    if (allocated(esum_v)) deallocate(esum_v)
+    allocate( esum_u(nz,nt,max(neu,1)), esum_v(nz,nt,max(nev,1)) )
+    esum_u = 0._8 ; esum_v = 0._8
+  end subroutine substep_zone  !]
+
+  !----------------------------------------------------------------------
+  subroutine build_edge_faces  ![
+    ! u-faces and v-faces between a zone cell and a non-zone wet cell over the face ranges that step3d_t forms
+    ! FX (i = 1..nx+1, j = 1..ny) and FE (i = 1..nx, j = 1..ny+1) on; the faces on the domain edge have no cell
+    ! beyond them.
+    use grid, only: rmask
+    implicit none
+    integer(kind=4) :: i, j, ipass, nu, nv
+
+    do ipass=1,2          ! pass 1 counts, pass 2 fills
+      nu = 0 ; nv = 0
+      do j=1,ny
+        do i=1,nx+1
+          if (i == 1 .and. WESTERN_EDGE) cycle
+          if (i == nx+1 .and. EASTERN_EDGE) cycle
+          if (rmask(i-1,j) < 0.5_8 .or. rmask(i,j) < 0.5_8) cycle
+          if ((zone(i-1,j) > 0.5_8) .eqv. (zone(i,j) > 0.5_8)) cycle
+          nu = nu + 1
+          if (ipass == 2) then
+            eu_i(nu) = i ; eu_j(nu) = j
+          endif
+        enddo
+      enddo
+      do j=1,ny+1
+        do i=1,nx
+          if (j == 1 .and. SOUTHERN_EDGE) cycle
+          if (j == ny+1 .and. NORTHERN_EDGE) cycle
+          if (rmask(i,j-1) < 0.5_8 .or. rmask(i,j) < 0.5_8) cycle
+          if ((zone(i,j-1) > 0.5_8) .eqv. (zone(i,j) > 0.5_8)) cycle
+          nv = nv + 1
+          if (ipass == 2) then
+            ev_i(nv) = i ; ev_j(nv) = j
+          endif
+        enddo
+      enddo
+      if (ipass == 1) then
+        neu = nu ; nev = nv
+        if (allocated(eu_i)) deallocate(eu_i, eu_j, ev_i, ev_j)
+        allocate( eu_i(max(neu,1)), eu_j(max(neu,1)), ev_i(max(nev,1)), ev_j(max(nev,1)) )
+      endif
+    enddo
+  end subroutine build_edge_faces  !]
+
+  !----------------------------------------------------------------------
+  subroutine save_state  ![
+    ! The run-scoped state the inner pass swaps: dt, forw_start, nrhs, nnew, Hz, We, Wi and the
+    ! tracer slots. restore_state puts it back.
+    use ocean_vars, only: hz, we, wi
+    use scalars, only: dt, forw_start, nrhs, nnew
+    use tracers, only: t, itrc_step, n_step
+    implicit none
+    integer(kind=4) :: ii, itrc
+
+    dt_s = dt ; fws_s = forw_start ; nrhs_s = nrhs ; nnew_s = nnew
+    if (.not. allocated(hz_np1)) then
+      allocate( hz_np1(GLOBAL_2D_ARRAY,nz) )
+      allocate( we_s(GLOBAL_2D_ARRAY,0:nz), wi_s(GLOBAL_2D_ARRAY,0:nz) )
+      allocate( we_p(GLOBAL_2D_ARRAY,0:nz), wi_p(GLOBAL_2D_ARRAY,0:nz) )
+      allocate( we_c(GLOBAL_2D_ARRAY,0:nz), wi_c(GLOBAL_2D_ARRAY,0:nz) )
+    endif
+    hz_np1(:,:,:) = hz(:,:,:)
+    we_s(:,:,:) = we(:,:,:) ; wi_s(:,:,:) = wi(:,:,:)
+    allocate( tsv(GLOBAL_2D_ARRAY,nz,3,n_step), tend(GLOBAL_2D_ARRAY,nz,n_step) )
+    do ii=1,n_step
+      itrc = itrc_step(ii)
+      tsv(:,:,:,:,ii) = t(:,:,:,:,itrc)
+    enddo
+  end subroutine save_state  !]
+
+  !----------------------------------------------------------------------
+  subroutine restore_state  ![
+    ! Put back the state of save_state, and set the zone cells of slot 3 (the predictor's value at
+    ! n+1/2 that the ordinary corrector reads) to the mean of T(n) and the end value of the sub-steps.
+    use ocean_vars, only: hz, we, wi
+    use scalars, only: dt, forw_start, nrhs, nnew, nstp
+    use tracers, only: t, itrc_step, n_step
+    implicit none
+    integer(kind=4) :: ii, itrc, k, i, j
+
+    dt = dt_s ; forw_start = fws_s ; nrhs = nrhs_s ; nnew = nnew_s
+    hz(:,:,:) = hz_np1(:,:,:)
+    we(:,:,:) = we_s(:,:,:) ; wi(:,:,:) = wi_s(:,:,:)
+    do ii=1,n_step
+      itrc = itrc_step(ii)
+      t(:,:,:,:,itrc) = tsv(:,:,:,:,ii)
+      do k=1,nz
+        do j=-1,ny+2
+          do i=-1,nx+2
+            if (zone(i,j) > 0.5_8) t(i,j,k,3,itrc) = 0.5_8*( tsv(i,j,k,nstp,ii) + tend(i,j,k,ii) )
+          enddo
+        enddo
+      enddo
+    enddo
+  end subroutine restore_state  !]
+
+  !----------------------------------------------------------------------
+  subroutine substep_inner(pre_stage, cor_stage)  ![
+    ! N sub-steps of the zone with dt/N, as the plan's Design 4: each is a predictor in first-step form
+    ! on Hz_m, then a corrector on Hz_{m+1} with nrhs = 3, nnew = 3 - nstp, with the cells outside the
+    ! zone held at T(n); the new values become slot nstp for the next sub-step. The edge faces sum their
+    ! flux in offline_sub_edge_flux. A no-op when the step has no zone.
+    use ocean_vars, only: hz, we, wi
+    use omega_mod, only: omega
+    use scalars, only: dt, iic, forw_start, nrhs, nnew, nstp, diff_on
+    use tracers, only: t, itrc_step, n_step, exchange_tracers
+    implicit none
+    procedure(pre_stage_i) :: pre_stage
+    procedure(cor_stage_i) :: cor_stage
+    integer(kind=4) :: m, ii, itrc, k, i, j
+    real(kind=8)    :: f0, f1
+
+    if (phase == PH_NONE) return
+    call save_state
+
+    ! the explicit/implicit vertical split for dt/N, for the predictor (first-step form) and the
+    ! corrector, on the corrector's transports and Hz(n+1): the total W is the step's, only the split changes
+    dt = dt_s/nsub ; forw_start = iic
+    nrhs = nstp
+    call omega
+    we_p(:,:,:) = we(:,:,:) ; wi_p(:,:,:) = wi(:,:,:)
+    nrhs = 3
+    call omega
+    we_c(:,:,:) = we(:,:,:) ; wi_c(:,:,:) = wi(:,:,:)
+
+    phase = PH_INNER ; in_inner_pass = .true.
+    do m=1,nsub
+      f0 = real(m-1,8)/real(nsub,8)
+      f1 = real(m,8)/real(nsub,8)
+
+      ! predictor: Hz_m, the predictor's split; the cells outside the zone hold T(n)
+      hz(:,:,:) = hz_n(:,:,:) + f0*( hz_np1(:,:,:) - hz_n(:,:,:) )
+      we(:,:,:) = we_p(:,:,:) ; wi(:,:,:) = wi_p(:,:,:)
+      nrhs = nstp ; nnew = 3
+      call pre_stage(0)
+      do ii=1,n_step
+        itrc = itrc_step(ii)
+        do k=1,nz
+          do j=-1,ny+2
+            do i=-1,nx+2
+              if (zone(i,j) < 0.5_8) t(i,j,k,3,itrc) = t(i,j,k,nstp,itrc)
+            enddo
+          enddo
+        enddo
+      enddo
+
+      ! corrector: Hz_{m+1}, the corrector's split
+      hz(:,:,:) = hz_n(:,:,:) + f1*( hz_np1(:,:,:) - hz_n(:,:,:) )
+      we(:,:,:) = we_c(:,:,:) ; wi(:,:,:) = wi_c(:,:,:)
+      nrhs = 3 ; nnew = 3-nstp
+      call cor_stage(0, iic)
+      if (diff_on) call exchange_tracers(nnew)    ! step3d_t leaves the exchange to t3dmix then
+
+      ! the zone's new values become slot nstp; the cells outside keep T(n) there
+      do ii=1,n_step
+        itrc = itrc_step(ii)
+        do k=1,nz
+          do j=-1,ny+2
+            do i=-1,nx+2
+              if (zone(i,j) > 0.5_8) t(i,j,k,nstp,itrc) = t(i,j,k,nnew,itrc)
+            enddo
+          enddo
+        enddo
+      enddo
+    enddo
+    in_inner_pass = .false. ; phase = PH_OUTER
+
+    do ii=1,n_step
+      tend(:,:,:,ii) = t(:,:,:,nstp,itrc_step(ii))
+    enddo
+    call restore_state
+  end subroutine substep_inner  !]
+
+  !----------------------------------------------------------------------
+  subroutine substep_outer_finish  ![
+    ! After the ordinary step3d_t: the zone cells take the end value of the sub-steps, and the
+    ! halos follow. Frees the step's saved tracer slots.
+    use scalars, only: nnew, diff_on
+    use tracers, only: t, itrc_step, n_step, exchange_tracers
+    implicit none
+    integer(kind=4) :: ii, itrc, k, i, j
+
+    if (phase == PH_NONE) return
+    do ii=1,n_step
+      itrc = itrc_step(ii)
+      do k=1,nz
+        do j=-1,ny+2
+          do i=-1,nx+2
+            if (zone(i,j) > 0.5_8) t(i,j,k,nnew,itrc) = tend(i,j,k,ii)
+          enddo
+        enddo
+      enddo
+    enddo
+    if (.not. diff_on) call exchange_tracers(nnew)    ! with diff_on, t3dmix exchanges t(nnew)
+    deallocate( tsv, tend )
+    phase = PH_NONE
+  end subroutine substep_outer_finish  !]
+
+  !----------------------------------------------------------------------
+  subroutine offline_sub_edge_flux( itrc, k, istr,iend,jstr,jend, FX,FE )  ![
+    ! Called by step3d_t for tracer itrc at level k, with FX, FE final (the corrector's horizontal fluxes).
+    ! Inner pass: on the edge faces replace them by the upstream flux of the sub-step's zone value at n+1/2
+    ! and the held outside value (slot nrhs), and add dt/N times it to the face's sum. Outer pass: replace
+    ! them by sum/dt, so the outside cells receive what the zone gave up. No zone: nothing.
+    use ocean_vars, only: flxu, flxv
+    use scalars, only: dt, nrhs
+    use tracers, only: t
+    implicit none
+    integer(kind=4), intent(in)    :: itrc, k, istr,iend,jstr,jend
+    real(kind=8),    intent(inout) :: FX(istr-2:iend+2,jstr-2:jend+2)
+    real(kind=8),    intent(inout) :: FE(istr-2:iend+2,jstr-2:jend+2)
+    integer(kind=4) :: f, i, j
+    real(kind=8)    :: fl
+
+    if (phase == PH_NONE) return
+    do f=1,neu
+      i = eu_i(f) ; j = eu_j(f)
+      if (i < istr .or. i > iend+1 .or. j < jstr .or. j > jend) cycle
+      if (phase == PH_INNER) then
+        fl = FlxU(i,j,k)
+        FX(i,j) = max(fl,0._8)*t(i-1,j,k,nrhs,itrc) + min(fl,0._8)*t(i,j,k,nrhs,itrc)
+        esum_u(k,itrc,f) = esum_u(k,itrc,f) + dt*FX(i,j)
+      else
+        FX(i,j) = esum_u(k,itrc,f)/dt
+      endif
+    enddo
+    do f=1,nev
+      i = ev_i(f) ; j = ev_j(f)
+      if (i < istr .or. i > iend .or. j < jstr .or. j > jend+1) cycle
+      if (phase == PH_INNER) then
+        fl = FlxV(i,j,k)
+        FE(i,j) = max(fl,0._8)*t(i,j-1,k,nrhs,itrc) + min(fl,0._8)*t(i,j,k,nrhs,itrc)
+        esum_v(k,itrc,f) = esum_v(k,itrc,f) + dt*FE(i,j)
+      else
+        FE(i,j) = esum_v(k,itrc,f)/dt
+      endif
+    enddo
+  end subroutine offline_sub_edge_flux  !]
+
+end module offline_substep_mod
