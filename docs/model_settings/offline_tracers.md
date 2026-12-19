@@ -116,3 +116,15 @@ ROMS stops at start-up, with a message that starts `OFFLINE_SETTINGS: offline = 
 - `passive_horizontal = 'mpdata'` and `passive_posdef_limit = .true.`: their fluxes are not part of the budget the offline run reads.
 - `offline_read_swflx = .true.` together with `offline_bulk_frc = .true.`: both would set the rain and evaporation.
 - `offline_flux_cor = .true.` together with `offline_bulk_frc = .true.`: the correction is made for the P - E the driver uses, the saved one (`offline_read_swflx = .true.`) or none, never the bulk recomputation. A correction file made with a saved `swflx` states it in its global attribute `swflx_source` (`saved:NAME`, or `none` when it subtracted none), and ROMS stops if that does not agree with `offline_read_swflx`; see the [settings table](runtime_settings.md#offline_settings).
+
+## 7. Tracers that are skipped
+
+With `offline_skip_zero_tracers = .true.` (default) the step leaves out each passive, `CDR_OAE` or `CDR_DOR` tracer that is zero and has no input yet, which saves its whole tracer step; temperature, salinity and MARBL tracers are never left out. The results are identical, bit for bit, to those of a run that steps every tracer (`.false.`).
+
+- A tracer is a candidate if it is zero in every time slot on every rank at start-up, in the initial file or the restart file.
+- A tracer in the boundary files (on any open side) is always stepped, even when its boundary values are zero; one that is absent from them can be skipped.
+- A skipped tracer is stepped from the first step any of these is nonzero, and for the rest of the run: its river values, its `CDR` release (parameterized or depth profiles), its surface flux (`_flx` file, or the gas exchange of a `CDR_OAE` DIC tracer).
+- The two tracers of a `CDR_OAE` pair (`ALK<n>`, `DIC<n>`) are skipped, and start, together.
+- No restart variable is needed: a restarted run decides again from the restart file's contents.
+- Rank 0 logs `OFFLINE skip:` lines: at start-up how many tracers are zero, after the first predictor how many are skipped (`tracers skipped from the first step on`), and `tracer stepped from now on` with the step number and the tracer name as each one starts.
+

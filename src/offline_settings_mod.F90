@@ -49,7 +49,7 @@ module offline_settings_mod
   !                      then carries (the surface temperature is read anyway
   !                      when offline_bulk_frc or CDR-LiTE tracers need it).
   ! offline_skip_zero_tracers: leave out of the step a passive, CDR_OAE or CDR_DOR
-  !                      tracer that is zero everywhere and has no input yet
+  !                      tracer that is zero in every time slot on every rank and has no input yet
   !                      (no release, flux, river, pipe or boundary data): it
   !                      stays exactly zero, so the results do not change.
   !                      A tracer is stepped from the first step an input is

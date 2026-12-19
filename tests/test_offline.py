@@ -1159,7 +1159,7 @@ def _skip_steps(log: str) -> dict:
 
 def test_skipping_zero_tracers_changes_nothing(skip_runs):
     """Every tracer of every history record, and every OFF-INV line, is what stepping all the tracers gives; the
-    log shows the skip: 8 of the 10 tracers zero at start-up, 6 skipped from the first step (ALK4 has boundary data,
+    log shows the skip: 8 of the 10 tracers zero at start-up, 6 skipped from the first step (ALK4 is in the boundary files,
     and its DIC4 follows it), pair 1 stepped from step 3, pair 3 from step 9, pair 5 never; without it there is
     none of that. The tracers that must have moved did, and the others are zero."""
     skip, every = skip_runs["skip"], skip_runs["all"]
@@ -1175,7 +1175,7 @@ def test_skipping_zero_tracers_changes_nothing(skip_runs):
         assert final[name] > 0, f"{name} did not move"
     assert final["CDR_OAE_ALK5"] == final["CDR_OAE_DIC5"] == 0.0
     assert "OFFLINE skip: 8 of 10 passive/CDR tracers are zero at start-up" in skip["log"]
-    assert "OFFLINE skip: 6 tracers skipped from the first corrector on" in skip["log"]
+    assert "OFFLINE skip: 6 tracers skipped from the first step on" in skip["log"]
     assert _skip_steps(skip["log"]) == {
         "CDR_OAE_ALK1": 3, "CDR_OAE_DIC1": 3, "CDR_OAE_ALK3": 9, "CDR_OAE_DIC3": 9,
     }
@@ -1195,3 +1195,197 @@ def test_skip_restart_is_exact(skip_runs):
             assert np.array_equal(b[name].values[ir], a[name].values[jf]), f"{name} at {t}"
     assert "OFFLINE skip: 4 of 10 passive/CDR tracers are zero at start-up" in restarted["log"]
     assert _skip_steps(restarted["log"]) == {"CDR_OAE_ALK3": 9, "CDR_OAE_DIC3": 9}
+
+
+# ---- one input at a time: a river, a depth-profile release, a surface flux, and one rank ---------------------------
+# Each case is a tracer that is zero and has one input that turns nonzero mid-run (or at the first step): the skip run
+# must equal the run stepping every tracer, and must have skipped the tracer until then.
+T0_DAYS = 3653.0   # the start of the run
+
+
+def _ramp_times(start_s: float) -> np.ndarray:
+    """Record times (days) of a quantity zero before ``start_s`` seconds after the start and constant from 1 s later."""
+    return np.array([T0_DAYS - 1.0, T0_DAYS + start_s / 86400.0, T0_DAYS + (start_s + 1.0) / 86400.0, T0_DAYS + 2.0])
+
+
+def _river_file(out: Path, input_dir: Path, times: np.ndarray, values, nt: int = 3) -> Path:
+    """One river (the example's), 2000 m3/s; temp 17, salt 1 and the last tracer ``values`` at the record ``times`` (days)."""
+    with xr.open_dataset(input_dir / "example_input_river_forcing.nc", decode_cf=False) as ex:
+        ex = ex.load()
+    trc = np.zeros((len(times), nt, 1))
+    trc[:, 0, 0] = 17.0
+    trc[:, 1, 0] = 1.0
+    trc[:, nt - 1, 0] = values
+    ds = xr.Dataset(
+        {
+            "river_volume": (("river_time", "nriver"), np.full((len(times), 1), 2000.0), {"units": "m^3/s"}),
+            "river_tracer": (("river_time", "ntracers", "nriver"), trc),
+            "river_index": (("eta_rho", "xi_rho"), ex["river_index"].values),
+            "river_fraction": (("eta_rho", "xi_rho"), ex["river_fraction"].values),
+        },
+        coords={"river_time": ("river_time", times, {"units": "days"})},
+    )
+    name = "river_skip.nc"
+    ds.to_netcdf(out / name, format="NETCDF3_64BIT")
+    params = create_test_namelist_dict(input_dir)["PARAM_SETTINGS"]
+    subprocess.run(f"partit {params['np_xi']} {params['np_eta']} {name}", cwd=out, shell=True, check=True)
+    return out / name
+
+
+def _dp_file(out: Path, tracer: str, start_s: float) -> Path:
+    """A depth-profile release of ``tracer``: 1000 mmol/s over the ten layers from ``start_s`` seconds after the start."""
+    times = _ramp_times(start_s)
+    flux = np.zeros((len(times), 10, 1, 1))
+    flux[2:] = 100.0
+    ds = xr.Dataset(
+        {
+            "cdr_trcflx_profile": (("cdr_time", "s_rho", "tracer", "ncdr_prof"), flux, {"units": "mmol/s"}),
+            "cdr_layer_thickness": (("cdr_time", "s_rho", "ncdr_prof"), np.ones((len(times), 10, 1))),
+            "cdr_trc_name": (("tracer",), np.array([tracer.encode()], dtype="S16")),
+            "cdr_lon": (("ncdr_prof",), np.full(1, -120.64)),
+            "cdr_lat": (("ncdr_prof",), np.full(1, 34.5349)),
+        },
+        coords={"cdr_time": ("cdr_time", times, {"units": "days"}), "s_rho": ("s_rho", np.arange(10, dtype="int32"))},
+    )
+    ds.to_netcdf(out / "cdr_skip_dp.nc", encoding={"cdr_trc_name": {"char_dim_name": "nchar"}})
+    return out / "cdr_skip_dp.nc"
+
+
+def _flux_file(out: Path, input_dir: Path, tracer: str, start_s: float) -> Path:
+    """The surface flux ``<tracer>_flx`` (mmol/m2/s), zero until ``start_s`` seconds after the start and then 1e-3."""
+    times = _ramp_times(start_s)
+    with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
+        shape = grid["mask_rho"].shape
+    flux = np.zeros((len(times), *shape))
+    flux[2:] = 1.0e-3
+    ds = xr.Dataset(
+        {f"{tracer}_flx": (("CDR_time", "eta_rho", "xi_rho"), flux)},
+        coords={"CDR_time": ("CDR_time", times, {"units": "days since 2000-01-01"})},
+    )
+    name = "flux_skip.nc"
+    ds.to_netcdf(out / name, format="NETCDF3_64BIT")
+    params = create_test_namelist_dict(input_dir)["PARAM_SETTINGS"]
+    subprocess.run(f"partit {params['np_xi']} {params['np_eta']} {name}", cwd=out, shell=True, check=True)
+    return out / name
+
+
+def _skip_pair_runs(offline_conf, input_dir, skip_inputs, physics, tmp_path, edit, layout=None) -> tuple:
+    """The skip run and the all-tracers run of ``_skip_namelist`` edited by ``edit(nml)``: (logs, skip dir, all dir)."""
+    logs = {}
+    for name, skip in (("skip", True), ("all", False)):
+        nml = _skip_namelist(input_dir, skip_inputs, physics, skip)
+        edit(nml)
+        if layout is not None:
+            nml = _relayout(nml, tmp_path / "inputs", *layout)
+        (tmp_path / name).mkdir()
+        logs[name] = offline_conf.run(nml, cwd=tmp_path / name, capture_output=True)
+    return logs, tmp_path / "skip", tmp_path / "all"
+
+
+def _relayout(nml: dict, target: Path, npx: int, npy: int) -> dict:
+    """Copy every input of nml into target, partitioned for npx x npy ranks, and repoint nml."""
+    import shutil
+
+    target.mkdir(parents=True, exist_ok=True)
+
+    def move(path: str) -> str:
+        p = Path(path)
+        dst = target / p.name
+        if not dst.exists():
+            shutil.copy(p, dst)
+            if (p.parent / f"{p.stem}.0.nc").exists():
+                subprocess.run(["partit", str(npx), str(npy), p.name], cwd=target, check=True, capture_output=True)
+        return str(dst)
+
+    nml["GRID_SETTINGS"]["grdname"] = move(nml["GRID_SETTINGS"]["grdname"])
+    nml["INITIAL_CONDITIONS"]["inifile"] = move(nml["INITIAL_CONDITIONS"]["inifile"])
+    nml["FORCING_FILES"]["frcfiles"] = [move(f) for f in nml["FORCING_FILES"]["frcfiles"]]
+    if nml["CDR_FRC_SETTINGS"].get("cdr_source"):
+        nml["CDR_FRC_SETTINGS"]["cdr_file"] = move(nml["CDR_FRC_SETTINGS"]["cdr_file"])
+    nml["PARAM_SETTINGS"]["np_xi"] = npx
+    nml["PARAM_SETTINGS"]["np_eta"] = npy
+    return nml
+
+
+def _assert_skip_equals_all(logs, skip_dir, all_dir, tracers, first_step: int, skipped_before: int, moving=None):
+    """Same tracers (the OFF-INV lines are not compared: at these tiny inventories their sums differ in the last bits
+    between runs, whatever the stepping); ``skipped_before`` tracers skipped from the first step, all stepped from step
+    ``first_step`` (the 'stepped from now on' lines), and the tracers moved."""
+    a, b = _history(skip_dir), _history(all_dir)
+    for name in tracers:
+        assert np.array_equal(a[name].values, b[name].values), f"{name} differs"
+        if moving is None or name in moving:
+            assert np.abs(b[name].values[-1]).max() > 0, f"{name} did not move"
+    assert f"OFFLINE skip: {skipped_before} tracers skipped from the first step on" in logs["skip"]
+    steps = _skip_steps(logs["skip"])
+    assert sorted(steps) == sorted(tracers) and set(steps.values()) == {first_step}, steps
+    assert "OFFLINE skip" not in logs["all"]
+
+
+def test_river_turning_nonzero_mid_run(offline_conf, input_dir, skip_inputs, physics, tmp_path):
+    """A passive tracer whose river value turns nonzero at the start of step 6 (zero at the n+1/2 of step 5): the predictor
+    of step 6 reads it, so the predictor check must step the tracer then."""
+    river = _river_file(skip_inputs, input_dir, _ramp_times(145.0), [0, 0, 5, 5])
+
+    def edit(nml):
+        nml["PARAM_SETTINGS"].update(nt_passive=1, nt_cdr_oae=0)
+        nml["CDR_FRC_SETTINGS"]["cdr_source"] = False
+        nml["FORCING_FILES"]["frcfiles"].append(str(river))
+        nml["RIVER_FRC_SETTINGS"].update(river_source=True, nriv=1)
+
+    logs, a, b = _skip_pair_runs(offline_conf, input_dir, skip_inputs, physics, tmp_path, edit)
+    _assert_skip_equals_all(logs, a, b, ["passive_tracer1"], first_step=6, skipped_before=1)
+
+
+def test_river_nonzero_only_at_the_first_predictor(offline_conf, input_dir, skip_inputs, physics, tmp_path):
+    """A river value nonzero at the first step's n and zero from n+1/2 on (the n of step 1 is the start): the first
+    predictor must read it, so the tracer is never skipped (0 skipped from the first step)."""
+    times = np.array([T0_DAYS - 1.0, T0_DAYS + 10.0 / 86400.0, T0_DAYS + 2.0])
+    river = _river_file(skip_inputs, input_dir, times, [5, 0, 0])
+
+    def edit(nml):
+        nml["PARAM_SETTINGS"].update(nt_passive=1, nt_cdr_oae=0)
+        nml["CDR_FRC_SETTINGS"]["cdr_source"] = False
+        nml["FORCING_FILES"]["frcfiles"].append(str(river))
+        nml["RIVER_FRC_SETTINGS"].update(river_source=True, nriv=1)
+
+    logs, a, b = _skip_pair_runs(offline_conf, input_dir, skip_inputs, physics, tmp_path, edit)
+    assert np.array_equal(_history(a)["passive_tracer1"].values, _history(b)["passive_tracer1"].values)
+    assert np.abs(_history(b)["passive_tracer1"].values[-1]).max() > 0
+    assert "OFFLINE skip: 0 tracers skipped from the first step on" in logs["skip"]
+
+
+def test_depth_profile_release_starting_mid_run(offline_conf, input_dir, skip_inputs, physics, tmp_path):
+    """A depth_profiles release of ALK1 (cdr_flx is 1 all run, the release is in cdr_prf) from step 6: the pair is skipped
+    until then, whatever the forcing type."""
+    dp = _dp_file(skip_inputs, "CDR_OAE_ALK1", 145.0)
+
+    def edit(nml):
+        nml["PARAM_SETTINGS"].update(nt_passive=0, nt_cdr_oae=1)
+        nml["CDR_FRC_SETTINGS"].update(cdr_forcing_type="depth_profiles", cdr_ncdr_parm=0, cdr_nz_chd=10, cdr_file=str(dp))
+
+    logs, a, b = _skip_pair_runs(offline_conf, input_dir, skip_inputs, physics, tmp_path, edit)
+    _assert_skip_equals_all(logs, a, b, SKIP_TRACERS[:2], first_step=6, skipped_before=2)
+
+
+def test_surface_flux_turning_nonzero_mid_run(offline_conf, input_dir, skip_inputs, physics, tmp_path):
+    """A CDR DIC tracer whose only input is a surface flux file, nonzero from step 6 (and no release, river or boundary
+    data): the pair is skipped until then."""
+    flx = _flux_file(skip_inputs, input_dir, "CDR_OAE_DIC1", 145.0)
+
+    def edit(nml):
+        nml["PARAM_SETTINGS"].update(nt_passive=0, nt_cdr_oae=1)
+        nml["CDR_FRC_SETTINGS"]["cdr_source"] = False
+        nml["FORCING_FILES"]["frcfiles"].append(str(flx))
+
+    logs, a, b = _skip_pair_runs(offline_conf, input_dir, skip_inputs, physics, tmp_path, edit)
+    _assert_skip_equals_all(logs, a, b, SKIP_TRACERS[:2], first_step=6, skipped_before=2, moving=[SKIP_TRACERS[1]])
+
+
+def test_skipping_is_exact_on_one_rank(offline_conf, input_dir, skip_inputs, physics, tmp_path):
+    """The five-pair run of ``test_skipping_zero_tracers_changes_nothing`` on one rank."""
+    logs, a, b = _skip_pair_runs(offline_conf, input_dir, skip_inputs, physics, tmp_path, lambda nml: None, layout=(1, 1))
+    ha, hb = _history(a), _history(b)
+    for name in SKIP_TRACERS:
+        assert np.array_equal(ha[name].values, hb[name].values), f"{name} differs"
+    assert _skip_steps(logs["skip"]) == {"CDR_OAE_ALK1": 3, "CDR_OAE_DIC1": 3, "CDR_OAE_ALK3": 9, "CDR_OAE_DIC3": 9}
