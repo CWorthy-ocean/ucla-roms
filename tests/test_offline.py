@@ -1208,7 +1208,7 @@ def _ramp_times(start_s: float) -> np.ndarray:
     return np.array([T0_DAYS - 1.0, T0_DAYS + start_s / 86400.0, T0_DAYS + (start_s + 1.0) / 86400.0, T0_DAYS + 2.0])
 
 
-def _river_file(out: Path, input_dir: Path, times: np.ndarray, values, nt: int = 3) -> Path:
+def _river_file(out: Path, input_dir: Path, name: str, times: np.ndarray, values, nt: int = 3) -> Path:
     """One river (the example's), 2000 m3/s; temp 17, salt 1 and the last tracer ``values`` at the record ``times`` (days)."""
     with xr.open_dataset(input_dir / "example_input_river_forcing.nc", decode_cf=False) as ex:
         ex = ex.load()
@@ -1225,7 +1225,6 @@ def _river_file(out: Path, input_dir: Path, times: np.ndarray, values, nt: int =
         },
         coords={"river_time": ("river_time", times, {"units": "days"})},
     )
-    name = "river_skip.nc"
     ds.to_netcdf(out / name, format="NETCDF3_64BIT")
     params = create_test_namelist_dict(input_dir)["PARAM_SETTINGS"]
     subprocess.run(f"partit {params['np_xi']} {params['np_eta']} {name}", cwd=out, shell=True, check=True)
@@ -1308,14 +1307,15 @@ def _relayout(nml: dict, target: Path, npx: int, npy: int) -> dict:
 
 
 def _assert_skip_equals_all(logs, skip_dir, all_dir, tracers, first_step: int, skipped_before: int, moving=None):
-    """Same tracers (the OFF-INV lines are not compared: at these tiny inventories their sums differ in the last bits
-    between runs, whatever the stepping); ``skipped_before`` tracers skipped from the first step, all stepped from step
+    """Same tracers and OFF-INV lines; ``skipped_before`` tracers skipped from the first step, all stepped from step
     ``first_step`` (the 'stepped from now on' lines), and the tracers moved."""
     a, b = _history(skip_dir), _history(all_dir)
     for name in tracers:
         assert np.array_equal(a[name].values, b[name].values), f"{name} differs"
         if moving is None or name in moving:
             assert np.abs(b[name].values[-1]).max() > 0, f"{name} did not move"
+    inv = lambda log: re.findall(r"OFF-INV .*", log)
+    assert inv(logs["skip"]) == inv(logs["all"])
     assert f"OFFLINE skip: {skipped_before} tracers skipped from the first step on" in logs["skip"]
     steps = _skip_steps(logs["skip"])
     assert sorted(steps) == sorted(tracers) and set(steps.values()) == {first_step}, steps
@@ -1325,7 +1325,7 @@ def _assert_skip_equals_all(logs, skip_dir, all_dir, tracers, first_step: int, s
 def test_river_turning_nonzero_mid_run(offline_conf, input_dir, skip_inputs, physics, tmp_path):
     """A passive tracer whose river value turns nonzero at the start of step 6 (zero at the n+1/2 of step 5): the predictor
     of step 6 reads it, so the predictor check must step the tracer then."""
-    river = _river_file(skip_inputs, input_dir, _ramp_times(145.0), [0, 0, 5, 5])
+    river = _river_file(skip_inputs, input_dir, "river_mid_run.nc", _ramp_times(145.0), [0, 0, 5, 5])
 
     def edit(nml):
         nml["PARAM_SETTINGS"].update(nt_passive=1, nt_cdr_oae=0)
@@ -1341,7 +1341,7 @@ def test_river_nonzero_only_at_the_first_predictor(offline_conf, input_dir, skip
     """A river value nonzero at the first step's n and zero from n+1/2 on (the n of step 1 is the start): the first
     predictor must read it, so the tracer is never skipped (0 skipped from the first step)."""
     times = np.array([T0_DAYS - 1.0, T0_DAYS + 10.0 / 86400.0, T0_DAYS + 2.0])
-    river = _river_file(skip_inputs, input_dir, times, [5, 0, 0])
+    river = _river_file(skip_inputs, input_dir, "river_first_step.nc", times, [5, 0, 0])
 
     def edit(nml):
         nml["PARAM_SETTINGS"].update(nt_passive=1, nt_cdr_oae=0)
@@ -1350,6 +1350,9 @@ def test_river_nonzero_only_at_the_first_predictor(offline_conf, input_dir, skip
         nml["RIVER_FRC_SETTINGS"].update(river_source=True, nriv=1)
 
     logs, a, b = _skip_pair_runs(offline_conf, input_dir, skip_inputs, physics, tmp_path, edit)
+    # The OFF-INV lines are not compared here: at 4 ranks two ranks hold +-2.4e-3 of the tracer, cancelling to 2e-12,
+    # so the printed inventory depends on the order MPI_Allreduce adds the per-rank sums. That order is the same in
+    # every run of one setup but differs between these two runs, whose fields and per-rank sums are bit-identical.
     assert np.array_equal(_history(a)["passive_tracer1"].values, _history(b)["passive_tracer1"].values)
     assert np.abs(_history(b)["passive_tracer1"].values[-1]).max() > 0
     assert "OFFLINE skip: 0 tracers skipped from the first step on" in logs["skip"]

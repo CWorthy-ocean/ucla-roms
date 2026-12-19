@@ -126,5 +126,6 @@ With `offline_skip_zero_tracers = .true.` (default) the step leaves out each pas
 - A skipped tracer is stepped from the first step any of these is nonzero, and for the rest of the run: its river values, its `CDR` release (parameterized or depth profiles), its surface flux (`_flx` file, or the gas exchange of a `CDR_OAE` DIC tracer).
 - The two tracers of a `CDR_OAE` pair (`ALK<n>`, `DIC<n>`) are skipped, and start, together.
 - No restart variable is needed: a restarted run decides again from the restart file's contents.
-- Rank 0 logs `OFFLINE skip:` lines: at start-up how many tracers are zero, after the first predictor how many are skipped (`tracers skipped from the first step on`), and `tracer stepped from now on` with the step number and the tracer name as each one starts.
+- At several ranks, the `OFF-INV` inventory of a tracer whose per-rank sums nearly cancel can differ in its last digits from that of a run stepping every tracer, because the ranks' sums are added in another order. The fields are the same.
+- Rank 0 logs `OFFLINE skip:` lines: at start-up how many tracers are zero, before the first predictor how many are skipped (`tracers skipped from the first step on`), and `tracer stepped from now on` with the step number and the tracer name as each one starts.
 
