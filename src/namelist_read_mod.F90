@@ -145,14 +145,16 @@ contains
     use surf_flux, only: bulk_frc_on
     use offline_settings_mod, only: offline_bulk_frc, offline_read_ts, offline_zeta_mode,&
     &                               offline_flux_cor, offline_relax_zeta, offline_read_swflx,&
-    &                               offline_substeps, offline_substep_n, offline_substep_box
-    use tracer_adv_mod, only: passive_horizontal
+    &                               offline_substeps, offline_substep_n, offline_substep_box,&
+    &                               offline_substep_nmax
+    use tracer_adv_mod, only: passive_horizontal_is_u3
     use upscale_output, only: do_upscale
     use sponge_tune, only: apply_sponge_tune
     use diagnostics, only: diag_uv, diag_trc
     use numerics_settings_mod, only: adv_isoneutral
     implicit none
     character(len=:), allocatable :: ctx
+    character(len=8) :: nmax_text
 
     ctx = trim(module_name)//"/check_offline_settings"
 #ifdef MARBL
@@ -218,7 +220,7 @@ contains
     &info="OFFLINE_SETTINGS: offline = .true. does not work with adv_isoneutral = .true. (NUMERICS_SETTINGS): "//&
     &"the density gradients it needs are not computed offline; set adv_isoneutral = .false.")
     if (offline_substeps) then
-      if (passive_horizontal /= 'u3' .and. passive_horizontal /= 'U3') call error_log%raise_global(context=ctx,&
+      if (.not. passive_horizontal_is_u3()) call error_log%raise_global(context=ctx,&
       &info="OFFLINE_SETTINGS: offline = .true. with offline_substeps = .true. needs passive_horizontal = 'u3' "//&
       &"(TRACER_ADVECTION_SETTINGS): the sub-steps are made for the third-order scheme; "//&
       &"set passive_horizontal = 'u3' or offline_substeps = .false.")
@@ -226,8 +228,11 @@ contains
       &info="OFFLINE_SETTINGS: offline = .true. with offline_substeps = .true. does not work with do_upscale = .true. "//&
       &"(UPSCALE_SETTINGS): the edge export would count the sub-steps; set do_upscale = .false. or offline_substeps = .false.")
     endif
-    if (offline_substep_n < 0 .or. offline_substep_n > 16) call error_log%raise_global(context=ctx,&
-    &info="OFFLINE_SETTINGS: offline = .true. needs 0 <= offline_substep_n <= 16")
+    write(nmax_text,'(I0)') offline_substep_nmax
+    if (offline_substep_n < 0 .or. offline_substep_n == 1 .or. offline_substep_n > offline_substep_nmax) &
+    &  call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. needs offline_substep_n = 0 (from the Courant number) or 2 to "//&
+    &trim(nmax_text)//" (OFFLINE_SETTINGS)")
     if (any(offline_substep_box /= 0)) then
       if (offline_substep_box(1) > offline_substep_box(2) .or. offline_substep_box(3) > offline_substep_box(4)) &
       &  call error_log%raise_global(context=ctx,&

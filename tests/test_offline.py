@@ -1500,37 +1500,219 @@ def test_substep_zone_leaves_river_cells_out(offline_conf, input_dir, tracer_inp
     assert 0 < with_river < without, (with_river, without, box)
 
 
-def test_substep_edges_add_no_error_beyond_the_large_step(
-    offline_conf, input_dir, tracer_inputs, physics, tmp_path
-):
-    """Guards the edge treatment: on steady physics (no sampling error of the transports in time), the whole interior forced
-    with N = 2 at 2*DT is as close to the plain run at DT as the plain run at 2*DT is (within 30 %). An edge flux other
-    than the corrector's own (a first-order upstream one gave 47 times d_plain) fails it."""
+def _edited_physics(physics: Path, input_dir: Path, out: Path, name: str, edit) -> Path:
+    """A copy of the saved physics with ``edit(variable name, values)`` applied to every variable but the time ones,
+    partitioned as the suite runs."""
     with xr.open_dataset(physics, decode_cf=False) as ds:
         ds = ds.load()
     for v in ds.data_vars:
         if ds[v].dims and ds[v].dims[0] == "time" and v not in ("ocean_time", "time_step"):
-            ds[v].values[:] = ds[v].values[0:1]
-    ds.to_netcdf(tmp_path / "steady_phys.nc", format="NETCDF3_64BIT")
+            ds[v].values[...] = edit(v, ds[v].values)
+    ds.to_netcdf(out / name, format="NETCDF3_64BIT")
     params = create_test_namelist_dict(input_dir)["PARAM_SETTINGS"]
-    subprocess.run(f"partit {params['np_xi']} {params['np_eta']} steady_phys.nc", cwd=tmp_path, shell=True, check=True)
-    box = {"offline_substeps": True, "offline_substep_n": 2, "offline_substep_box": [1, 39, 1, 19]}
+    subprocess.run(f"partit {params['np_xi']} {params['np_eta']} {name}", cwd=out, shell=True, check=True)
+    return out / name
+
+
+def _steady(name, values):
+    return np.broadcast_to(values[0:1], values.shape)
+
+
+COURANT_NATURAL = 2.5   # the gyre's largest column Courant number: N = ceil(2.5/0.8) = 4
+BAND_CENTRE, BAND_RADIUS, BAND_COURANT = (4.0, 9.5), 3.5, 1.5   # a gyre over the western open-boundary band
+COURANT_TOO_FAST = 20.0  # ... and this one needs more than 16 sub-steps
+EDGE_RATIO = 0.8   # the sub-steps' error in the zone against the plain run at 2*DT (measured 0.64)
+
+
+def test_substep_edges_add_no_error_beyond_the_large_step(
+    offline_conf, input_dir, tracer_inputs, physics, tmp_path
+):
+    """Guards the edge treatment: on steady physics (no sampling error of the transports in time), a forced box with N = 2
+    at 2*DT is closer to the plain run at DT, in the zone (the box grown by 2 cells, edge rows included), than the plain
+    run at 2*DT is: at most ``EDGE_RATIO`` of its error. The error is measured there only: outside the zone the sub-step
+    run is the plain run at 2*DT, and the open-boundary band, where the zone never goes, would dominate it. A first-order
+    upstream edge flux (47 times the large step's error), or outside cells held at T(n) while the outer step's edge faces
+    read the step's n+1/2 value, fail it."""
+    steady = _edited_physics(physics, input_dir, tmp_path, "steady_phys.nc", _steady)
+    box = {"offline_substeps": True, "offline_substep_n": 2, "offline_substep_box": BOX}
     his = {}
     for name, dt, offline in (("small", DT, {}), ("big", 2 * DT, {}), ("sub", 2 * DT, box)):
-        nml = _offline_namelist(input_dir, tracer_inputs, tmp_path / "steady_phys.nc", bulk=False, **offline)
+        nml = _offline_namelist(input_dir, tracer_inputs, steady, bulk=False, **offline)
         nml["TIME_STEPPING"].update(dt=dt, ntimes=NTIMES * DT // dt)
         nml["BASIC_OUTPUT_SETTINGS"].update(output_period_his=2 * DT, nrpf_his=NTIMES // 2, output_period_rst=NTIMES * DT)
         (tmp_path / name).mkdir()
         offline_conf.run(nml, cwd=tmp_path / name, capture_output=True)
         his[name] = _history(tmp_path / name)["passive_tracer1"].values
-    wet = his["small"] != 0
-    dist = lambda a: np.linalg.norm((a - his["small"])[wet]) / np.linalg.norm(his["small"][wet])
+    with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
+        mask = grid["mask_rho"].values > 0
+    ny, nx = mask.shape[0] - 2, mask.shape[1] - 2
+    jj, ii = np.meshgrid(np.arange(ny + 2), np.arange(nx + 2), indexing="ij")
+    reach = 2        # the zone is the box grown by 2 cells
+    around = (ii >= BOX[0] - reach) & (ii <= BOX[1] + reach) & (jj >= BOX[2] - reach) & (jj <= BOX[3] + reach)
+    band = (ii <= 2) | (ii >= nx - 1) | (jj <= 2) | (jj >= ny - 1)
+    region = np.broadcast_to(mask & around & ~band, his["small"].shape)   # the zone, edge rows included
+    dist = lambda a: np.linalg.norm((a - his["small"])[region]) / np.linalg.norm(his["small"][region])
     d_sub, d_plain = dist(his["sub"]), dist(his["big"])
     print(f"edge guard: d_sub = {d_sub:.4e}, d_plain = {d_plain:.4e}")
-    assert d_plain > 0 and d_sub <= 1.3 * d_plain
+    assert d_plain > 0 and d_sub <= EDGE_RATIO * d_plain
 
 
-@pytest.mark.parametrize("case", ["no_offline", "hsimt", "upscale", "n17", "box"])
+def test_substeps_keep_the_open_boundary_band_out_of_the_zone(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
+    """A box over the whole interior: the zone still leaves the 2 cells at every open boundary, and the budget closes at
+    roundoff (without the band the open-boundary faces take part in the sub-steps and OFF-INV is off by 1e-7)."""
+    nml = _substep_nml(input_dir, tracer_inputs, physics, offline_substep_box=[1, 39, 1, 19], offline_substep_n=3)
+    log = offline_conf.run(nml, cwd=tmp_path, capture_output=True)
+    _assert_budget_closes(log, bulk=False)
+    columns = {c for _, c in _zone_lines(log)}
+    with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
+        wet = grid["mask_rho"].values[3:-3, 3:-3] > 0     # interior cells 3..n-2: the zone's reach
+    assert columns == {int(wet.sum())}, (columns, int(wet.sum()))
+
+
+SCALED_COURANT = re.compile(r"zone max Courant ([0-9.]+)")
+FAST_CENTRE = (20.0, 9.5)   # (xi, eta) of the fast gyre, in ROMS interior indices
+FAST_RADIUS = 5.0           # cells; the gyre is zero beyond, so it stays clear of the open boundaries and the land
+
+
+def _fast_physics(physics, input_dir, out, courant, centre=FAST_CENTRE, radius=FAST_RADIUS):
+    """The saved physics, steady (the first record), with a compact barotropic gyre added to u, v, ubar and vbar, strong
+    enough that the largest column outflow Courant number at DT is ``courant``. The gyre is the curl of a stream function
+    on the C grid, so its transports are non-divergent (the carried free surface keeps its height, the Courant number
+    stays what it was set to) and the same velocity serves every level and the barotropic mode."""
+    with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
+        pm, pn, h = (grid[v].values.astype(float) for v in ("pm", "pn", "h"))
+    ny, nx = h.shape[0] - 2, h.shape[1] - 2
+    with xr.open_dataset(physics, decode_cf=False) as ds:
+        ds = ds.load()
+    zeta = ds["zeta"].values[0].astype(float)
+    depth = h + zeta
+    depth_u, depth_v = 0.5 * (depth[:, :-1] + depth[:, 1:]), 0.5 * (depth[:-1] + depth[1:])
+    dn_u, dm_v = 2.0 / (pn[:, :-1] + pn[:, 1:]), 2.0 / (pm[:-1] + pm[1:])
+    # the stream function at the psi points, (i + 1/2, j + 1/2), unit amplitude
+    jj, ii = np.meshgrid(np.arange(ny + 1) + 0.5, np.arange(nx + 1) + 0.5, indexing="ij")
+    r2 = ((ii - centre[0]) ** 2 + (jj - centre[1]) ** 2) / radius**2
+    psi = np.where(r2 < 1.0, (1.0 - r2) ** 2, 0.0)
+    flux_u = np.zeros_like(depth_u)    # transports through the u faces (m3/s) and v faces
+    flux_v = np.zeros_like(depth_v)
+    flux_u[1:-1, :] = -(psi[1:, :] - psi[:-1, :])
+    flux_v[:, 1:-1] = psi[:, 1:] - psi[:, :-1]
+    gyre_u, gyre_v = flux_u / (depth_u * dn_u), flux_v / (depth_v * dm_v)     # velocities (m/s) per unit amplitude
+
+    def column_courant(amplitude):
+        ubar = ds["ubar"].values[0] + amplitude * gyre_u
+        vbar = ds["vbar"].values[0] + amplitude * gyre_v
+        fu, fv = ubar * depth_u * dn_u, vbar * depth_v * dm_v
+        fu, fv = fu[1:-1], fv[:, 1:-1]         # the faces around the interior cells (rows 1..ny, columns 1..nx)
+        outflow = np.maximum(fu[:, 1:], 0) - np.minimum(fu[:, :-1], 0) + np.maximum(fv[1:], 0) - np.minimum(fv[:-1], 0)
+        return (DT * pm[1:-1, 1:-1] * pn[1:-1, 1:-1] * outflow / depth[1:-1, 1:-1]).max()
+
+    low, high = 0.0, 1.0
+    while column_courant(high) < courant:
+        high *= 2
+    for _ in range(60):    # the Courant number grows with the amplitude from the steady physics' own value
+        mid = 0.5 * (low + high)
+        low, high = (mid, high) if column_courant(mid) < courant else (low, mid)
+    amplitude = 0.5 * (low + high)
+
+    def edit(name, values):
+        values = np.array(np.broadcast_to(values[0:1], values.shape))
+        if name in ("u", "ubar"):
+            values += amplitude * gyre_u
+        elif name in ("v", "vbar"):
+            values += amplitude * gyre_v
+        return values
+    return _edited_physics(physics, input_dir, out, f"fast_{courant}_{centre[0]}.nc", edit)
+
+
+def test_substeps_make_a_zone_from_the_courant_number(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
+    """No box, no forced N: a gyre with a column Courant number of COURANT_NATURAL puts fast columns in the domain, so the zone appears,
+    N is ceil(cmax/0.8) of the zone's largest Courant number (logged), the budget closes and a uniform tracer stays
+    uniform. Guards the Courant test and the choice of N."""
+    fast = _fast_physics(physics, input_dir, tmp_path, COURANT_NATURAL)
+    nml = _substep_nml(input_dir, tracer_inputs, fast)
+    (tmp_path / "run").mkdir()
+    log = offline_conf.run(nml, cwd=tmp_path / "run", capture_output=True)
+    _assert_budget_closes(log, bulk=False)
+    zones = _zone_lines(log)
+    assert any(c > 0 for _, c in zones), zones
+    courant = [float(x) for x in SCALED_COURANT.findall(log)]
+    first = next(c for (n, columns), c in zip(zones, courant) if columns)
+    assert abs(first - COURANT_NATURAL) < 0.1, first      # the logged Courant number is the one the gyre was made for
+    for (n, columns), c in zip(zones, courant):
+        if columns:
+            assert n in (max(2, int(np.ceil((c - 1e-3) / 0.8))), max(2, int(np.ceil((c + 1e-3) / 0.8)))), (n, c)
+    his = _history(tmp_path / "run")
+    assert np.abs(_wet_values(input_dir, his) - 1.0).max() <= TOL
+
+
+def test_substeps_stop_when_more_than_16_are_needed(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
+    """Currents so fast that N would be above 16: the run stops, naming the limit and the remedy."""
+    fast = _fast_physics(physics, input_dir, tmp_path, COURANT_TOO_FAST)
+    nml = _substep_nml(input_dir, tracer_inputs, fast)
+    (tmp_path / "run").mkdir()
+    assert_run_rejected(offline_conf, nml, tmp_path / "run", ["needs more than 16 sub-steps", "lower dt"],
+                        label="n_above_16", absent=["MPI_run_time ="])
+
+
+def test_substeps_without_horizontal_diffusion(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
+    """The forced box with no sponge and no diffusion (the diff_on = .false. path): the budget closes, a uniform tracer
+    stays uniform, and one rank gives bit for bit the result of four, with the box straddling the rank seams."""
+    import copy
+
+    nml = _substep_nml(input_dir, tracer_inputs, physics, offline_substep_box=BOX, offline_substep_n=3)
+    nml["V_SPONGE_SETTINGS"] = {"v_sponge": 0.0, "v_sponge_trc": 0.0}
+    nml.setdefault("HORIZONTAL_MIXING_SETTINGS", {})["tnu2"] = [0.0, 0.0, 0.0, 0.0]
+    one = _relayout(copy.deepcopy(nml), tmp_path / "inputs1", 1, 1)
+    (tmp_path / "four").mkdir()
+    (tmp_path / "one").mkdir()
+    log = offline_conf.run(nml, cwd=tmp_path / "four", capture_output=True)
+    offline_conf.run(one, cwd=tmp_path / "one", capture_output=True)
+    _assert_budget_closes(log, bulk=False)
+    four, single = _history(tmp_path / "four"), _history(tmp_path / "one")
+    assert np.abs(_wet_values(input_dir, four) - 1.0).max() <= TOL
+    assert all(n == 3 and c > 0 for n, c in _zone_lines(log))
+    for name in ("passive_tracer1", "passive_tracer2"):
+        assert np.array_equal(four[name].values, single[name].values), name
+
+
+def test_substeps_with_tracers_that_start_later(offline_conf, input_dir, skip_inputs, physics, tmp_path):
+    """Sub-steps on in a forced box with ``offline_skip_zero_tracers`` (the default) and CDR releases that begin after the
+    first zone step (pair 1 is stepped from step 3, pair 3 from step 9): the saved tracer slots follow the number of
+    stepped tracers, and every tracer of every record and every OFF-INV line equals the run that steps them all."""
+    def edit(nml):
+        nml["OFFLINE_SETTINGS"].update(offline_substeps=True, offline_substep_box=BOX, offline_substep_n=2)
+
+    logs, skip_dir, all_dir = _skip_pair_runs(offline_conf, input_dir, skip_inputs, physics, tmp_path, edit)
+    assert _skip_steps(logs["skip"]) == {"CDR_OAE_ALK1": 3, "CDR_OAE_DIC1": 3, "CDR_OAE_ALK3": 9, "CDR_OAE_DIC3": 9}
+    assert all(n == 2 and c > 0 for n, c in _zone_lines(logs["skip"]))
+    inv = lambda log: re.findall(r"OFF-INV .*", log)
+    assert len(inv(logs["skip"])) == len(inv(logs["all"])) >= NTIMES * len(SKIP_TRACERS)
+    assert inv(logs["skip"]) == inv(logs["all"])
+    a, b = _history(skip_dir), _history(all_dir)
+    for name in SKIP_TRACERS:
+        assert np.array_equal(a[name].values, b[name].values), f"{name} differs"
+    assert np.abs(a["CDR_OAE_ALK1"].values[-1]).max() > 0
+
+
+FAST_LEFT_OUT = re.compile(r"OFFLINE substeps: step (\d+) (\d+) fast columns left out \(open-boundary band or river\), max Courant ([0-9.]+)")
+
+
+def test_substeps_log_the_fast_columns_they_leave_out(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
+    """A gyre over the western open-boundary band puts fast columns where the zone never goes: the run logs them on the
+    first step they appear (with a Courant number above 0.9), and the budget still closes at roundoff, which it would not
+    if those columns took part in the sub-steps (``test_substeps_keep_the_open_boundary_band_out_of_the_zone``)."""
+    fast = _fast_physics(physics, input_dir, tmp_path, BAND_COURANT, centre=BAND_CENTRE, radius=BAND_RADIUS)
+    nml = _substep_nml(input_dir, tracer_inputs, fast)
+    (tmp_path / "run").mkdir()
+    log = offline_conf.run(nml, cwd=tmp_path / "run", capture_output=True)
+    _assert_budget_closes(log, bulk=False)
+    lines = [(int(s), int(n), float(c)) for s, n, c in FAST_LEFT_OUT.findall(log)]
+    assert lines, "no line on the fast columns left out"
+    assert lines[0][0] == 1 and lines[0][1] > 0 and lines[0][2] > 0.9, lines[0]
+    assert len(lines) <= NTIMES, lines
+
+
+@pytest.mark.parametrize("case", ["no_offline", "hsimt", "upscale", "n1", "n17", "box"])
 def test_substeps_stops(offline_conf, input_dir, tracer_inputs, physics, tmp_path, case):
     """T7: the settings the sub-steps cannot serve stop the run, naming themselves."""
     nml = _substep_nml(input_dir, tracer_inputs, physics)
@@ -1545,9 +1727,9 @@ def test_substeps_stops(offline_conf, input_dir, tracer_inputs, physics, tmp_pat
         nml["UPSCALE_SETTINGS"] = {"do_upscale": True}
         nml["PARAM_SETTINGS"]["nt_cdr_oae"] = 1     # do_upscale needs CDR_LITE tracers
         message = "does not work with do_upscale = .true."
-    elif case == "n17":
-        off["offline_substep_n"] = 17
-        message = "needs 0 <= offline_substep_n <= 16"
+    elif case in ("n1", "n17"):
+        off["offline_substep_n"] = int(case[1:])
+        message = "needs offline_substep_n = 0 (from the Courant number) or 2 to 16"
     else:
         off["offline_substep_box"] = [10, 5, 1, 4]
         message = "needs offline_substep_box = i0 i1 j0 j1 with i0 <= i1 and j0 <= j1"

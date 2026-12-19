@@ -80,7 +80,7 @@ module tracer_adv_mod
   public :: read_nml_tracer_adv, init_tracer_adv, record_tracer_adv_settings
   public :: posdef_ratio, exchange_posdef_ratio, posdef_tally, report_posdef_limit
   public :: LIM_ADV, LIM_DIFF
-  public :: passive_horizontal      ! read by the offline_substeps check (namelist_read_mod)
+  public :: passive_horizontal_is_u3  ! read by the offline_substeps check (namelist_read_mod)
   public :: scheme, vscheme, split_flux, posdef_limit, mpdata_iters, mpdata_plain
   public :: first_thickness_aware
   public :: SCHEME_DEFAULT, SCHEME_MPDATA, SCHEME_HSIMT
@@ -388,6 +388,12 @@ contains
       end select
     end select
   end function describe
+
+!------------------------------------------------------------------------------
+  logical function passive_horizontal_is_u3()
+    ! The passive block's horizontal scheme is third-order upstream, read as resolve_block reads the key
+    passive_horizontal_is_u3 = (trim(adjustl(lowcase(passive_horizontal))) == 'u3')
+  end function passive_horizontal_is_u3
 
 !------------------------------------------------------------------------------
   function lowcase(s) result(u)

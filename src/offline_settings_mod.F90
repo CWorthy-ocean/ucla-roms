@@ -61,9 +61,10 @@ module offline_settings_mod
   ! offline_substeps   : prototype: in a zone of fast columns (horizontal outflow Courant
   !                      number above 0.9) advance the tracers N times with dt/N while the
   !                      cells outside hold (offline_substep_mod).
-  ! offline_substep_n  : testing: N of the sub-steps; 0 = from the Courant number.
-  ! offline_substep_box: testing: global interior indices i0 i1 j0 j1 (1-based) forced
-  !                      into the zone; all 0 = none.
+  ! offline_substep_n  : testing: N of the sub-steps; 0 = from the Courant number, or 2 to
+  !                      offline_substep_nmax.
+  ! offline_substep_box: testing: ROMS interior indices i0 i1 j0 j1 (the 0-based index of the
+  !                      grid file's rho points; 1..nx, 1..ny) forced into the zone; all 0 = none.
   character(len=16), public, protected :: offline_zeta_mode     = 'diagnose'
   real(kind=8),      public, protected :: offline_relax_zeta    = 0._8
   logical,           public, protected :: offline_bulk_frc      = .true.
@@ -75,6 +76,7 @@ module offline_settings_mod
   logical,           public, protected :: offline_skip_zero_tracers = .true.
   character(len=64), public, protected :: offline_time_name     = 'ocean_time'
   logical,           public, protected :: offline_ubar_from_u   = .false.
+  integer(kind=4),   public, parameter :: offline_substep_nmax = 16   ! the most sub-steps of a step
   logical,           public, protected :: offline_substeps      = .false.
   integer(kind=4),   public, protected :: offline_substep_n     = 0
   integer(kind=4),   public, protected :: offline_substep_box(4) = 0
