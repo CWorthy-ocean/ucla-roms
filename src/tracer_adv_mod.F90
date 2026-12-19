@@ -206,8 +206,8 @@ contains
         posdef_limit(itrc) = passive_posdef_limit
       endif
     enddo
-    ! Among the stepped tracers only: advection.F90 refreshes its row cache on
-    ! this tracer, which must be one the step loops reach (itrc_first offline).
+    ! Among the stepped tracers only (from itrc_first; offline, T and S are not):
+    ! advection.F90 refreshes its row cache on this tracer, and on every new row.
     first_thickness_aware = nt + 1
     do itrc = nt, itrc_first, -1
       if (vscheme(itrc) /= VSCHEME_SPLINE) first_thickness_aware = itrc

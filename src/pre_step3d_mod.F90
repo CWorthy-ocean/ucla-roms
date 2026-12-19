@@ -40,9 +40,9 @@ contains
     use mg_grids, only: mggrid => grid
     use mg_namelist, only: surface_neumann
     use surf_flux, only: sustr, svstr
-    use tracers, only: iTandS, itrc_first, itrc_fac, t, exchange_tracers
+    use tracers, only: iTandS, itrc_step, n_step, itrc_fac, t, exchange_tracers
     use offline_settings_mod, only: offline_on
-    use advection, only: t_vadv_pre, t_vadv_cor
+    use advection, only: t_vadv_pre, t_vadv_cor, t_vadv_reset_cache
     use coupling, only: r_d
     use roms_mpi, only: exchange_xxx
     use grid, only:&
@@ -88,7 +88,7 @@ contains
 # ifdef UPSTREAM_UV
     real(kind=8), parameter :: gamma=0.3333333333333333_8 !! gamma=0.25_8
 # endif
-    integer(kind=4) indx, itrc, iAkt
+    integer(kind=4) indx, itrc, iAkt, ii
 
 # include "compute_auxiliary_bounds.h"
 
@@ -152,8 +152,8 @@ contains
 # define FX UFx
 # define FE VFe
       ! Advance tracer fields
-      do itrc=itrc_first,nt                ! starting with applying
-        ! horizontal fluxes. Also
+      do ii=1,n_step                       ! starting with applying
+        itrc=itrc_step(ii)                 ! horizontal fluxes. Also
 # include "compute_horiz_tracer_fluxes.h"
 !! river included in above include file
         ! INITIALIZE CORRECTOR
@@ -202,9 +202,11 @@ contains
 ! monotonicity constraint; linear interpolation is considered obsolete,
 ! but the code is retained for reference].
 
+    call t_vadv_reset_cache   ! the first tracer stepped refreshes the Hz-only vertical advection coefficients
     do j=jstr,jend  !! Start of the giant j-loop
 
-      do itrc=itrc_first,nt
+      do ii=1,n_step
+        itrc=itrc_step(ii)
 # include "compute_vert_tracer_fluxes.h"
 
         do k=1,nz
@@ -565,8 +567,8 @@ contains
 
 ! Set PHYSICAL lateral boundary conditions for tracer fields.
 
-    do itrc=itrc_first,NT
-      call t3dbc_tile (istr,iend,jstr,jend, itrc, wrk1)
+    do ii=1,n_step
+      call t3dbc_tile (istr,iend,jstr,jend, itrc_step(ii), wrk1)
     enddo
     call exchange_tracers(nnew)   ! four tracers per MPI exchange
 

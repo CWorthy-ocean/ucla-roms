@@ -9,13 +9,13 @@ contains
 
   subroutine t3dmix_s
     use param, only: ieast, iwest, jnorth, jsouth, nt, nsub_e, nsub_x
-    use tracers, only: exchange_tracers, itrc_first
+    use tracers, only: exchange_tracers, itrc_step, n_step
     use scalars, only: nnew
     use private_scratch, only: a2d
     use tracer_adv_mod, only: posdef_limit, exchange_posdef_ratio
     implicit none
     integer(kind=4),save:: tile=0
-    integer(kind=4) itrc
+    integer(kind=4) itrc, ii
 
 # include "compute_tile_bounds.h"
     ! Tracers with the positivity-only limiter (tracer_adv_mod): the lateral
@@ -23,7 +23,8 @@ contains
     ! applied to t(nnew), so a cell emptied by the limited advection could
     ! otherwise be driven negative), with one halo exchange of the limiting
     ! factor per tracer. Other tracers are unchanged.
-    do itrc=itrc_first,nt
+    do ii=1,n_step
+      itrc=itrc_step(ii)
       if (posdef_limit(itrc)) then
         call t3dmix_s_lim_fluxes (istr,iend,jstr,jend, itrc, A2d(1,1), A2d(1,2))
         call exchange_posdef_ratio

@@ -54,12 +54,12 @@ contains
   &riv_uflx, riv_vol, riv_trc, riv_vflx,&
   &nriv_u, riv_u_i, riv_u_j, nriv_v, riv_v_i, riv_v_j
   use surf_flux, only: stflx, srflx
-  use tracers, only: t, itands, itrc_first, itrc_fac, wrt_t_dia, exchange_tracers
+  use tracers, only: t, itands, itrc_step, n_step, itrc_fac, wrt_t_dia, exchange_tracers
   use offline_settings_mod, only: offline_on
   use offline_diag_mod, only: offline_acc_bry_flux
   use advection, only: t_vadv_pre, t_vadv_cor, t_vadv_reset_cache
   use tracer_adv_mod, only: split_flux, fx3, fe3, scheme, SCHEME_DEFAULT, SCHEME_HSIMT,&
-  &any_hsimt, any_mpdata, any_split
+  &any_hsimt, any_mpdata
   use tracer_adv_schemes_mod, only: prepare_schemes_step, hsimt_hflux, upstream_hflux,&
   &apply_split_corrector
 #ifdef MARBL
@@ -103,7 +103,7 @@ contains
   real(kind=8), dimension(PRIVATE_2D_SCRATCH_ARRAY,nz) :: LapT
   real(kind=8), dimension(PRIVATE_2D_SCRATCH_ARRAY,0:nz) :: Akz
   real(kind=8) cff
-  integer(kind=4) itrc, iAkt
+  integer(kind=4) itrc, iAkt, ii
   ! adv_isoneutral only:
   integer(kind=4) k1,k2
   real(kind=8) sumX,sumE
@@ -155,7 +155,8 @@ contains
 
   if (any_hsimt .or. any_mpdata) call prepare_schemes_step   ! explicit-transport Hz, Courant numbers
 
-  do itrc=itrc_first,nt
+  do ii=1,n_step
+    itrc=itrc_step(ii)
 
     if (adv_isoneutral) then
     k2=1
@@ -719,14 +720,15 @@ contains
 
 enddo     !<-- itrc (horizontal advection and sources)
 
-  if (any_split) call t_vadv_reset_cache   ! the split corrector used the cache
+  call t_vadv_reset_cache   ! the first tracer stepped refreshes the cache (the split corrector used it)
 
 ! Vertical advection, surface fluxes and implicit vertical mixing. The tracer
 ! loop sits inside the row loop so the row's Hz, Akt, Wi and We stay in cache
 ! across tracers, and the per-row vertical-advection coefficients and
 ! implicit-solve factors are computed once and reused by later tracers.
   do j=jstr,jend
-  do itrc=itrc_first,nt
+  do ii=1,n_step
+    itrc=itrc_step(ii)
 
     if (.not. split_flux(itrc)) then   ! split tracers: fluxes done above
 # include "compute_vert_tracer_fluxes.h"
@@ -960,8 +962,8 @@ enddo     !<-- itrc (horizontal advection and sources)
   enddo     !<-- itrc
   enddo      !<-- j
 
-do itrc=itrc_first,nt
-  call t3dbc_tile (istr,iend,jstr,jend, itrc, wrk1)
+do ii=1,n_step
+  call t3dbc_tile (istr,iend,jstr,jend, itrc_step(ii), wrk1)
 enddo     !<-- itrc
 
 # if defined(MARBL)

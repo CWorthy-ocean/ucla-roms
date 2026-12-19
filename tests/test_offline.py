@@ -1053,3 +1053,145 @@ def test_offline_skill_run_budget_closes(skill_offline):
     for case in ("carry", "carry_dt30"):
         ntimes = R5_NTIMES * ONLINE_DT // SKILL_CASES[case][1]
         _assert_budget_closes(skill_offline[case]["log"], bulk=True, ntimes=ntimes, tracers=R5_TRACERS)
+
+
+# ---- skipped tracers (offline_skip_zero_tracers) -------------------------------------------------------------
+# Five CDR_LITE pairs with nothing alike: 1 is released from step 3, 2 starts nonzero, 3 is released from step 9 (after
+# the restart of step NHALF), 4 has boundary data (ALK4, from the files) and nothing else, 5 never gets anything.
+# Stepping every tracer, or skipping the zero ones, must give the same values, bit for bit.
+SKIP_NPAIRS = 5
+SKIP_TRACERS = [f"CDR_OAE_{kind}{n}" for n in range(1, SKIP_NPAIRS + 1) for kind in ("ALK", "DIC")]
+SKIP_RELEASE_S = {1: 60.0, 3: 240.0}   # seconds after the start at which the ALK release of the pair begins (1 s ramp)
+SKIP_FILE = "cdr_skip_release.nc"
+
+
+def _skip_cdr_file(out: Path) -> Path:
+    """Two parameterized ALK releases (tracer-flux, 1000 mmol/s), on ALK1 and ALK3, zero until their start."""
+    day = 86400.0
+    t0 = 3653.0   # the start of the run, in days
+    times = np.array([t0 - 1] + [t0 + s / day for r in SKIP_RELEASE_S.values() for s in (r, r + 1.0)] + [t0 + 2])
+    times = np.unique(times)
+    nt = 2 + 2 * SKIP_NPAIRS   # temp, salt and the pairs
+    flux = np.zeros((len(times), nt, 2))
+    for icdr, (pair, start) in enumerate(SKIP_RELEASE_S.items()):
+        flux[times >= t0 + (start + 1.0) / day - 1e-9, 2 + 2 * (pair - 1), icdr] = 1.0e3
+    ds = xr.Dataset(
+        {
+            "cdr_trcflx": (("cdr_time", "nt", "ncdr_parm"), flux, {"units": "mmol/s"}),
+            "cdr_lon": (("ncdr_prof",), np.full(2, -120.64)),
+            "cdr_lat": (("ncdr_prof",), np.full(2, 34.5349)),
+            "cdr_dep": (("ncdr_parm",), np.full(2, 10.0)),
+            "cdr_hsc": (("ncdr_parm",), np.full(2, 360.0)),
+            "cdr_vsc": (("ncdr_parm",), np.full(2, 5.0)),
+        },
+        coords={
+            "cdr_time": ("cdr_time", times, {"units": "days"}),
+            "ncdr_parm": ("ncdr_parm", np.arange(2).astype("int32")),
+            "nt": ("nt", np.arange(nt).astype("int32")),
+        },
+    )
+    ds.to_netcdf(out / SKIP_FILE)
+    return out / SKIP_FILE
+
+
+@pytest.fixture(scope="module")
+def skip_inputs(input_dir, tmp_path_factory) -> Path:
+    """Initial and boundary files of the five pairs (ALK2 smooth and DIC2 uniform in both; ALK4 uniform in the boundary
+    file only), the carbonate sensitivities (nonzero, so that the DIC tracers' gas flux reads their ALK) and the release file."""
+    out = _write_tracer_inputs(
+        input_dir, tmp_path_factory.mktemp("offline_skip_inputs"), (SKIP_TRACERS[2],), (SKIP_TRACERS[3],)
+    )
+    with xr.open_dataset(out / INPUTS[0], decode_cf=False) as ds:
+        ds = ds.load()
+    for side in SIDES:
+        template = ds[f"temp_{side}"]
+        ds[f"{SKIP_TRACERS[6]}_{side}"] = (template.dims, np.ones(template.shape, np.float32))
+    ds.to_netcdf(out / INPUTS[0], format="NETCDF3_64BIT")
+    params = create_test_namelist_dict(input_dir)["PARAM_SETTINGS"]
+    subprocess.run(f"partit {params['np_xi']} {params['np_eta']} {INPUTS[0]}", cwd=out, shell=True, check=True)
+    with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
+        shape = (2, *grid["mask_rho"].shape)
+    sens = xr.Dataset()
+    for name, value in (("ddic_dco2", 1.0), ("ddic_dalk", 0.9)):
+        sens[f"{name}_time"] = (f"{name}_time", np.array([3600.0, 3700.0]), {"units": "days since 2000-01-01"})
+        sens[name] = ((f"{name}_time", "eta_rho", "xi_rho"), np.full(shape, value))
+    sens.to_netcdf(out / SENSITIVITY, format="NETCDF3_64BIT")
+    subprocess.run(f"partit {params['np_xi']} {params['np_eta']} {SENSITIVITY}", cwd=out, shell=True, check=True)
+    _skip_cdr_file(out)
+    return out
+
+
+def _skip_namelist(input_dir, skip_inputs, physics, skip: bool) -> dict:
+    nml = _offline_namelist(input_dir, skip_inputs, physics, bulk=False, offline_skip_zero_tracers=skip)
+    nml["PARAM_SETTINGS"].update(nt_passive=0, nt_cdr_oae=SKIP_NPAIRS)
+    nml["FORCING_FILES"]["frcfiles"].append(str(skip_inputs / SENSITIVITY))
+    nml["CDR_FRC_SETTINGS"].update({
+        "cdr_source": True, "cdr_forcing_type": "parameterized", "cdr_relocate_to_wet_pts": True,
+        "cdr_ncdr_parm": 2, "cdr_file": str(skip_inputs / SKIP_FILE),
+    })
+    return nml
+
+
+@pytest.fixture(scope="module")
+def skip_runs(offline_conf, input_dir, skip_inputs, physics, tmp_path_factory) -> dict:
+    """The run with the skip (``skip``), the same stepping every tracer (``all``), and the skip run restarted at step
+    NHALF (``restarted``): ``{name: {"dir": run directory, "log": its output}}``."""
+    runs = {}
+
+    def do(name, nml):
+        run_dir = tmp_path_factory.mktemp(f"offline_skip_{name}")
+        runs[name] = {"dir": run_dir, "log": offline_conf.run(nml, cwd=run_dir, capture_output=True)}
+
+    do("skip", _skip_namelist(input_dir, skip_inputs, physics, True))
+    do("all", _skip_namelist(input_dir, skip_inputs, physics, False))
+    first_rst = sorted(runs["skip"]["dir"].glob("roms_rst.*.0.nc"))[0]
+    nml = _skip_namelist(input_dir, skip_inputs, physics, True)
+    nml["INITIAL_CONDITIONS"]["inifile"] = str(first_rst.parent / (first_rst.name[: -len(".0.nc")] + ".nc"))
+    nml["TIME_STEPPING"]["ntimes"] = NTIMES - NHALF
+    do("restarted", nml)
+    return runs
+
+
+def _skip_steps(log: str) -> dict:
+    """``{tracer: step}`` of the 'stepped from now on' lines of a log."""
+    return {name: int(step) for step, name in re.findall(r"OFFLINE skip: iic=\s*(\d+) tracer stepped from now on: (\S+)", log)}
+
+
+def test_skipping_zero_tracers_changes_nothing(skip_runs):
+    """Every tracer of every history record, and every OFF-INV line, is what stepping all the tracers gives; the
+    log shows the skip: 8 of the 10 tracers zero at start-up, 6 skipped from the first step (ALK4 has boundary data,
+    and its DIC4 follows it), pair 1 stepped from step 3, pair 3 from step 9, pair 5 never; without it there is
+    none of that. The tracers that must have moved did, and the others are zero."""
+    skip, every = skip_runs["skip"], skip_runs["all"]
+    inv = lambda log: re.findall(r"OFF-INV .*", log)
+    assert len(inv(skip["log"])) == len(inv(every["log"])) >= NTIMES * len(SKIP_TRACERS)
+    assert inv(skip["log"]) == inv(every["log"])
+    a, b = _history(skip["dir"]), _history(every["dir"])
+    final = {}
+    for name in SKIP_TRACERS:
+        assert np.array_equal(a[name].values, b[name].values), f"{name} differs"
+        final[name] = float(np.abs(a[name].values[-1]).max())
+    for name in SKIP_TRACERS[:8]:
+        assert final[name] > 0, f"{name} did not move"
+    assert final["CDR_OAE_ALK5"] == final["CDR_OAE_DIC5"] == 0.0
+    assert "OFFLINE skip: 8 of 10 passive/CDR tracers are zero at start-up" in skip["log"]
+    assert "OFFLINE skip: 6 tracers skipped from the first corrector on" in skip["log"]
+    assert _skip_steps(skip["log"]) == {
+        "CDR_OAE_ALK1": 3, "CDR_OAE_DIC1": 3, "CDR_OAE_ALK3": 9, "CDR_OAE_DIC3": 9,
+    }
+    assert "OFFLINE skip" not in every["log"]
+
+
+def test_skip_restart_is_exact(skip_runs):
+    """A restart at step NHALF, with pairs 3 and 5 still skipped and pair 1 already stepped, gives the continuous run's
+    tracers; it starts with the 4 tracers of pairs 3 and 5, and steps pair 3 from step 9 as the continuous run does."""
+    full, restarted = skip_runs["skip"], skip_runs["restarted"]
+    a, b = _history(full["dir"]), _history(restarted["dir"])
+    times_a, times_b = a["ocean_time"].values, b["ocean_time"].values
+    assert times_b[0] == NHALF * DT + times_a[0]
+    for name in SKIP_TRACERS:
+        for ir, t in enumerate(times_b):
+            jf = int(np.flatnonzero(times_a == t)[0])
+            assert np.array_equal(b[name].values[ir], a[name].values[jf]), f"{name} at {t}"
+    assert "OFFLINE skip: 4 of 10 passive/CDR tracers are zero at start-up" in restarted["log"]
+    assert _skip_steps(restarted["log"]) == {"CDR_OAE_ALK3": 9, "CDR_OAE_DIC3": 9}

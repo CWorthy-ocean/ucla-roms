@@ -48,6 +48,12 @@ module offline_settings_mod
   ! offline_read_ts    : also read the saved 3-D salt each step, which the output
   !                      then carries (the surface temperature is read anyway
   !                      when offline_bulk_frc or CDR-LiTE tracers need it).
+  ! offline_skip_zero_tracers: leave out of the step a passive, CDR_OAE or CDR_DOR
+  !                      tracer that is zero everywhere and has no input yet
+  !                      (no release, flux, river, pipe or boundary data): it
+  !                      stays exactly zero, so the results do not change.
+  !                      A tracer is stepped from the first step an input is
+  !                      nonzero, and the two tracers of a CDR_OAE pair together.
   ! offline_time_name  : time variable of the saved physics (seconds or days,
   !                      from its units attribute).
   ! offline_ubar_from_u: the physics files hold no ubar/vbar; the barotropic
@@ -60,6 +66,7 @@ module offline_settings_mod
   logical,           public, protected :: offline_flux_cor      = .false.
   logical,           public, protected :: offline_reuse_physics = .true.
   logical,           public, protected :: offline_read_ts       = .false.
+  logical,           public, protected :: offline_skip_zero_tracers = .true.
   character(len=64), public, protected :: offline_time_name     = 'ocean_time'
   logical,           public, protected :: offline_ubar_from_u   = .false.
 
@@ -85,7 +92,7 @@ contains
     &                           offline_bulk_frc, offline_read_swflx, offline_diagnostics,&
     &                           offline_flux_cor, offline_reuse_physics,&
     &                           offline_read_ts, offline_time_name,&
-    &                           offline_ubar_from_u
+    &                           offline_ubar_from_u, offline_skip_zero_tracers
 
     offline = .false.
     call open_namelist_file(namelist_unit)

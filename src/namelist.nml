@@ -666,4 +666,5 @@ offline_reuse_physics = .true.       ! Take the physics at n from the previous s
 offline_read_ts = .false.            ! Also read the saved salt each step
 offline_time_name = 'ocean_time'     ! Time variable of the saved physics
 offline_ubar_from_u = .false.        ! The physics files hold no ubar, vbar: integrate u, v instead
+offline_skip_zero_tracers = .true.   ! Do not step a passive or CDR tracer that is zero and has no input yet (same results)
 /

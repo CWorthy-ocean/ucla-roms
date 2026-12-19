@@ -79,6 +79,10 @@ module tracers
   type (ncforce), allocatable    :: nc_t( : )                                   ! array of ncvs for each tracer
   integer(kind=4),public,protected :: itrc_first = 1                     ! first stepped tracer (iTandS+1 offline)
   integer(kind=4),public,protected :: itrc_fac                           ! tracer whose implicit-solve factors later ones reuse
+  ! The tracers the step loops visit, in order: itrc_first..nt, less the ones the offline driver
+  ! skips (set_tracers_skipped). Online, and offline by default, all of them.
+  integer(kind=4),public,protected,allocatable,dimension(:) :: itrc_step
+  integer(kind=4),public,protected :: n_step                             ! number of entries of itrc_step
   integer(kind=4),public :: iTandS                                       ! combined index of temperature and salinit
   integer(kind=4),public :: ibgc0 = 0  ! tracers before the BGC ones: BGC (MARBL) tracers are ibgc0+1..nt
   ! public as used in set_forces.F. Need to be parame
@@ -103,6 +107,7 @@ module tracers
   public init_tracers
   public tracer_required
   public exchange_tracers
+  public set_tracers_skipped
   public def_his_trc
   public wrt_his_trc
   public wrt_rst_trc
@@ -572,6 +577,8 @@ contains
       itrc_first = 1
     endif
     itrc_fac = max(iTandS, itrc_first)
+    allocate(itrc_step(nt))
+    call set_tracers_skipped(spread(.false., 1, nt))
     itot=iTandS        ! set up counting for additional tracers
     ! T/S, then passive, CDR OAE (2 each) and CDR DOR tracers; BGC tracers follow
     ibgc0 = iTandS+nt_passive+2*nt_cdr_oae+nt_cdr_dor
@@ -711,24 +718,46 @@ contains
 
   end subroutine init_tracers  !]
 
+  subroutine set_tracers_skipped(skip)  ![
+    ! Publish which tracers the step loops leave out: skip(itrc) = .true. for a tracer
+    ! that is zero and stays zero (the offline driver decides, offline_step_mod). Rebuilds
+    ! itrc_step, and itrc_fac as the first one left. Every rank must pass the same mask.
+    implicit none
+    logical, intent(in) :: skip(nt)
+    integer(kind=4) :: itrc
+
+    n_step = 0
+    do itrc=itrc_first,nt
+      if (.not. skip(itrc)) then
+        n_step = n_step+1
+        itrc_step(n_step) = itrc
+      endif
+    enddo
+    ! T and S each factor their own matrix (their Akt differ); the tracers after them share
+    ! salt's Akt, so the first of them stepped factors it for the rest (online: salt itself)
+    itrc_fac = max(iTandS, itrc_first)
+    if (n_step > 0) itrc_fac = max(iTandS, itrc_step(1))
+  end subroutine set_tracers_skipped  !]
+
   subroutine exchange_tracers(tidx)  ![
-    ! Halo-exchange all tracers at time index tidx, four per MPI exchange
-    ! instead of one, to cut the number of messages per step.
+    ! Halo-exchange the stepped tracers (itrc_step) at time index tidx, four per MPI
+    ! exchange instead of one, to cut the number of messages per step.
     implicit none
     integer(kind=4), intent(in) :: tidx
-    integer(kind=4) :: itrc, nrem
-    do itrc=itrc_first,nt-3,4
-      call exchange_xxx(t(:,:,:,tidx,itrc),   t(:,:,:,tidx,itrc+1),&
-      &                 t(:,:,:,tidx,itrc+2), t(:,:,:,tidx,itrc+3))
+    integer(kind=4) :: ii, nrem
+    do ii=1,n_step-3,4
+      call exchange_xxx(t(:,:,:,tidx,itrc_step(ii)),   t(:,:,:,tidx,itrc_step(ii+1)),&
+      &                 t(:,:,:,tidx,itrc_step(ii+2)), t(:,:,:,tidx,itrc_step(ii+3)))
     enddo
-    nrem = mod(nt-itrc_first+1,4)
+    nrem = mod(n_step,4)
+    ii = n_step-nrem+1
     if (nrem == 3) then
-      call exchange_xxx(t(:,:,:,tidx,nt-2), t(:,:,:,tidx,nt-1),&
-      &                 t(:,:,:,tidx,nt))
+      call exchange_xxx(t(:,:,:,tidx,itrc_step(ii)), t(:,:,:,tidx,itrc_step(ii+1)),&
+      &                 t(:,:,:,tidx,itrc_step(ii+2)))
     elseif (nrem == 2) then
-      call exchange_xxx(t(:,:,:,tidx,nt-1), t(:,:,:,tidx,nt))
+      call exchange_xxx(t(:,:,:,tidx,itrc_step(ii)), t(:,:,:,tidx,itrc_step(ii+1)))
     elseif (nrem == 1) then
-      call exchange_xxx(t(:,:,:,tidx,nt))
+      call exchange_xxx(t(:,:,:,tidx,itrc_step(ii)))
     endif
   end subroutine exchange_tracers  !]
 ! ----------------------------------------------------------------------

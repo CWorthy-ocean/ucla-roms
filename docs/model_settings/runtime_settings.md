@@ -714,6 +714,7 @@ Offline tracer mode: ROMS advances only the passive and CDR_LITE tracers (temper
 | `offline_read_ts` | Also read the saved salt each step, which the output files then carry, if `.true.` (default `.false.`) |
 | `offline_time_name` | Time variable of the saved physics, in seconds or days (default `'ocean_time'`) |
 | `offline_ubar_from_u` | The physics files hold no ubar, vbar: the barotropic flux is the vertical integral of u, v if `.true.` (default `.false.`) |
+| `offline_skip_zero_tracers` | Leave out of the step each passive, `CDR_OAE` or `CDR_DOR` tracer that is zero everywhere and has no input yet (release, surface flux, river, pipe, boundary data), if `.true.` (default; the results are identical, only the cost changes). A tracer is stepped from the first step an input is nonzero, the two tracers of a `CDR_OAE` pair together; a tracer with boundary data in the files is always stepped |
 
 With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SETTINGS: offline = .true.`) for:
 

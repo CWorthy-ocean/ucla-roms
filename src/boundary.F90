@@ -56,6 +56,7 @@ module boundary
   real(kind=8),allocatable,dimension(:,:,:) :: t_north
 
   public :: set_bry_all
+  public :: tracer_bry_data_here
 
   type (ncforce) :: nc_z_w = ncforce( vname='zeta_west', tname='bry_time')
   type (ncforce) :: nc_ub_w = ncforce( vname='ubar_west', tname='bry_time')
@@ -233,6 +234,29 @@ contains
     endif
 
   end subroutine init_arrays_boundary !]
+!----------------------------------------------------------------------
+  logical function tracer_bry_data_here(itrc)  ![
+    ! Does this rank read boundary data for tracer itrc on an open side it holds: is the
+    ! tracer in the boundary files (not nc%missing, found by the first set_bry_all call;
+    ! only the ranks that read a side learn it, so only they are asked)? Rank-local.
+    implicit none
+    integer(kind=4), intent(in) :: itrc
+
+    tracer_bry_data_here = .false.
+    if (.not. use_t_boundary_data) return
+    if (obc_west) then
+      if (inode==0) tracer_bry_data_here = tracer_bry_data_here .or. .not. nc_t_w(itrc)%missing
+    endif
+    if (obc_east) then
+      if (inode==npx-1) tracer_bry_data_here = tracer_bry_data_here .or. .not. nc_t_e(itrc)%missing
+    endif
+    if (obc_south) then
+      if (jnode==0) tracer_bry_data_here = tracer_bry_data_here .or. .not. nc_t_s(itrc)%missing
+    endif
+    if (obc_north) then
+      if (jnode==npy-1) tracer_bry_data_here = tracer_bry_data_here .or. .not. nc_t_n(itrc)%missing
+    endif
+  end function tracer_bry_data_here !]
 !----------------------------------------------------------------------
   subroutine set_tracer_bry_rule(nc, itrc)  ![
     ! Whether tracer itrc may be absent from the boundary files (see
