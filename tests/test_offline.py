@@ -154,7 +154,14 @@ def _online_namelist(input_dir: Path) -> dict:
 def physics(offline_conf, input_dir, tmp_path_factory) -> Path:
     """The saved physics: the online run's history, a record every PHYSICS_EVERY steps, as ``<dir>/roms_his.<date>.nc``."""
     run_dir = tmp_path_factory.mktemp("offline_online_run")
-    offline_conf.run(_online_namelist(input_dir), cwd=run_dir)
+    nml = _online_namelist(input_dir)
+    # the online P - E as a real run saves it (a snapshot every PHYSICS_EVERY steps, the first one period after the
+    # start, none at it): the history and everything else of the run is unchanged by it
+    nml["SURF_FLX_OUTPUT_SETTINGS"].update(
+        wrt_swflx=True, sflx_avg=False, output_period_sflx=PHYSICS_EVERY * ONLINE_DT,
+        nrpf_sflx=ONLINE_NTIMES // PHYSICS_EVERY,
+    )
+    offline_conf.run(nml, cwd=run_dir)
     his = sorted(run_dir.glob("roms_his.*.0.nc"))
     assert len(his) == 1, "the online history must be one file"
     joined = join_output(run_dir, his[0].name[: -len(".0.nc")])
@@ -162,6 +169,20 @@ def physics(offline_conf, input_dir, tmp_path_factory) -> Path:
         assert ds.sizes["time"] == ONLINE_NTIMES // PHYSICS_EVERY + 1
         for var in ("zeta", "ubar", "vbar", "u", "v", "AKs", "temp"):
             assert var in ds, f"the online history has no {var}"
+    return joined
+
+
+@pytest.fixture(scope="module")
+def online_swflx(physics) -> Path:
+    """The online run's own saved P - E (``wrt_swflx``), joined like the history: ``roms_flx_his.<date>.nc`` (the date of its first record) in the
+    physics run's directory, ONLINE_NTIMES // PHYSICS_EVERY snapshots at the physics cadence."""
+    run_dir = physics.parent
+    files = sorted(run_dir.glob("roms_flx_his.*.0.nc"))
+    assert len(files) == 1, "the online surface flux file must be one file"
+    joined = join_output(run_dir, files[0].name[: -len(".0.nc")])
+    with xr.open_dataset(joined, decode_cf=False) as ds:
+        assert ds.sizes["time"] == ONLINE_NTIMES // PHYSICS_EVERY
+        assert ds["swflx"].attrs["units"] == "m/s"
     return joined
 
 
@@ -326,9 +347,12 @@ def test_budget_closes_with_rain_and_evaporation(offline_runs):
 
 def test_budget_closes_with_saved_rain_and_evaporation(offline_runs):
     """With offline_read_swflx the diagnosed free surface includes dt*swflx of the saved P - E, so the volume budget
-    (which counts it) and the tracer inventory close. Guards the two ``set_offline_swflx`` calls in
-    ``roms_step_offline`` (without them swflx stays 0, ``pe_vol`` is 0 and this fails), and the ``swflx`` the
-    free-surface update and the budget share."""
+    (which counts it) and the tracer inventory close with a P - E present (``pe_vol`` nonzero). Guards the key
+    reaching the driver at all (with no ``set_offline_swflx`` call swflx stays 0 and ``pe_vol`` is 0) and the
+    ``swflx`` the free-surface update and the budget share. It does not tell the n read from the n+1/2 read:
+    the budget closes with either, or with the n read missing. ``test_restart_is_exact[read_swflx]`` catches a
+    missing n read, ``test_saved_pe_volume_is_the_integral_of_swflx`` and ``test_saved_pe_changes_zeta_by_its_time_integral``
+    a P - E read at the wrong time."""
     _assert_budget_closes(offline_runs["read_swflx_full"]["log"], bulk=True)   # bulk: the run has a P - E to close
 
 
@@ -420,7 +444,9 @@ def test_restart_read_time_rounds_apart(input_dir):
 def test_restart_is_exact(offline_runs, prefix):
     """N steps equal N/2 steps plus a restart for the rest, bit for bit, in every history variable that
     is model state (all but FIRST_RECORD_DIAGNOSTICS at the restart record), rho included: offline does
-    not step temp and salt, so every record, and the restart, must carry their start-up values."""
+    not step temp and salt, so every record, and the restart, must carry their start-up values. With ``read_swflx_``
+    it also catches a missing read of the saved P - E at n (the predictor's omega then sees another swflx than the
+    continuous run's, which the restart does not repeat)."""
     full = _history(offline_runs[f"{prefix}full"]["dir"])
     restarted = _history(offline_runs[f"{prefix}restarted"]["dir"])
     times_full = full["ocean_time"].values
@@ -472,6 +498,25 @@ def test_ndtfast_may_be_left_out(offline_conf, input_dir, tracer_inputs, physics
 
 
 # ---- the checks of the saved P - E and of the flux correction's swflx_source ------------------------------------
+def test_online_swflx_file_starts_one_period_after_the_online_start(
+    offline_conf, input_dir, tracer_inputs, physics, online_swflx, tmp_path
+):
+    """The online run's real P - E file has its first record one output period after the online start, never at it
+    (``wrt_swflx`` writes a record when an output period has passed). An offline read_swflx run that starts at the
+    online start, as this one does, therefore stops at start-up: the saved swflx starts after the run does. The
+    documented remedy is to start the offline run at or after the first swflx record (from the online history
+    there). Guards the start-side branch of ``check_var_time_coverage`` for ``nc_swflx``."""
+    with xr.open_dataset(online_swflx, decode_cf=False) as sf, xr.open_dataset(physics, decode_cf=False) as his:
+        assert sf["ocean_time"].values[0] == his["ocean_time"].values[0] + PHYSICS_EVERY * ONLINE_DT
+    nml = _offline_namelist(input_dir, tracer_inputs, physics, bulk=False, swflx_file=online_swflx,
+                            offline_read_swflx=True)
+    assert_run_rejected(
+        offline_conf, nml, tmp_path,
+        ["the saved swflx starts at t =", "the first swflx record must be at or before the start"],
+        label="online swflx file from the online start", absent=["MPI_run_time ="],
+    )
+
+
 def test_saved_pe_file_must_cover_the_run(offline_conf, input_dir, tracer_inputs, physics, swflx_inputs, tmp_path):
     """A swflx file whose records all lie at or before the end of the run stops the run at start-up, naming swflx
     (the physics file covers it). Guards ``check_var_time_coverage`` being called for ``nc_swflx``."""
@@ -565,7 +610,7 @@ def _flux_cor_namelist(input_dir, tracer_inputs, physics, cor: Path, swflx_file:
 
 @pytest.mark.parametrize(
     "source, read_swflx, name",
-    [("none", False, "none"), ("the online run's swflx, saved every 120 s", True, "saved")],
+    [("none", False, "none"), ("saved:online_swflx", True, "saved")],
 )
 def test_flux_cor_swflx_source_matching_runs(
     offline_conf, input_dir, tracer_inputs, physics, swflx_inputs, offline_runs, tmp_path, source, read_swflx, name
@@ -593,8 +638,8 @@ def test_flux_cor_swflx_source_matching_runs(
     [
         ("none", True, ["states swflx_source = 'none' (made for P - E = 0)", "but offline_read_swflx = .true.",
                         "set offline_read_swflx = .false., or remake the correction with the saved swflx"]),
-        ("the online run's swflx", False,
-         ["states swflx_source = 'the online run's swflx' (made with a saved swflx subtracted)",
+        ("saved:online_swflx", False,
+         ["states swflx_source = 'saved:online_swflx' (made with a saved swflx subtracted)",
           "but offline_read_swflx = .false.", "set offline_read_swflx = .true."]),
     ],
     ids=["none_with_read_swflx", "saved_without_read_swflx"],
@@ -611,6 +656,26 @@ def test_flux_cor_swflx_source_mismatch_stops(
     assert_run_rejected(
         offline_conf, nml, run_dir, [str(cor.with_suffix("")), "the flux correction file", *messages],
         label=f"swflx_source {source!r}, offline_read_swflx = {read_swflx}", absent=["MPI_run_time ="],
+    )
+
+
+@pytest.mark.parametrize("source", ["None", "saved", "the online swflx", " none"],
+                         ids=["None", "no_colon", "free_text", "leading_space"])
+@pytest.mark.parametrize("read_swflx", [False, True], ids=["no_read_swflx", "read_swflx"])
+def test_flux_cor_unexpected_swflx_source_stops(
+    offline_conf, input_dir, tracer_inputs, physics, swflx_inputs, tmp_path, read_swflx, source
+):
+    """A swflx_source other than exactly ``none`` or ``saved:NAME`` (what make_flux_cor.py writes) stops the run at
+    start-up with either setting, naming the file and the value and what the attribute must be. Guards the
+    unexpected-value branch of ``init_offline_flux_cor``."""
+    cor = _write_zero_flux_cor(tmp_path, physics, input_dir, source)
+    nml = _flux_cor_namelist(input_dir, tracer_inputs, physics, cor, swflx_inputs["file"], read_swflx)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    assert_run_rejected(
+        offline_conf, nml, run_dir,
+        [str(cor.with_suffix("")), f"has swflx_source = '{source}'", "must be 'none' or 'saved:NAME'"],
+        label=f"swflx_source {source!r}", absent=["MPI_run_time ="],
     )
 
 

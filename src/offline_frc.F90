@@ -456,7 +456,7 @@ contains
     ! The saved P - E (swflx, m/s, positive for rain) at the time level of the
     ! global `frc_time` flag, into surf_flux's swflx: the driver calls this where
     ! online set_forces would set it (at n, and at n+1/2 with '1/2 fwd').  The
-    ! file's units are checked when the first record is read (check_swflx_units).
+    ! file's units were checked once at start-up (check_swflx_units, from init_offline_frc).
 
     implicit none
 
@@ -497,8 +497,8 @@ contains
     character(len=1024) :: swflx_source
 
     ! src_state: the file's global attribute swflx_source, 0 absent, 1 'none' (no
-    ! saved swflx was subtracted: made for P - E = 0), 2 a description of the
-    ! saved source subtracted
+    ! saved swflx was subtracted: made for P - E = 0), 2 'saved:NAME' (the saved
+    ! source subtracted), 3 any other value (make_flux_cor.py writes only the two)
     nfound = 0 ; dt_file = -1._8 ; fname = '' ; src_state = 0 ; swflx_source = ''
     if (mynode == 0) then
       do ifile=1,max_frc
@@ -512,13 +512,18 @@ contains
           if (ierr /= nf90_noerr) dt_file = -1._8
           ierr = nf90_inquire_attribute(ncid, nf90_global, 'swflx_source', len=alen)
           if (ierr == nf90_noerr) then
-            src_state = 2
+            src_state = 3
             if (alen > len(swflx_source)) then
-              swflx_source = '(a description longer than 1024 characters)'
-            else
+              swflx_source = '(longer than 1024 characters)'
+            elseif (alen > 0) then
               ierr = nf90_get_att(ncid, nf90_global, 'swflx_source', swflx_source)
-              if (ierr /= nf90_noerr) swflx_source = '(unreadable)'
-              if (trim(adjustl(swflx_source)) == 'none') src_state = 1
+              if (ierr /= nf90_noerr) then
+                swflx_source = '(unreadable)'
+              elseif (swflx_source == 'none') then
+                src_state = 1
+              elseif (swflx_source(1:6) == 'saved:') then
+                src_state = 2
+              endif
             endif
           endif
         endif
@@ -529,6 +534,7 @@ contains
     call MPI_Bcast(dt_file,1,MPI_DOUBLE_PRECISION,0,ocean_grid_comm,ierr)
     call MPI_Bcast(src_state,1,MPI_INTEGER,0,ocean_grid_comm,ierr)
     call MPI_Bcast(swflx_source,len(swflx_source),MPI_CHARACTER,0,ocean_grid_comm,ierr)
+    call MPI_Bcast(fname,len(fname),MPI_CHARACTER,0,ocean_grid_comm,ierr)
 
     if (nfound /= 1) then
       write(msg,'(A,I0,A)') 'offline_flux_cor needs exactly one file in frcfiles with '//&
@@ -541,7 +547,11 @@ contains
     endif
     if (nfound == 1) then
       ! the correction is consistent only with the P - E it was made for (saved swflx, or none)
-      if (src_state == 1 .and. offline_read_swflx) then
+      if (src_state == 3) then
+        write(msg,'(A)') 'the flux correction file '//trim(fname)//' has swflx_source = '''//trim(swflx_source)//&
+        &''': the attribute must be ''none'' or ''saved:NAME'' (as make_flux_cor.py writes it)'
+        call error_log%raise_global(context='offline_frc/'//sr_name, info=trim(msg))
+      elseif (src_state == 1 .and. offline_read_swflx) then
         write(msg,'(A)') 'the flux correction file '//trim(fname)//' states swflx_source = ''none'' (made for P - E = 0)'//&
         &' but offline_read_swflx = .true.: set offline_read_swflx = .false., or remake the correction with the saved swflx'
         call error_log%raise_global(context='offline_frc/'//sr_name, info=trim(msg))
