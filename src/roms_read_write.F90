@@ -107,10 +107,10 @@ module roms_read_write
     logical                           :: time_interpolation = .true.
     logical                           :: convert_time_units = .false.  ! see ncforce
     ! 0 (default): the whole record is read and returned. >0: only level klev of the
-    ! record is wanted and set_frc_data returns it in var3d(:,:,1). Without
-    ! PARALLEL_IO only that level is read (start k = klev, count 1) and vdata has one
-    ! level; with PARALLEL_IO the read decomposition is the whole 3-D field, so vdata
-    ! holds all levels and level klev of it is returned.
+    ! record is wanted and set_frc_data returns it in var3d(:,:,1). The caller's
+    ! allocation decides what is read: a vdata of one level reads that level only
+    ! (start k = klev, count 1; not with PARALLEL_IO, whose read decompositions are
+    ! whole 3-D fields), a vdata of every level reads them all.
     integer(kind=4)                           :: klev = 0
   end type ncforce3d
 
@@ -1149,9 +1149,20 @@ contains
     logical :: first_fill     ! filling both slots for the first time (see frc_restart_exact)
     real(kind=8),dimension(2) :: vtimes
 
-    ! nc%klev > 0: vdata holds one level (index 1) or, with PARALLEL_IO, all of them
+    ! nc%klev > 0: the level of vdata returned, 1 when vdata holds only that level
+    ! (read alone, see fill_frc_slice_aux3d), klev when it holds them all
     kk = 0
-    if (nc%klev > 0) kk = min(nc%klev, size(nc%vdata,3))
+    if (nc%klev > 0) then
+      if (size(nc%vdata,3) == 1) then
+        kk = 1
+      elseif (size(nc%vdata,3) >= nc%klev) then
+        kk = nc%klev
+      else
+        call error_log%raise_global(context=module_name//"/"//sr_name,&
+        &info="'"//trim(nc%vname)//"': vdata holds neither one level nor level klev")
+        call error_log%abort_check()
+      endif
+    endif
 
     if (present(obry)) then
       bry = obry
@@ -2202,6 +2213,7 @@ contains
     integer(kind=4)            :: irec,ifile
     integer(kind=4)            :: msg_size
     integer(kind=4)            :: k0     ! first level read
+    logical                    :: one_level  ! vdata holds level klev alone
 
     irec  = nc%irec
     ifile = nc%ifile
@@ -2210,12 +2222,23 @@ contains
     gt = 'r'
     if (present(gtype)) gt = gtype
 
-    ! nc%klev > 0 reads that level only (vdata has one level, so ncread's count is
-    ! one level); with PARALLEL_IO the read decomposition is the whole 3-D field,
-    ! so every level is read and set_frc_data_3d returns level klev of it.
+    ! nc%klev > 0 with a one-level vdata reads that level only (start k = klev,
+    ! ncread's count is the shape of vdata: one level). With PARALLEL_IO the read
+    ! decompositions cover whole 3-D fields, so such a handle must hold every level
+    ! (offline_frc's nc_temp does): set_frc_data_3d then returns level klev.
+    one_level = .false.
+    if (nc%klev > 0) then
+      if (size(nc%vdata,3) == 1) one_level = .true.
+    endif
     k0 = 1
-#ifndef PARALLEL_IO
-    if (nc%klev > 0) k0 = nc%klev
+    if (one_level) k0 = nc%klev
+#ifdef PARALLEL_IO
+    if (one_level) then
+      call error_log%raise_global(context=module_name//"/"//sr_name,&
+      &info="'"//trim(vname)//"': a one-level read needs a PIO read decomposition"//&
+      &" for one level, which does not exist: hold every level")
+      call error_log%abort_check()
+    endif
 #endif
 
     if (nc%ungridded) then
