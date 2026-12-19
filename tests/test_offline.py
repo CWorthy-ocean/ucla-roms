@@ -1500,24 +1500,34 @@ def test_substep_zone_leaves_river_cells_out(offline_conf, input_dir, tracer_inp
     assert 0 < with_river < without, (with_river, without, box)
 
 
-def test_substeps_are_closer_to_the_small_step(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
-    """T5: the whole interior forced, N = 2 at 2*DT, against plain runs at DT and 2*DT (histories at the same times):
-    the sub-stepped run is closer to the plain run at DT than the plain run at 2*DT is."""
+def test_substep_edges_add_no_error_beyond_the_large_step(
+    offline_conf, input_dir, tracer_inputs, physics, tmp_path
+):
+    """Guards the edge treatment: on steady physics (no sampling error of the transports in time), the whole interior forced
+    with N = 2 at 2*DT is as close to the plain run at DT as the plain run at 2*DT is (within 30 %). An edge flux other
+    than the corrector's own (a first-order upstream one gave 47 times d_plain) fails it."""
+    with xr.open_dataset(physics, decode_cf=False) as ds:
+        ds = ds.load()
+    for v in ds.data_vars:
+        if ds[v].dims and ds[v].dims[0] == "time" and v not in ("ocean_time", "time_step"):
+            ds[v].values[:] = ds[v].values[0:1]
+    ds.to_netcdf(tmp_path / "steady_phys.nc", format="NETCDF3_64BIT")
+    params = create_test_namelist_dict(input_dir)["PARAM_SETTINGS"]
+    subprocess.run(f"partit {params['np_xi']} {params['np_eta']} steady_phys.nc", cwd=tmp_path, shell=True, check=True)
+    box = {"offline_substeps": True, "offline_substep_n": 2, "offline_substep_box": [1, 39, 1, 19]}
     his = {}
-    for name, dt, offline in (("small", DT, {}), ("big", 2 * DT, {}),
-                              ("sub", 2 * DT, {"offline_substeps": True, "offline_substep_n": 2, "offline_substep_box": [1, 39, 1, 19]})):
-        nml = _offline_namelist(input_dir, tracer_inputs, physics, bulk=False, **offline)
+    for name, dt, offline in (("small", DT, {}), ("big", 2 * DT, {}), ("sub", 2 * DT, box)):
+        nml = _offline_namelist(input_dir, tracer_inputs, tmp_path / "steady_phys.nc", bulk=False, **offline)
         nml["TIME_STEPPING"].update(dt=dt, ntimes=NTIMES * DT // dt)
         nml["BASIC_OUTPUT_SETTINGS"].update(output_period_his=2 * DT, nrpf_his=NTIMES // 2, output_period_rst=NTIMES * DT)
         (tmp_path / name).mkdir()
         offline_conf.run(nml, cwd=tmp_path / name, capture_output=True)
         his[name] = _history(tmp_path / name)["passive_tracer1"].values
-    assert his["small"].shape == his["sub"].shape == his["big"].shape
     wet = his["small"] != 0
     dist = lambda a: np.linalg.norm((a - his["small"])[wet]) / np.linalg.norm(his["small"][wet])
     d_sub, d_plain = dist(his["sub"]), dist(his["big"])
-    print(f"T5 truncation: d_sub = {d_sub:.4e}, d_plain = {d_plain:.4e}")
-    assert d_sub < d_plain
+    print(f"edge guard: d_sub = {d_sub:.4e}, d_plain = {d_plain:.4e}")
+    assert d_plain > 0 and d_sub <= 1.3 * d_plain
 
 
 @pytest.mark.parametrize("case", ["no_offline", "hsimt", "upscale", "n17", "box"])

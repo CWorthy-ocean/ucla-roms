@@ -220,7 +220,7 @@ contains
     if (offline_substeps) then
       if (passive_horizontal /= 'u3' .and. passive_horizontal /= 'U3') call error_log%raise_global(context=ctx,&
       &info="OFFLINE_SETTINGS: offline = .true. with offline_substeps = .true. needs passive_horizontal = 'u3' "//&
-      &"(TRACER_ADVECTION_SETTINGS): the sub-steps replace the third-order upstream fluxes; "//&
+      &"(TRACER_ADVECTION_SETTINGS): the sub-steps are made for the third-order scheme; "//&
       &"set passive_horizontal = 'u3' or offline_substeps = .false.")
       if (do_upscale) call error_log%raise_global(context=ctx,&
       &info="OFFLINE_SETTINGS: offline = .true. with offline_substeps = .true. does not work with do_upscale = .true. "//&

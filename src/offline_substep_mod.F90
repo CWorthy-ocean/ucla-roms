@@ -434,26 +434,20 @@ contains
   !----------------------------------------------------------------------
   subroutine offline_sub_edge_flux( itrc, k, istr,iend,jstr,jend, FX,FE )  ![
     ! Called by step3d_t for tracer itrc at level k, with FX, FE final (the corrector's horizontal fluxes).
-    ! Inner pass: on the edge faces replace them by the upstream flux of the sub-step's zone value at n+1/2
-    ! and the held outside value (slot nrhs), and add dt/N times it to the face's sum. Outer pass: replace
-    ! them by sum/dt, so the outside cells receive what the zone gave up. No zone: nothing.
-    use ocean_vars, only: flxu, flxv
-    use scalars, only: dt, nrhs
-    use tracers, only: t
+    ! Inner pass: leave them as step3d_t formed them and add dt (= dt/N) times them to the sum of each edge face.
+    ! Outer pass: replace them by sum/dt, so the outside cells receive what the zone gave up. No zone: nothing.
+    use scalars, only: dt
     implicit none
     integer(kind=4), intent(in)    :: itrc, k, istr,iend,jstr,jend
     real(kind=8),    intent(inout) :: FX(istr-2:iend+2,jstr-2:jend+2)
     real(kind=8),    intent(inout) :: FE(istr-2:iend+2,jstr-2:jend+2)
     integer(kind=4) :: f, i, j
-    real(kind=8)    :: fl
 
     if (phase == PH_NONE) return
     do f=1,neu
       i = eu_i(f) ; j = eu_j(f)
       if (i < istr .or. i > iend+1 .or. j < jstr .or. j > jend) cycle
       if (phase == PH_INNER) then
-        fl = FlxU(i,j,k)
-        FX(i,j) = max(fl,0._8)*t(i-1,j,k,nrhs,itrc) + min(fl,0._8)*t(i,j,k,nrhs,itrc)
         esum_u(k,itrc,f) = esum_u(k,itrc,f) + dt*FX(i,j)
       else
         FX(i,j) = esum_u(k,itrc,f)/dt
@@ -463,8 +457,6 @@ contains
       i = ev_i(f) ; j = ev_j(f)
       if (i < istr .or. i > iend .or. j < jstr .or. j > jend+1) cycle
       if (phase == PH_INNER) then
-        fl = FlxV(i,j,k)
-        FE(i,j) = max(fl,0._8)*t(i,j-1,k,nrhs,itrc) + min(fl,0._8)*t(i,j,k,nrhs,itrc)
         esum_v(k,itrc,f) = esum_v(k,itrc,f) + dt*FE(i,j)
       else
         FE(i,j) = esum_v(k,itrc,f)/dt
