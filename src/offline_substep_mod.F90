@@ -26,8 +26,8 @@ module offline_substep_mod
   ! offline_substep_nmax (offline_settings_mod).
   !
   ! The edge-face list assumes one tile per rank (NSUB_X = NSUB_E = 1, as the build sets them).
-  ! The saved tracer slots (tsv, tend) and the thickness and W copies are allocated at the first
-  ! step with a zone and kept (tsv and tend again when the number of stepped tracers changes): three
+  ! hz_n is allocated at the first step; the saved tracer slots (tsv, tend), hz_np1 and the W copies
+  ! at the first step with a zone, and all are kept (tsv and tend again when the number of stepped tracers changes): three
   ! slots plus one of every stepped tracer, and eight 3-D work arrays (hz_n, hz_np1, six of We, Wi), per rank.
 
 #include "set_global_definitions.h"
@@ -208,14 +208,14 @@ contains
     if (nzone > 0) then
       if (offline_substep_n > 0) then
         nsub = offline_substep_n
-      else
+      elseif (cmax/c_sub <= real(offline_substep_nmax,8)) then
         nsub = max(2, ceiling(cmax/c_sub))
-      endif
-      if (nsub > offline_substep_nmax) then
+      else   ! also a NaN or huge Courant number, whose ceiling would overflow the integer
+        nsub = offline_substep_nmax + 1    ! not read: abort_check below stops the run
         write(ctext,'(ES10.3)') cmax ; write(ntext,'(I0)') offline_substep_nmax
         call error_log%raise_global(context=trim(module_name)//"/substep_zone",&
-        &info="offline_substeps: the fastest column (outflow Courant number "//trim(ctext)//") needs more than "//&
-        &trim(ntext)//" sub-steps: lower dt")
+        &info="offline_substeps: the fastest column (outflow Courant number "//trim(adjustl(ctext))//&
+        &") needs more than "//trim(ntext)//" sub-steps: lower dt")
       endif
       call error_log%abort_check()
     endif

@@ -1703,13 +1703,16 @@ def test_substeps_log_the_fast_columns_they_leave_out(offline_conf, input_dir, t
     if those columns took part in the sub-steps (``test_substeps_keep_the_open_boundary_band_out_of_the_zone``)."""
     fast = _fast_physics(physics, input_dir, tmp_path, BAND_COURANT, centre=BAND_CENTRE, radius=BAND_RADIUS)
     nml = _substep_nml(input_dir, tracer_inputs, fast)
+    ninfo = 5
+    nml["TIME_STEPPING"]["ninfo"] = ninfo     # the suite logs every step; the cadence shows only with ninfo > 1
+    logged = sorted({1, NTIMES} | set(range(ninfo, NTIMES + 1, ninfo)))   # the first step, every ninfo steps, the last
     (tmp_path / "run").mkdir()
     log = offline_conf.run(nml, cwd=tmp_path / "run", capture_output=True)
-    _assert_budget_closes(log, bulk=False)
+    _assert_budget_closes(log, bulk=False, ntimes=len(logged) - 1)   # OFF-INV on the ninfo cadence: not at step 1
     lines = [(int(s), int(n), float(c)) for s, n, c in FAST_LEFT_OUT.findall(log)]
     assert lines, "no line on the fast columns left out"
-    assert lines[0][0] == 1 and lines[0][1] > 0 and lines[0][2] > 0.9, lines[0]
-    assert len(lines) <= NTIMES, lines
+    assert lines[0][1] > 0 and lines[0][2] > 0.9, lines[0]
+    assert [s for s, _, _ in lines] == logged, lines
 
 
 @pytest.mark.parametrize("case", ["no_offline", "hsimt", "upscale", "n1", "n17", "box"])
