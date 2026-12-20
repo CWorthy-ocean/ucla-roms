@@ -193,15 +193,9 @@ contains
     allocate( nc_aks%vdata(GLOBAL_2D_ARRAY,nz+1,2) )
     if (read_temp) then
       ! only the surface level of the saved temp is used: read just that level
-      ! (see ncforce3d%klev).  With PARALLEL_IO the read decomposition covers
-      ! the whole 3-D field, a one-level read needs a new one, so all levels
-      ! are read and level nz is returned.
+      ! (see ncforce3d%klev; with PARALLEL_IO the decomposition '3Dtr').
       nc_temp%klev = nz
-#ifdef PARALLEL_IO
-      allocate( nc_temp%vdata(GLOBAL_2D_ARRAY,nz,2) )
-#else
       allocate( nc_temp%vdata(GLOBAL_2D_ARRAY,1,2) )
-#endif
     endif
     if (read_temp)       allocate( sst_frc(GLOBAL_2D_ARRAY,1,2) )
     if (offline_read_ts) allocate( nc_salt%vdata(GLOBAL_2D_ARRAY,nz,2) )
@@ -399,7 +393,7 @@ contains
     ! exchanged, into sst_frc(:,:,1,itime) and not into t: offline only the SST
     ! is used (piston velocity, evaporation), and temperature is not stepped
     ! (offline_step_mod).  Only that level of the record is read (nc_temp%klev;
-    ! with PARALLEL_IO the whole record, see init_offline_frc).
+    ! with PARALLEL_IO through the read decomposition '3Dtr', see init_offline_frc).
 
     implicit none
     integer(kind=4), intent(in) :: itime
@@ -439,7 +433,7 @@ contains
 
     ! --- temperature (SST for the piston velocity) and optional salinity ---
     if (read_temp) then
-      pio_gtype = '3Drr'
+      pio_gtype = '3Drr'              ! the reader switches to '3Dtr' for the one-level read
       call set_frc_data( nc_temp, var3d=sst_frc(:,:,:,itime) )
     endif
     if (offline_read_ts) then

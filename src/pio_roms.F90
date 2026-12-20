@@ -228,6 +228,7 @@ module pio_roms
   integer(kind=4), dimension(3) :: pio_dimLen_3Dv_w
   integer(kind=4), dimension(3) :: pio_dimLen_3Dw_w
   integer(kind=4), dimension(3) :: pio_dimLen_3Dw_r
+  integer(kind=4), dimension(3) :: pio_dimLen_3Dt_r
   integer(kind=4), dimension(3) :: pio_dimLen_3Dr_z
   integer(kind=4), dimension(3) :: pio_dimLen_3Du_z
   integer(kind=4), dimension(3) :: pio_dimLen_3Dv_z
@@ -471,6 +472,8 @@ module pio_roms
   integer(kind=PIO_OFFSET_KIND), dimension(3) :: pio_count_3Dw_w
   integer(kind=PIO_OFFSET_KIND), dimension(3) :: pio_start_3Dw_r
   integer(kind=PIO_OFFSET_KIND), dimension(3) :: pio_count_3Dw_r
+  integer(kind=PIO_OFFSET_KIND), dimension(3) :: pio_start_3Dt_r
+  integer(kind=PIO_OFFSET_KIND), dimension(3) :: pio_count_3Dt_r
 
   integer(kind=PIO_OFFSET_KIND), dimension(3) :: pio_start_3Dr_z
   integer(kind=PIO_OFFSET_KIND), dimension(3) :: pio_count_3Dr_z
@@ -630,6 +633,9 @@ module pio_roms
   ! read decomposition of a w-level (nz+1) rho-grid field (the saved AKs of an
   ! offline run); created only when offline_on
   type(io_desc_t),public     :: pio_desc_3Dw_r
+  ! read decomposition of the top level (nz) alone of a rho-grid field (the saved
+  ! temp of an offline run, of which only the surface is used); created only when offline_on
+  type(io_desc_t),public     :: pio_desc_3Dt_r
   type(io_desc_t),public     :: pio_desc_3Dr_z
   type(io_desc_t),public     :: pio_desc_3Du_z
   type(io_desc_t),public     :: pio_desc_3Dv_z
@@ -1363,6 +1369,19 @@ contains
     pio_count_3Dw_r(2) = pio_eta_rho+pio_j0+pio_j1
     pio_count_3Dw_r(3) = nz+1
 
+    ! 3D top-level read (level nz alone of a rho-grid field; same horizontal range as 3Dr_r)
+    pio_dimLen_3Dt_r(1) = LLm+2
+    pio_dimLen_3Dt_r(2) = MMm+2
+    pio_dimLen_3Dt_r(3) = nz
+
+    pio_start_3Dt_r(1) = pio_xi_rho_start
+    pio_start_3Dt_r(2) = pio_eta_rho_start
+    pio_start_3Dt_r(3) = nz
+
+    pio_count_3Dt_r(1) = pio_xi_rho+pio_i0+pio_i1
+    pio_count_3Dt_r(2) = pio_eta_rho+pio_j0+pio_j1
+    pio_count_3Dt_r(3) = 1
+
 
     pio_niotasks = MAX(1, int(pio_ntasks / pio_stride))
 
@@ -1919,9 +1938,11 @@ contains
     &pio_desc_3Dv_w, force_nofill=pio_force_nofill)
     call PIO_initdecomp(pio_IoSystem, PIO_double, pio_dimLen_3Dw_w, pio_start_3Dw_w, pio_count_3Dw_w,&
     &pio_desc_3Dw_w, force_nofill=pio_force_nofill)
-    if (offline_on) then   ! only the offline driver reads a w-level field
+    if (offline_on) then   ! only the offline driver reads a w-level field or one level alone
       call PIO_initdecomp(pio_IoSystem, PIO_double, pio_dimLen_3Dw_r, pio_start_3Dw_r, pio_count_3Dw_r,&
       &pio_desc_3Dw_r, force_nofill=pio_force_nofill)
+      call PIO_initdecomp(pio_IoSystem, PIO_double, pio_dimLen_3Dt_r, pio_start_3Dt_r, pio_count_3Dt_r,&
+      &pio_desc_3Dt_r, force_nofill=pio_force_nofill)
     endif
 
   end subroutine pio_createDecomps
@@ -2222,6 +2243,13 @@ contains
         call error_log%abort_check()
       endif
       call PIO_read_darray(pio_FileDesc, varId, pio_desc_3Dw_r, arr, ierr)
+    elseif (pio_gtype == '3Dtr') then   ! level nz alone of a rho-grid field, e.g. the saved temp of an offline run
+      if (.not. offline_on) then        ! pio_desc_3Dt_r exists only then
+        call error_log%raise_global(context="pio_roms/pio_ncread3",&
+        &info="read decomposition '3Dtr' of '"//trim(varName)//"' exists only when offline is on")
+        call error_log%abort_check()
+      endif
+      call PIO_read_darray(pio_FileDesc, varId, pio_desc_3Dt_r, arr, ierr)
     endif
 
     if (direct) call dr_compare(varName, size(arr), arr, dval)   ! 'verify': the run keeps PIO's values

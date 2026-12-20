@@ -19,7 +19,7 @@ module roms_read_write
   use dimensions, only:&
   &bf, nx, ny, gnx, gny, i0, i1, j0, j1,&
   &eta_rho, xi_rho, xi_u, eta_v,&
-  &x_,x0,x1,y_,y0,y1
+  &x_,x0,x1,y_,y0,y1, nz
   use dimensions, only: ds_xr, ds_xu, ds_yr, ds_yv, ds_zr, ds_zw
   use param, only: mynode, nnodes, max_name_size
   use dimensions, only: inode, jnode, analytical_grid
@@ -109,8 +109,9 @@ module roms_read_write
     ! 0 (default): the whole record is read and returned. >0: only level klev of the
     ! record is wanted and set_frc_data returns it in var3d(:,:,1). The caller's
     ! allocation decides what is read: a vdata of one level reads that level only
-    ! (start k = klev, count 1; not with PARALLEL_IO, whose read decompositions are
-    ! whole 3-D fields), a vdata of every level reads them all.
+    ! (start k = klev, count 1; with PARALLEL_IO only level nz of a gridded rho-grid
+    ! field, through the offline-only read decomposition '3Dtr'), a vdata of every
+    ! level reads them all.
     integer(kind=4)                           :: klev = 0
   end type ncforce3d
 
@@ -2214,6 +2215,9 @@ contains
     integer(kind=4)            :: msg_size
     integer(kind=4)            :: k0     ! first level read
     logical                    :: one_level  ! vdata holds level klev alone
+#ifdef PARALLEL_IO
+    character(len=4)           :: gtype_caller  ! pio_gtype around the one-level read
+#endif
 
     irec  = nc%irec
     ifile = nc%ifile
@@ -2223,9 +2227,11 @@ contains
     if (present(gtype)) gt = gtype
 
     ! nc%klev > 0 with a one-level vdata reads that level only (start k = klev,
-    ! ncread's count is the shape of vdata: one level). With PARALLEL_IO the read
-    ! decompositions cover whole 3-D fields, so such a handle must hold every level
-    ! (offline_frc's nc_temp does): set_frc_data_3d then returns level klev.
+    ! ncread's count is the shape of vdata: one level). With PARALLEL_IO the only
+    ! one-level read decomposition is '3Dtr' (offline only): level nz of a gridded
+    ! rho-grid field. The read below switches to it and back to the caller's
+    ! pio_gtype. Any other one-level read needs a vdata of every level, from which
+    ! set_frc_data_3d returns level klev.
     one_level = .false.
     if (nc%klev > 0) then
       if (size(nc%vdata,3) == 1) one_level = .true.
@@ -2233,10 +2239,11 @@ contains
     k0 = 1
     if (one_level) k0 = nc%klev
 #ifdef PARALLEL_IO
-    if (one_level) then
+    if (one_level .and. (nc%klev /= nz .or. gt /= 'r' .or. nc%ungridded .or. pio_gtype == '----')) then
       call error_log%raise_global(context=module_name//"/"//sr_name,&
-      &info="'"//trim(vname)//"': a one-level read needs a PIO read decomposition"//&
-      &" for one level, which does not exist: hold every level")
+      &info="'"//trim(vname)//"': with PARALLEL_IO a one-level read exists only for level nz "//&
+      &"of a gridded rho-grid field read through PIO (read decomposition '3Dtr'): "//&
+      &"allocate vdata with every level")
       call error_log%abort_check()
     endif
 #endif
@@ -2310,7 +2317,8 @@ contains
       ! gridded reads below); without PARALLEL_IO it equals i0:i1,j0:j1.
       ! A u- or v-grid field has one point fewer in xi or eta: read it with the
       ! staggered range, as fill_frc_slice_surf does for 2D. The caller sets
-      ! pio_gtype; for 'u' and 'v' it is set here to the matching decomposition.
+      ! pio_gtype; for 'u' and 'v' it is set here to the matching decomposition, and
+      ! for a one-level rho read to '3Dtr' around the read alone.
       if (gt=='u') then
 #ifdef PARALLEL_IO
         pio_gtype = '3Dur'
@@ -2322,7 +2330,16 @@ contains
 #endif
         call ncread(ncid,vname,nc%vdata(x0:x1,y_:y1,:,it),(/1,1,k0,irec/))
       else
+#ifdef PARALLEL_IO
+        if (one_level) then          ! level nz alone: its own read decomposition, then
+          gtype_caller = pio_gtype   ! back to the caller's, so that no later read inherits it
+          pio_gtype = '3Dtr'
+        endif
+#endif
         call ncread(ncid,vname,nc%vdata(x0:x1,y0:y1,:,it),(/1,1,k0,irec/))
+#ifdef PARALLEL_IO
+        if (one_level) pio_gtype = gtype_caller
+#endif
       endif
 #ifdef PARALLEL_IO
       ! The serial (pio_gtype=='----') branch above opened its own ncid; close it.
