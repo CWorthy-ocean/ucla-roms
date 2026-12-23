@@ -86,6 +86,17 @@ module marbl_driver
 !     sources and sinks (see marbldrv_impose_constant_fe)
   logical, public :: use_constant_Fe = .false.
   real(kind=8), public :: constant_Fe_value = 3.0e-3_8
+!     Iron source from sediments and hydrothermal vents: with use_fesedflux,
+!     the static 3-D field `fesedflux` of the forcing files times
+!     fesedflux_scale is MARBL's "Iron Sediment Flux" (see
+!     marbldrv_init_fesedflux). Without it MARBL gets zero
+!     TEST-ONLY BRANCH: on by default, so that a namelist without the key
+!     (C-Star's 0.16 tier refuses it) reads fesedflux. The real change is off
+  logical, public :: use_fesedflux = .true.
+  real(kind=8), public :: fesedflux_scale = 1._8
+!     Iron flux into each cell (mmol/m2/s, per m2 of horizontal area; k=1 is
+!     the bottom), allocated and read by marbldrv_init_fesedflux
+  real(kind=8), allocatable, dimension(:,:,:) :: fesedflux
 !     Positivity scaling of MARBL's interior tendencies (marbl_tend_limit):
 !     'none'   MARBL's tendencies are applied as computed (default)
 !     'count'  as 'none', plus a daily count of the cells that MARBL's
@@ -151,6 +162,7 @@ module marbl_driver
   namelist /MARBL_BIOGEOCHEMISTRY_SETTINGS/ marbl_config_file,&
   &marbl_timestep, marbl_tracers_to_write,&
   &use_constant_Fe, constant_Fe_value, marbl_tend_limit&
+  &, use_fesedflux, fesedflux_scale&
 #ifdef MARBL_DIAGS
   &, marbl_diagnostics_to_write
 #endif
@@ -280,6 +292,20 @@ contains
         mpi_master_only write(*,'(1x,A,ES12.5,A)')&
         &'MARBL Fe held constant at ', constant_Fe_value,&
         &' (use_constant_Fe)'
+      end if
+    end if
+
+    mpi_master_only write(*,'(1x,A,L1)')&
+    &'TEST-ONLY BRANCH: use_fesedflux is on by default; here use_fesedflux = ', use_fesedflux
+    if (use_fesedflux) then
+      if (.not. fesedflux_scale >= 0._8) then
+        write(error_info,*) 'use_fesedflux: fesedflux_scale must be ',&
+        &'non-negative, got ', fesedflux_scale
+        call error_log%raise_global(&
+        &context=module_name//'/'//sr_name, info=error_info)
+      else
+        mpi_master_only write(*,'(1x,A,ES12.5)')&
+        &'MARBL sediment and vent iron source from the forcing files (use_fesedflux), times ', fesedflux_scale
       end if
     end if
 
@@ -1333,6 +1359,8 @@ contains
     &intent(in)     :: tracer_array
     integer(kind=4) :: i,j
 
+    call marbldrv_init_fesedflux
+
     do j=jstr,jend
       do i=istr,iend
         if (rmask(i,j)==0._8) cycle
@@ -1358,6 +1386,141 @@ contains
 
 #endif /* MARBL_DIAGS */
 
+
+  subroutine marbldrv_init_fesedflux
+!-----------------------------------------------------------------------
+!     SUBROUTINE: marbldrv_init_fesedflux
+!     DESCRIPTION:
+!     With use_fesedflux, read the iron source from sediments and vents
+!     once, on the first call. Does nothing otherwise.
+!
+!     METHOD:
+!     Find `fesedflux(s_rho,eta_rho,xi_rho)` in the forcing files, check its
+!     units and number of levels, read it, set land to zero, multiply by
+!     fesedflux_scale and write the domain's total to the log.
+!
+!     NOTES:
+!     - The field is the flux into each cell per m2 of horizontal area, not a
+!       tendency: MARBL divides it by the cell's thickness, so the iron
+!       added to a column does not depend on the moving free surface.
+!     - It is on the model's own grid and levels (k=1 is the bottom): ROMS does
+!       not regrid it.
+!     - Collective: every rank must make the first call, outside the i,j loop.
+!-----------------------------------------------------------------------
+    use dimensions, only: nx, ny, x0, x1, y0, y1
+    use mpi_f08, only: mpi_double_precision, mpi_sum, mpi_reduce
+    use nc_read_write, only: ncread
+    use pio_roms, only: pio_gtype
+    use roms_read_write, only: frcfiles, max_frc, get_frc_dim_len, nc_check_units,&
+    &frc_file_has_var, frc_meta_slot
+#ifdef PARALLEL_IO
+    use pio, only: PIO_closefile
+    use pio_roms, only: pio_file_is_open, pio_FileDesc, pio_open_or_abort
+#else
+    use netcdf, only: nf90_open, nf90_close, nf90_nowrite, nf90_noerr
+#endif
+    character(len=24) :: sr_name = "marbldrv_init_fesedflux"
+    character(len=9), parameter :: vname = 'fesedflux'
+    character(len=10), parameter :: units = 'mmol/m^2/s'
+!     A value above this (mmol/m2/s; about 1e6 times the largest real flux) is
+!     taken for a fill value
+    real(kind=8), parameter :: max_flux = 1._8
+    real(kind=8), parameter :: mmol_s_to_gmol_yr = 1.e-12_8*365.25_8*86400._8
+    integer(kind=4) :: i, j, k, ifile, nfound, nz_file, ncid, ierr
+    integer(kind=4) :: found(2)
+    real(kind=8) :: total, total_all
+    character(len=4) :: gtype_save
+
+    if (.not. use_fesedflux) return
+    if (allocated(fesedflux)) return
+    allocate(fesedflux(GLOBAL_2D_ARRAY,nz))
+    fesedflux = 0._8
+
+    nz_file = get_frc_dim_len(vname, 's_rho')
+    if (nz_file == -1) then
+      call error_log%raise_global(context=module_name//'/'//sr_name,&
+      &info='Could not find var: fesedflux in forcing files. Add it, or set '&
+      &//'use_fesedflux = .false. in MARBL_BIOGEOCHEMISTRY_SETTINGS for no sediment or vent iron.')
+    else if (nz_file >= 0 .and. nz_file /= nz) then
+      write(error_info,'(A,I0,A,I0)') 'fesedflux has s_rho = ', nz_file,&
+      &' levels, but the model has nz = ', nz
+      call error_log%raise_global(context=module_name//'/'//sr_name, info=error_info)
+    end if
+    call error_log%abort_check()
+
+!     Rank 0 finds the file, so that the others need not open every one
+    found = 0
+    if (mynode == 0) then
+      nfound = 0
+      do ifile = 1, max_frc
+        if (frc_file_has_var(frc_meta_slot(ifile), vname)) then
+          nfound = nfound + 1
+          if (nfound == 1) found(1) = ifile
+        end if
+      end do
+      found(2) = nfound
+    end if
+    call mpi_bcast(found, 2, MPI_INTEGER, 0, ocean_grid_comm, ierr)
+    if (found(2) /= 1) then
+      write(error_info,'(A,I0,A)') 'fesedflux is in ', found(2),&
+      &' forcing files: it is a static field and must be in one'
+      call error_log%raise_global(context=module_name//'/'//sr_name, info=error_info)
+      call error_log%abort_check()
+    end if
+    ifile = found(1)
+    if (mynode == 0) call nc_check_units(frcfiles(ifile), vname, units)
+    call error_log%abort_check()
+
+    gtype_save = pio_gtype
+#ifdef PARALLEL_IO
+    if (pio_file_is_open == 1) call PIO_closefile(pio_FileDesc)
+    pio_file_is_open = 0
+    pio_gtype = '3Drr'
+    ncid = -1
+    call pio_open_or_abort(frcfiles(ifile), module_name//'/'//sr_name)
+    call ncread(ncid, vname, fesedflux(x0:x1,y0:y1,:))
+    call PIO_closefile(pio_FileDesc)
+#else
+    ierr = nf90_open(frcfiles(ifile), nf90_nowrite, ncid)
+    if (ierr /= nf90_noerr) then
+      call error_log%check_netcdf_status(netcdf_status=ierr,&
+      &context=module_name//'/'//sr_name,&
+      &info='error opening '//trim(frcfiles(ifile)))
+    else
+      call ncread(ncid, vname, fesedflux(x0:x1,y0:y1,:))
+      ierr = nf90_close(ncid)
+    end if
+#endif
+    pio_gtype = gtype_save
+    call error_log%abort_check()
+
+    total = 0._8
+    do k = 1, nz
+      do j = 1, ny
+        do i = 1, nx
+          if (rmask(i,j) == 0._8) then
+            fesedflux(i,j,k) = 0._8
+          else if (.not. (fesedflux(i,j,k) >= 0._8 .and. fesedflux(i,j,k) <= max_flux)) then
+            write(error_info,'(A,ES12.4,3(A,I0))') 'fesedflux must be from 0 to 1 mmol/m^2/s at wet points, got ',&
+            &fesedflux(i,j,k), ' at local i = ', i, ', j = ', j, ', k = ', k
+            call error_log%raise_from_rank(context=module_name//'/'//sr_name, info=error_info)
+            fesedflux(i,j,k) = 0._8
+          else
+            fesedflux(i,j,k) = fesedflux(i,j,k)*fesedflux_scale
+            total = total + fesedflux(i,j,k)/(pm(i,j)*pn(i,j))
+          end if
+        end do
+      end do
+    end do
+    call error_log%abort_check()
+
+    call mpi_reduce(total, total_all, 1, mpi_double_precision, mpi_sum, 0, ocean_grid_comm, ierr)
+    mpi_master_only write(*,'(1x,A,ES14.7,2A)')&
+    &'MARBL sediment and vent iron source (fesedflux), domain total: ',&
+    &total_all*mmol_s_to_gmol_yr, ' Gmol Fe/yr, from ', trim(frcfiles(ifile))
+
+  end subroutine marbldrv_init_fesedflux
+!-----------------------------------------------------------------------
 
   subroutine marbldrv_column_physics(istr,iend,jstr,jend,tracer_array)
 
@@ -1399,13 +1562,13 @@ contains
 !       based on depth
 !     - "PAR subcols" is unused as the dimension of this MARBL
 !       variable is "ice categories" but we have no ice categories
-!     - Bottom fluxes (and river inputs) are expected by MARBL but
-!       currently are not set
-!     - The interior tendency forcing variable "fesedflux" is unused.
-!       It comes from the use of a 1/60* bathymetry dataset in MOM,
-!       as  a sort of subgrid-scale way of putting iron where the bed
-!       would be in reality even where the bed is unresolved
-!       by suspending it at the equivalent point in the water column
+!     - MARBL remineralizes or buries the C, N, P, Si and CaCO3 that reach the
+!       bottom cell itself (see marbldrv_set_marbl_bottom_fluxes), but removes
+!       all the particulate iron: the iron sediments give back is the interior
+!       tendency forcing "fesedflux", zero unless use_fesedflux. It is 3-D
+!       so that the part of the sea floor above the model's bottom (shelves,
+!       slopes and seamounts smaller than a cell) can release iron at its own
+!       depth in the water column
 !     - o2_scalef_ind and remin_scalef_ind are similarly unused.
 !       They were implemented in MARBL to deal with OMZs in CESM2.
 
@@ -1421,6 +1584,8 @@ contains
 #endif
     integer(kind=4)                                       :: i,j,k,m
 
+
+    call marbldrv_init_fesedflux
 
 !     1. Populate MARBL instance surface flux forcing values:
 !     ----------------------------------------------------------------------
@@ -1734,6 +1899,9 @@ contains
       if (id_remin(ip,2) > 0) rm(:,ip) = rm(:,ip) +&
       &marbl_instance%interior_tendency_diags%diags(id_remin(ip,2))%field_3d(1:nlev,1)
     end do
+    ! MARBL's P_iron_REMIN also holds the sediment and vent iron; only the
+    ! remineralization of sinking P_iron is wanted here
+    if (use_fesedflux) rm(:,6) = rm(:,6) - fesedflux(i,j,nlev:1:-1)/dz
     dremin = 0._8
     ! bottom cell: remineralization rate of what arrives from above, less burial
     do ip=1,np_pool+1
@@ -2335,9 +2503,14 @@ contains
       if (print_values) call if_test_print(pressure_ind,i,j)
     end if
 
-!     iron flux
+!     iron flux from sediments and vents
     if (fesedflux_ind > 0) then
-      MARBL_instance%interior_tendency_forcings(fesedflux_ind)%field_1d(1,:)=0._8
+      if (use_fesedflux) then
+        MARBL_instance%interior_tendency_forcings(fesedflux_ind)%field_1d(1,:)=&
+        &fesedflux(i,j,nz:1:-1)
+      else
+        MARBL_instance%interior_tendency_forcings(fesedflux_ind)%field_1d(1,:)=0._8
+      end if
       if (print_values) call if_test_print(fesedflux_ind,i,j)
     end if
 
@@ -2407,8 +2580,9 @@ contains
 !-----------------------------------------------------------------------
 !     SUBROUTINE: marbldrv_set_marbl_bottom_fluxes
 !     DESCRIPTION:
-!     Set this MARBL instance's `bot_flux_to_tend` field. Currently
-!     unimplemented, values set to zero.
+!     Set this MARBL instance's `bot_flux_to_tend` field, which turns the
+!     fluxes that reach the sea floor into tendencies: all of it goes to the
+!     bottom cell (1/thickness there, zero above).
 !-----------------------------------------------------------------------
     marbl_instance%bot_flux_to_tend(:)=0._8
     marbl_instance%bot_flux_to_tend(nz)=&
