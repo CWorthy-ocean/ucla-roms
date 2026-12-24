@@ -111,7 +111,7 @@ contains
     use open_boundary_mod, only: ew_periodic, ns_periodic, obc_west, obc_east,&
     &  obc_south, obc_north, obc_m2_flather, obc_m2_specified, obc_m3_orlanski,&
     &  obc_t_orlanski, obc_rad_normal, obc_rad_npo, use_m3_boundary_data,&
-    &  use_t_boundary_data
+    &  use_t_boundary_data, obc_m3_rad_baroclinic
     use surf_flux, only: surf_frc_type, restore_sss, restore_sst, restore_dic_alk
     use sponge_tune, only: apply_sponge_tune
     use diagnostics, only: diag_uv, diag_trc
@@ -184,6 +184,7 @@ contains
     call add_setting('obc_rad', scheme)
     call add_setting('use_m3_boundary_data', use_m3_boundary_data)
     call add_setting('use_t_boundary_data', use_t_boundary_data)
+    call add_setting('obc_m3_rad_baroclinic', obc_m3_rad_baroclinic)
     call add_setting('surf_frc_type', surf_frc_type)                ! SURF_FRC_SETTINGS
     call add_setting('restore_sss', restore_sss)                    ! SURFACE_RESTORING_SETTINGS
     call add_setting('restore_sst', restore_sst)

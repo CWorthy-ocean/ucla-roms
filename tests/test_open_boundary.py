@@ -146,6 +146,7 @@ SCHEMES = {
     "t_no_data": ({"use_t_boundary_data": False}, ["temp", "salt"]),
     "rad_normal": ({"obc_rad": "normal"}, []),
     "rad_npo": ({"obc_rad": "npo"}, []),
+    "rad_baroclinic": ({"obc_m3_rad_baroclinic": True}, []),
 }
 
 

@@ -1,7 +1,8 @@
 module u3dbc_mod
 #include "set_global_definitions.h"
   use open_boundary_mod, only: obc_west, obc_east, obc_south, obc_north, obc_m3_orlanski,&
-  &  obc_rad_normal, obc_rad_npo, use_m3_boundary_data, ew_periodic, ns_periodic
+  &  obc_rad_normal, obc_rad_npo, use_m3_boundary_data, obc_m3_rad_baroclinic,&
+  &  ew_periodic, ns_periodic
   implicit none
   private
 
@@ -27,6 +28,10 @@ contains
     integer(kind=4) istr,iend,jstr,jend, i,j,k
     real(kind=8) grad(PRIVATE_2D_SCRATCH_ARRAY), cx,cy, cext, cff,&
     &dtfwd, dft,dfx,dfy
+    ! Depth means removed by the radiation of the normal component (0 without
+    ! obc_m3_rad_baroclinic): side point at nstp, 1st inner point at nstp and nnew,
+    ! 2nd inner point at nnew, boundary data
+    real(kind=8) :: mb(0:ny+1), m1s(0:ny+1), m1n(0:ny+1), m2n(0:ny+1), md(0:ny+1)
     real(kind=8), parameter :: eps=1.D-33
 
 # include "compute_auxiliary_bounds.h"
@@ -42,16 +47,30 @@ contains
     if (WESTERN_EDGE) then
       if (obc_west) then
         if (obc_m3_orlanski) then
+          mb=0._8 ; m1s=0._8 ; m1n=0._8 ; m2n=0._8 ; md=0._8
+          if (obc_m3_rad_baroclinic) then
+            do j=jstr-1,jend+1
+              mb(j) =depth_mean_u(istr,j,u(istr,j,1:nz,nstp))
+              m1s(j)=depth_mean_u(istr+1,j,u(istr+1,j,1:nz,nstp))
+              m1n(j)=depth_mean_u(istr+1,j,u(istr+1,j,1:nz,nnew))
+              m2n(j)=depth_mean_u(istr+2,j,u(istr+2,j,1:nz,nnew))
+            enddo
+            if (use_m3_boundary_data) then
+              do j=jstr,jend
+                md(j)=depth_mean_u(istr,j,u_west(j,1:nz))
+              enddo
+            endif
+          endif
           do k=1,nz                         ! Western edge radiation
             do j=1,ny+1                     ! ======= ==== =========
-              grad(1,j)=(u(1,j,k,nstp)-u(1,j-1,k,nstp))&
+              grad(1,j)=((u(1,j,k,nstp)-mb(j))-(u(1,j-1,k,nstp)-mb(j-1)))&
               &*pmask(1,j)
-              grad(2,j)=(u(2,j,k,nstp)-u(2,j-1,k,nstp))&
+              grad(2,j)=((u(2,j,k,nstp)-m1s(j))-(u(2,j-1,k,nstp)-m1s(j-1)))&
               &*pmask(2,j)
             enddo
             do j=1,ny
-              dft=u(2,j,k,nstp)-u(2,j,k,nnew)
-              dfx=u(2,j,k,nnew)-u(3,j,k,nnew)
+              dft=(u(2,j,k,nstp)-m1s(j))-(u(2,j,k,nnew)-m1n(j))
+              dfx=(u(2,j,k,nnew)-m1n(j))-(u(3,j,k,nnew)-m2n(j))
 
               if (obc_rad_normal) then
                 cy=0._8 ; cff=max(dfx*dfx, eps)
@@ -84,16 +103,17 @@ contains
                 cext=0._8
               endif
 
-              u(istr,j,k,nnew)=( cff*u(istr,j,k,nstp)&
-              &+cx*u(istr+1,j,k,nnew)&
+              u(istr,j,k,nnew)=( cff*(u(istr,j,k,nstp)-mb(j))&
+              &+cx*(u(istr+1,j,k,nnew)-m1n(j))&
               &-max(cy,0._8)*grad(istr,j  )&
               &-min(cy,0._8)*grad(istr,j+1)&
               &)/(cff+cx)
               if (use_m3_boundary_data) then
                 if (apply_sponge_tune) cext = max(cext,min(ub_west(j),1.0_8))
                 u(istr,j,k,nnew)=(1._8-cext)*u(istr,j,k,nnew)&
-                &+cext*u_west(j,k)
+                &+cext*(u_west(j,k)-md(j))
               endif
+              if (obc_m3_rad_baroclinic) u(istr,j,k,nnew)=u(istr,j,k,nnew)+mb(j)
               u(istr,j,k,nnew)=u(istr,j,k,nnew)*umask(istr,j)
             enddo
           enddo
@@ -118,16 +138,30 @@ contains
     if (EASTERN_EDGE) then
       if (obc_east) then
         if (obc_m3_orlanski) then
+          mb=0._8 ; m1s=0._8 ; m1n=0._8 ; m2n=0._8 ; md=0._8
+          if (obc_m3_rad_baroclinic) then
+            do j=jstr-1,jend+1
+              mb(j) =depth_mean_u(iend+1,j,u(iend+1,j,1:nz,nstp))
+              m1s(j)=depth_mean_u(iend,j,u(iend,j,1:nz,nstp))
+              m1n(j)=depth_mean_u(iend,j,u(iend,j,1:nz,nnew))
+              m2n(j)=depth_mean_u(iend-1,j,u(iend-1,j,1:nz,nnew))
+            enddo
+            if (use_m3_boundary_data) then
+              do j=jstr,jend
+                md(j)=depth_mean_u(iend+1,j,u_east(j,1:nz))
+              enddo
+            endif
+          endif
           do k=1,nz                            ! Eastern edge radiation
             do j=jstr,jend+1                   ! ======= ==== =========
-              grad(iend  ,j)=(u(iend  ,j,k,nstp)-u(iend  ,j-1,k,nstp))&
+              grad(iend  ,j)=((u(iend  ,j,k,nstp)-m1s(j))-(u(iend  ,j-1,k,nstp)-m1s(j-1)))&
               &*pmask(iend,j)
-              grad(iend+1,j)=(u(iend+1,j,k,nstp)-u(iend+1,j-1,k,nstp))&
+              grad(iend+1,j)=((u(iend+1,j,k,nstp)-mb(j))-(u(iend+1,j-1,k,nstp)-mb(j-1)))&
               &*pmask(iend+1,j)
             enddo
             do j=jstr,jend
-              dft=u(iend,j,k,nstp)-u(iend  ,j,k,nnew)
-              dfx=u(iend,j,k,nnew)-u(iend-1,j,k,nnew)
+              dft=(u(iend,j,k,nstp)-m1s(j))-(u(iend  ,j,k,nnew)-m1n(j))
+              dfx=(u(iend,j,k,nnew)-m1n(j))-(u(iend-1,j,k,nnew)-m2n(j))
 
               if (obc_rad_normal) then
                 cy=0._8 ; cff=max(dfx*dfx, eps)
@@ -159,16 +193,17 @@ contains
                 cext=0._8
               endif
 
-              u(iend+1,j,k,nnew)=( cff*u(iend+1,j,k,nstp)&
-              &+cx*u(iend,j,k,nnew)&
+              u(iend+1,j,k,nnew)=( cff*(u(iend+1,j,k,nstp)-mb(j))&
+              &+cx*(u(iend,j,k,nnew)-m1n(j))&
               &-max(cy,0._8)*grad(iend+1,j  )&
               &-min(cy,0._8)*grad(iend+1,j+1)&
               &)/(cff+cx)
               if (use_m3_boundary_data) then
                 if (apply_sponge_tune) cext = max(cext,min(ub_east(j),1.0_8))
                 u(iend+1,j,k,nnew)=(1._8-cext)*u(iend+1,j,k,nnew)&
-                &+cext*u_east(j,k)
+                &+cext*(u_east(j,k)-md(j))
               endif
+              if (obc_m3_rad_baroclinic) u(iend+1,j,k,nnew)=u(iend+1,j,k,nnew)+mb(j)
               u(iend+1,j,k,nnew)=u(iend+1,j,k,nnew)*umask(iend+1,j)
             enddo
           enddo
@@ -351,4 +386,21 @@ if (obc_north .and. obc_east) then
 endif
 
 end subroutine u3dbc_tile
+
+  function depth_mean_u(i,j,f) result(fm)
+    ! Depth mean of a profile f at the u point (i,j), with the layer thicknesses Hz
+    use dimensions, only: nz
+    use ocean_vars, only: Hz
+    integer(kind=4), intent(in) :: i,j
+    real(kind=8), intent(in) :: f(nz)
+    real(kind=8) :: fm, dz, depth
+    integer(kind=4) :: k
+    fm=0._8 ; depth=0._8
+    do k=1,nz
+      dz=0.5_8*(Hz(i,j,k)+Hz(i-1,j,k))
+      fm=fm+dz*f(k)
+      depth=depth+dz
+    enddo
+    fm=fm/depth
+  end function depth_mean_u
 end module u3dbc_mod
