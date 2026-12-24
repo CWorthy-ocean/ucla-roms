@@ -17,10 +17,15 @@ module vertical_remapping
 contains
 
 ! ----------------------------------------------------------------------
-  subroutine remap_src_to_grid(N_src, H_src, t_src, N_tgt, H_tgt, t_tgt)
+  subroutine remap_src_to_grid(N_src, H_src, t_src, N_tgt, H_tgt, t_tgt, monotone)
 
     ! Perform conservative remapping of a depth profile from the source grid to the
     ! target (current) grid using piecewise parabolic reconstruction.
+    !
+    ! With monotone (default .false.), the parabolas are limited (limit_parabolas), so
+    ! that the target values stay within the range of the source column (times the
+    ! ratio of the two columns' depths, if these differ): no new extrema, and no
+    ! negative values from a non-negative column.
 
     implicit none
 
@@ -30,8 +35,13 @@ contains
     integer(kind=4), intent(in)                 :: N_tgt
     real(kind=8), dimension(N_tgt), intent(in)  :: H_tgt
     real(kind=8), dimension(N_tgt), intent(out) :: t_tgt
+    logical, intent(in), optional               :: monotone
 
     ! local
+    logical :: limited
+    real(kind=8), dimension(N_src) :: edge_bot, edge_top   ! limited values at each cell's two interfaces
+    real(kind=8) :: depth_ratio
+    real(kind=8) :: one_third
     integer(kind=4) :: k,k_new,trc,idx
     real(kind=8), dimension(N_src+1) :: interface_values
     real(kind=8) :: total_depth_src, total_depth_tgt
@@ -71,6 +81,11 @@ contains
     t_tmp(:) = 0.0_8
     t_tgt(:) = 0.0_8
 
+    limited = .false.
+    if (present(monotone)) limited = monotone
+    one_third = 0.3333333333_8                 ! ten digits: the correction below makes up for the rest
+    if (limited) one_third = 1.0_8/3.0_8
+
     call calc_interface_values(N_src, H_src, t_src, interface_values)
 
     ! Compare total depths and expand/contract current grid to match original depth
@@ -91,6 +106,15 @@ contains
       a2(k) = 3*(interface_values(k) + interface_values(k+1) - 2*t_src(k))
       total_t_src = total_t_src + t_src(k)*H_src(k)
     enddo
+
+    if (limited) then
+      call limit_parabolas(N_src, t_src, interface_values, edge_bot, edge_top)
+      do k=1,N_src
+        a0(k) = edge_bot(k)
+        a1(k) = 6*t_src(k) - 4*edge_bot(k) - 2*edge_top(k)
+        a2(k) = 3*(edge_bot(k) + edge_top(k) - 2*t_src(k))
+      enddo
+    endif
 
     ! These are vector copies of the source and target column.
     do k = 1,N_src
@@ -150,20 +174,30 @@ contains
       do idx = tgt_index_start(k),tgt_index_end(k)
 
         if (tgt_index_start(k) == tgt_index_end(k)) then
-          definite_integral(k) = integrate(a0(idx), a1(idx), a2(idx), tgt_frac_start(k), tgt_frac_end(k))*H_src(idx)
+          definite_integral(k) = integrate(a0(idx), a1(idx), a2(idx), tgt_frac_start(k), tgt_frac_end(k), one_third)*H_src(idx)
         elseif ((idx == tgt_index_start(k)) .and. (idx < tgt_index_end(k))) then
-          definite_integral(k) = integrate(a0(idx), a1(idx), a2(idx), tgt_frac_start(k), 1.0_8)*H_src(idx)
+          definite_integral(k) = integrate(a0(idx), a1(idx), a2(idx), tgt_frac_start(k), 1.0_8, one_third)*H_src(idx)
         elseif ((idx < tgt_index_end(k)) .and. (idx > tgt_index_start(k))) then
-          definite_integral(k) = definite_integral(k) + integrate(a0(idx), a1(idx), a2(idx), 0.0_8, 1.0_8)*H_src(idx)
+          definite_integral(k) = definite_integral(k) + integrate(a0(idx), a1(idx), a2(idx), 0.0_8, 1.0_8, one_third)*H_src(idx)
         else
           definite_integral(k) = definite_integral(k) +&
-          &integrate(a0(idx), a1(idx), a2(idx), 0.0_8, tgt_frac_end(k))*H_src(idx)
+          &integrate(a0(idx), a1(idx), a2(idx), 0.0_8, tgt_frac_end(k), one_third)*H_src(idx)
         endif
 
       enddo
       t_tmp(k) = definite_integral(k) / H_tgt(k)
       total_t_tgt = total_t_tgt + t_tmp(k)*H_tgt(k)
     enddo
+
+    if (limited) then
+      ! The limited parabolas keep the cell means, so the remapping conserves the
+      ! column to round-off without a correction. Only round-off is cut off here.
+      depth_ratio = total_depth_src / total_depth_tgt
+      do k = 1,N_tgt
+        t_tgt(k) = min(max(t_tmp(k), minval(t_src)*depth_ratio), maxval(t_src)*depth_ratio)
+      enddo
+      return
+    endif
 
     ! Correction to ensure exact tracer conservation in the remapping
     ! We distribute the correction over the entire column, where the cellwise amount
@@ -179,13 +213,55 @@ contains
 
   end subroutine remap_src_to_grid
 ! ----------------------------------------------------------------------
-  real(kind=8) function integrate(a0, a1, a2, z0, z1) ![
+  subroutine limit_parabolas(N_src, arr, int_vals, edge_bot, edge_top)
+
+    ! Limit the interface values of each cell so that its parabola is monotone and
+    ! stays between the means of the cells around it, with the cell's mean unchanged
+    ! (Colella and Woodward 1984, Eq. 1.10; White and Adcroft 2008). The extrapolated
+    ! values at the bottom and the surface are kept within the range of the column.
+
+    implicit none
+
+    integer(kind=4), intent(in) :: N_src
+    real(kind=8), dimension(N_src), intent(in)    :: arr
+    real(kind=8), dimension(N_src+1), intent(in)  :: int_vals
+    real(kind=8), dimension(N_src), intent(out)   :: edge_bot, edge_top
+
+    integer(kind=4) :: k
+    real(kind=8) :: slope, curv
+
+    do k = 1,N_src
+      if (k > 1) then
+        edge_bot(k) = min(max(int_vals(k), min(arr(k-1),arr(k))), max(arr(k-1),arr(k)))
+      else
+        edge_bot(k) = min(max(int_vals(k), minval(arr)), maxval(arr))
+      endif
+      if (k < N_src) then
+        edge_top(k) = min(max(int_vals(k+1), min(arr(k),arr(k+1))), max(arr(k),arr(k+1)))
+      else
+        edge_top(k) = min(max(int_vals(k+1), minval(arr)), maxval(arr))
+      endif
+
+      slope = edge_top(k) - edge_bot(k)
+      curv  = 6*(arr(k) - 0.5_8*(edge_bot(k) + edge_top(k)))
+      if ((edge_top(k) - arr(k))*(arr(k) - edge_bot(k)) <= 0.0_8) then
+        edge_bot(k) = arr(k)                       ! extremum: constant in the cell
+        edge_top(k) = arr(k)
+      elseif (slope*curv > slope**2) then          ! overshoot near the bottom interface
+        edge_bot(k) = 3*arr(k) - 2*edge_top(k)
+      elseif (slope*curv < -slope**2) then         ! overshoot near the top interface
+        edge_top(k) = 3*arr(k) - 2*edge_bot(k)
+      endif
+    enddo
+
+  end subroutine limit_parabolas
+! ----------------------------------------------------------------------
+  real(kind=8) function integrate(a0, a1, a2, z0, z1, one_third) ![
     ! Definite integration of a parabola
 
     implicit none
 
-    real(kind=8) :: a0, a1, a2, z0, z1
-    real(kind=8) :: one_third = 0.3333333333_8
+    real(kind=8) :: a0, a1, a2, z0, z1, one_third
 
     integrate = a0 * (z1 - z0) + 0.5_8*a1*(z1**2 - z0**2) +&
     &one_third*a2*(z1**3 - z0**3)

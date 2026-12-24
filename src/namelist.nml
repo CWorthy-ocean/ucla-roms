@@ -426,6 +426,7 @@ theta_s_chd = 5.0                 ! `theta_s` of nested domain(s)
 theta_b_chd = 2.0                 ! `theta_b` of nested domain(s)
 hc_chd = 250.0                    ! `hc` of nested domain(s)
 extract_root_name = ""            ! Output file root(s) (PIO build; needed with several children)
+extract_remap_monotone = .false.  ! Keep values remapped to the child's levels within the parent column's range (all children)
 /
 
 &UPSCALE_SETTINGS                                             !upscale_output.F90
