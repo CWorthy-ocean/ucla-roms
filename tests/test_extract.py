@@ -473,6 +473,55 @@ def test_all_variables_written(tmp_path, extract_conf, input_dir, pio_input_dir,
         assert np.abs(tracer - temp).max() <= 1e-2 * np.abs(temp).max(), n
 
 
+def test_remap_monotone(tmp_path, extract_conf, input_dir, pio_input_dir, nesting_files):
+    """extract_remap_monotone keeps the remapped boundary data of child B within the parent's
+    range. A passive tracer that is 1 in the upper levels and 0 below stands for a nutrient:
+    without the switch its boundary data leave the range of the parent's field by far more."""
+    conf = extract_conf
+    ini = _passive_ini(conf, input_dir, pio_input_dir, tmp_path)
+    for path in tmp_path.glob("ini_passive*.nc"):
+        with xr.open_dataset(path, decode_cf=False) as ds:
+            ds = ds.load()
+        ds["passive_tracer1"][:] = 0.0
+        ds["passive_tracer1"][{"s_rho": slice(6, None)}] = 1.0
+        ds.to_netcdf(path, format="NETCDF3_64BIT")
+    nest = tmp_path / "nesting_passive.nc"
+    with xr.open_dataset(nesting_files["B"], decode_cf=False) as ds:
+        ds = ds.load()
+    for name in ds.data_vars:
+        if name.endswith("_r"):
+            ds[name].attrs["output_vars"] += ", passive"
+    ds.to_netcdf(nest, format="NETCDF3_64BIT")
+
+    outside, values = {}, {}
+    for monotone in (False, True):
+        run_dir = tmp_path / str(monotone)
+        run_dir.mkdir()
+        child = dict(_child(conf, nesting_files, "B"), file=nest)
+        nml = _nml(conf, input_dir, pio_input_dir, [child])
+        nml["EXTRACT_DATA_SETTINGS"]["extract_remap_monotone"] = monotone
+        nml["PARAM_SETTINGS"]["nt_passive"] = 1
+        nml["INITIAL_CONDITIONS"]["inifile"] = str(ini)
+        nml["TIME_STEPPING"]["ntimes"] = OUTPUT_PERIOD // int(nml["TIME_STEPPING"]["dt"])
+        nml["BASIC_OUTPUT_SETTINGS"].update(output_period_his=OUTPUT_PERIOD, nrpf_his=10)
+        conf.run(nml, cwd=run_dir)
+        values[monotone] = _boundary_values(conf, run_dir, "childB")
+        _assert_all_written(values[monotone])
+        low, high = [], []
+        for path in run_dir.glob("*_his.*.nc"):
+            with xr.open_dataset(path, decode_cf=False) as ds:
+                last = ds["passive_tracer1"].values[-1]
+                low.append(last.min())
+                high.append(last[np.abs(last) < 1e10].max())
+        t = np.concatenate([v.ravel() for n, v in values[monotone].items() if n.startswith("passive")])
+        outside[monotone] = max(min(low) - t.min(), t.max() - max(high))
+    assert outside[False] > 1e-3, outside
+    assert outside[True] <= 1e-6, outside  # the history file is in single precision
+    for name in ("temp_south", "u_south", "v_west"):  # every remapped field, not only tracers
+        assert not np.array_equal(values[False][name], values[True][name]), name
+    np.testing.assert_array_equal(values[False]["zeta_south"], values[True]["zeta_south"])
+
+
 def _boundary_dim(var: str, bnd: str) -> str:
     """The child dimension along boundary ``bnd`` of ``var``: u points lie
     between rho points along xi, v points along eta."""
