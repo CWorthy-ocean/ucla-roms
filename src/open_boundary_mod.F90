@@ -34,6 +34,11 @@ module open_boundary_mod
   logical, public, protected :: obc_rad_normal = .false.    ! else oblique or npo
   logical, public, protected :: obc_rad_npo = .false.
 
+  ! Radiate only the depth-varying part of the velocity normal to the side (namelist key;
+  ! .false. without the Orlanski scheme). The depth mean at the side is set by the
+  ! barotropic mode, and with tides it would set the sign of the phase speed at all depths.
+  logical, public, protected :: obc_m3_rad_baroclinic = .false.
+
   ! Set from the above:
   logical, public, protected :: any_open_side = .true.
   logical, public, protected :: use_m2_boundary_data = .true.   ! ubar and vbar (zeta: obc_m2_flather)
@@ -62,7 +67,8 @@ contains
     character(len=256) :: msg
     character(len=32) :: sides
     namelist /BOUNDARY_SETTINGS/ ew_periodic, ns_periodic, obc_west, obc_east, obc_south, obc_north,&
-    &  obc_m2, obc_m3, obc_t, obc_rad, use_m3_boundary_data, use_t_boundary_data, ubind
+    &  obc_m2, obc_m3, obc_t, obc_rad, use_m3_boundary_data, use_t_boundary_data, ubind,&
+    &  obc_m3_rad_baroclinic
 
     obc_m2 = 'flather'
     obc_m3 = 'orlanski'
@@ -93,6 +99,7 @@ contains
     use_m2_boundary_data = obc_m2_flather .or. obc_m2_specified
     use_m3_boundary_data = use_m3_boundary_data .and. obc_m3_orlanski
     use_t_boundary_data = use_t_boundary_data .and. obc_t_orlanski
+    obc_m3_rad_baroclinic = obc_m3_rad_baroclinic .and. obc_m3_orlanski
 
     if (mynode == 0 .and. (ew_periodic .or. ns_periodic)) write(*,'(/1x,2(A,L1))')&
     &  'BOUNDARY_SETTINGS: ew_periodic = ', ew_periodic, ', ns_periodic = ', ns_periodic
@@ -124,6 +131,8 @@ contains
         &  ', obc_t = ', trim(obc_t), ', obc_rad = ', trim(obc_rad)
         write(*,'(3x,2(A,L1))') 'boundary data for u and v: ', use_m3_boundary_data,&
         &  ', for the tracers: ', use_t_boundary_data
+        if (obc_m3_rad_baroclinic) write(*,'(3x,A)')&
+        &  'radiation of the normal velocity: depth-varying part only (obc_m3_rad_baroclinic)'
         if (ubind_used) write(*,'(3x,A,ES10.3,2x,A)') 'ubind =', ubind,&
         &  'open boundary binding velocity [m/s]'
       else

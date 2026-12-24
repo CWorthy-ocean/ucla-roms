@@ -2,7 +2,8 @@ module v3dbc_mod
 
 #include "set_global_definitions.h"
   use open_boundary_mod, only: obc_west, obc_east, obc_south, obc_north, obc_m3_orlanski,&
-  &  obc_rad_normal, obc_rad_npo, use_m3_boundary_data, ew_periodic, ns_periodic
+  &  obc_rad_normal, obc_rad_npo, use_m3_boundary_data, obc_m3_rad_baroclinic,&
+  &  ew_periodic, ns_periodic
   implicit none
   private
   public :: v3dbc_tile
@@ -14,7 +15,7 @@ contains
 ! Set lateral boundary conditions for ETA-component velocity
 ! v(:,:,:,nnew)
     use param, only: ieast, iwest, jnorth, jsouth, np_xi, np_eta
-    use dimensions, only: inode, jnode
+    use dimensions, only: inode, jnode, nx
     use boundary, only: v_south, v_north, v_west, v_east
     use grid, only: pmask, pn, vmask, pm
     use ocean_vars, only: v, u
@@ -28,6 +29,10 @@ contains
     integer(kind=4) istr,iend,jstr,jend, i,j,k
     real(kind=8) grad(PRIVATE_2D_SCRATCH_ARRAY), cx,cy, cext, cff,&
     &dtfwd, dft,dfx,dfy
+    ! Depth means removed by the radiation of the normal component (0 without
+    ! obc_m3_rad_baroclinic): side point at nstp, 1st inner point at nstp and nnew,
+    ! 2nd inner point at nnew, boundary data
+    real(kind=8) :: mb(0:nx+1), m1s(0:nx+1), m1n(0:nx+1), m2n(0:nx+1), md(0:nx+1)
     real(kind=8), parameter :: eps=1.D-33
 
 # include "compute_auxiliary_bounds.h"
@@ -43,16 +48,30 @@ contains
     if (SOUTHERN_EDGE) then
       if (obc_south) then
         if (obc_m3_orlanski) then
+          mb=0._8 ; m1s=0._8 ; m1n=0._8 ; m2n=0._8 ; md=0._8
+          if (obc_m3_rad_baroclinic) then
+            do i=istr-1,iend+1
+              mb(i) =depth_mean_v(i,jstr,v(i,jstr,1:nz,nstp))
+              m1s(i)=depth_mean_v(i,jstr+1,v(i,jstr+1,1:nz,nstp))
+              m1n(i)=depth_mean_v(i,jstr+1,v(i,jstr+1,1:nz,nnew))
+              m2n(i)=depth_mean_v(i,jstr+2,v(i,jstr+2,1:nz,nnew))
+            enddo
+            if (use_m3_boundary_data) then
+              do i=istr,iend
+                md(i)=depth_mean_v(i,jstr,v_south(i,1:nz))
+              enddo
+            endif
+          endif
           do k=1,nz                            ! Southern edge radiation
             do i=istr,iend+1                  ! ======== ==== =========
-              grad(i,jstr  )=(v(i,jstr  ,k,nstp)-v(i-1,jstr  ,k,nstp))&
+              grad(i,jstr  )=((v(i,jstr  ,k,nstp)-mb(i))-(v(i-1,jstr  ,k,nstp)-mb(i-1)))&
               &*pmask(i,jstr)
-              grad(i,jstr+1)=(v(i,jstr+1,k,nstp)-v(i-1,jstr+1,k,nstp))&
+              grad(i,jstr+1)=((v(i,jstr+1,k,nstp)-m1s(i))-(v(i-1,jstr+1,k,nstp)-m1s(i-1)))&
               &*pmask(i,jstr+1)
             enddo
             do i=istr,iend
-              dft=v(i,jstr+1,k,nstp)-v(i,jstr+1,k,nnew)
-              dfx=v(i,jstr+1,k,nnew)-v(i,jstr+2,k,nnew)
+              dft=(v(i,jstr+1,k,nstp)-m1s(i))-(v(i,jstr+1,k,nnew)-m1n(i))
+              dfx=(v(i,jstr+1,k,nnew)-m1n(i))-(v(i,jstr+2,k,nnew)-m2n(i))
 
               if (obc_rad_normal) then
                 cy=0._8 ; cff=max(dfx*dfx, eps)
@@ -85,16 +104,17 @@ contains
                 cext=0._8
               endif
 
-              v(i,jstr,k,nnew)=( cff*v(i,jstr,k,nstp)&
-              &+cx*v(i,jstr+1,k,nnew)&
+              v(i,jstr,k,nnew)=( cff*(v(i,jstr,k,nstp)-mb(i))&
+              &+cx*(v(i,jstr+1,k,nnew)-m1n(i))&
               &-max(cy,0._8)*grad(i  ,jstr)&
               &-min(cy,0._8)*grad(i+1,jstr)&
               &)/(cff+cx)
               if (use_m3_boundary_data) then
                 if (apply_sponge_tune) cext = max(cext,min(ub_south(i),1.0_8))
                 v(i,jstr,k,nnew)=(1._8-cext)*v(i,jstr,k,nnew)&
-                &+cext*v_south(i,k)
+                &+cext*(v_south(i,k)-md(i))
               endif
+              if (obc_m3_rad_baroclinic) v(i,jstr,k,nnew)=v(i,jstr,k,nnew)+mb(i)
               v(i,jstr,k,nnew)=v(i,jstr,k,nnew)*vmask(i,jstr)
             enddo
           enddo
@@ -121,16 +141,30 @@ contains
     if (NORTHERN_EDGE) then
       if (obc_north) then
         if (obc_m3_orlanski) then
+          mb=0._8 ; m1s=0._8 ; m1n=0._8 ; m2n=0._8 ; md=0._8
+          if (obc_m3_rad_baroclinic) then
+            do i=istr-1,iend+1
+              mb(i) =depth_mean_v(i,jend+1,v(i,jend+1,1:nz,nstp))
+              m1s(i)=depth_mean_v(i,jend,v(i,jend,1:nz,nstp))
+              m1n(i)=depth_mean_v(i,jend,v(i,jend,1:nz,nnew))
+              m2n(i)=depth_mean_v(i,jend-1,v(i,jend-1,1:nz,nnew))
+            enddo
+            if (use_m3_boundary_data) then
+              do i=istr,iend
+                md(i)=depth_mean_v(i,jend+1,v_north(i,1:nz))
+              enddo
+            endif
+          endif
           do k=1,nz                            ! Northern edge radiation
             do i=istr,iend+1                  ! ======== ==== =========
-              grad(i,jend  )=(v(i,jend  ,k,nstp)-v(i-1,jend  ,k,nstp))&
+              grad(i,jend  )=((v(i,jend  ,k,nstp)-m1s(i))-(v(i-1,jend  ,k,nstp)-m1s(i-1)))&
               &*pmask(i,jend)
-              grad(i,jend+1)=(v(i,jend+1,k,nstp)-v(i-1,jend+1,k,nstp))&
+              grad(i,jend+1)=((v(i,jend+1,k,nstp)-mb(i))-(v(i-1,jend+1,k,nstp)-mb(i-1)))&
               &*pmask(i,jend+1)
             enddo
             do i=istr,iend
-              dft=v(i,jend,k,nstp)-v(i,jend  ,k,nnew)
-              dfx=v(i,jend,k,nnew)-v(i,jend-1,k,nnew)
+              dft=(v(i,jend,k,nstp)-m1s(i))-(v(i,jend  ,k,nnew)-m1n(i))
+              dfx=(v(i,jend,k,nnew)-m1n(i))-(v(i,jend-1,k,nnew)-m2n(i))
 
               if (obc_rad_normal) then
                 cy=0._8 ; cff=max(dfx*dfx, eps)
@@ -163,16 +197,17 @@ contains
                 cext=0._8
               endif
 
-              v(i,jend+1,k,nnew)=( cff*v(i,jend+1,k,nstp)&
-              &+cx*v(i,jend,k,nnew)&
+              v(i,jend+1,k,nnew)=( cff*(v(i,jend+1,k,nstp)-mb(i))&
+              &+cx*(v(i,jend,k,nnew)-m1n(i))&
               &-max(cy,0._8)*grad(i  ,jend+1)&
               &-min(cy,0._8)*grad(i+1,jend+1)&
               &)/(cff+cx)
               if (use_m3_boundary_data) then
                 if (apply_sponge_tune) cext = max(cext,min(ub_north(i),1.0_8))
                 v(i,jend+1,k,nnew)=(1._8-cext)*v(i,jend+1,k,nnew)&
-                &+cext*v_north(i,k)
+                &+cext*(v_north(i,k)-md(i))
               endif
+              if (obc_m3_rad_baroclinic) v(i,jend+1,k,nnew)=v(i,jend+1,k,nnew)+mb(i)
               v(i,jend+1,k,nnew)=v(i,jend+1,k,nnew)*vmask(i,jend+1)
             enddo
           enddo
@@ -352,4 +387,21 @@ if (obc_north .and. obc_east) then
 endif
 
 end subroutine v3dbc_tile
+
+  function depth_mean_v(i,j,f) result(fm)
+    ! Depth mean of a profile f at the v point (i,j), with the layer thicknesses Hz
+    use dimensions, only: nz
+    use ocean_vars, only: Hz
+    integer(kind=4), intent(in) :: i,j
+    real(kind=8), intent(in) :: f(nz)
+    real(kind=8) :: fm, dz, depth
+    integer(kind=4) :: k
+    fm=0._8 ; depth=0._8
+    do k=1,nz
+      dz=0.5_8*(Hz(i,j,k)+Hz(i,j-1,k))
+      fm=fm+dz*f(k)
+      depth=depth+dz
+    enddo
+    fm=fm/depth
+  end function depth_mean_v
 end module v3dbc_mod
