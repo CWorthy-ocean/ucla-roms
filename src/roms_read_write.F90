@@ -298,6 +298,7 @@ module roms_read_write
   public :: find_new_record
   public :: close_frc_read_files
   public :: get_frc_dim_len
+  public :: frc_file_has_var, frc_meta_slot
   public :: nc_check_units
   public :: put_global_atts
   public :: set_fs_global_atts
