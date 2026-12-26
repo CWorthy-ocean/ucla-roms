@@ -217,6 +217,12 @@ contains
     if (offline_read_step_fields .and. offline_flux_cor) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. with offline_read_step_fields = .true. does not work with "//&
     &"offline_flux_cor = .true.: the saved fluxes already close the budget; set offline_flux_cor = .false.")
+    if (offline_read_step_fields .and. offline_read_swflx) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. with offline_read_step_fields = .true. does not work with "//&
+    &"offline_read_swflx = .true.: the per-step record supplies P - E; set offline_read_swflx = .false.")
+    if (offline_read_step_fields .and. offline_relax_zeta > 0._8) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. with offline_read_step_fields = .true. does not work with "//&
+    &"offline_relax_zeta > 0: it pulls the carried surface off the online one; set offline_relax_zeta = 0")
     if (offline_read_swflx .and. offline_bulk_frc) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. with offline_read_swflx = .true. needs offline_bulk_frc = .false.: "//&
     &"both would set rain and evaporation (P - E); set offline_bulk_frc = .false. or offline_read_swflx = .false.")

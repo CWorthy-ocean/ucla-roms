@@ -1,7 +1,8 @@
 module offline_step_output
 
   ! Per-step fluxes and vertical diffusivities of the online run, for an exact
-  ! offline replay (OFFLINE_SETTINGS offline_read_step_fields, offline_frc.F90).
+  ! offline replay of passive tracers (not with obc_t = 'orlanski', nor of the CDR_LITE gas exchange)
+  ! (OFFLINE_SETTINGS offline_read_step_fields, offline_frc.F90).
   !
   ! The tracer step uses two sets of layer volume fluxes and salinity diffusivities:
   ! the predictor's (just before pre_step3d, time n) and the corrector's (just before
@@ -11,8 +12,11 @@ module offline_step_output
   ! An offline run that reads them takes the tracers' transport from the online run
   ! itself, whatever the cadence of the saved physics.
   !
+  ! The record also holds the surface water flux P - E (swflx) of both stages (it is set at n for the
+  ! predictor and at n+1/2 for the corrector), which the free-surface budget and omega use.
+  !
   ! Off (the default): nothing is allocated, copied or written. On, the cost is three
-  ! 3-D arrays per rank and six 3-D fields per step on disk.
+  ! 3-D arrays and one 2-D array per rank, and six 3-D fields and two 2-D fields per step on disk.
   !
   ! Files: root_offstep.<date>[.<rank>].nc, a new file every nrpf_offline_step records
   ! and at the start of a run (so a restarted run starts a new file). No closing record.
@@ -29,6 +33,7 @@ module offline_step_output
   use scalars, only: nz, dt, time, tdays, iic
   use ocean_vars, only: FlxU, FlxV
   use mixing, only: Akt
+  use surf_flux, only: swflx
   use tracers, only: iTandS
   use pio_roms, only: pio_gtype
 #ifdef PARALLEL_IO
@@ -50,7 +55,9 @@ module offline_step_output
   integer(kind=4) :: record = 0    ! set to nrpf_offline_step, to trigger the first file creation
 
   ! the predictor's fluxes and diffusivity, kept from before pre_step3d to before step3d_t
-  real(kind=8), allocatable :: FlxU_pred(:,:,:), FlxV_pred(:,:,:), AKs_pred(:,:,:)
+  ! (and the surface water flux P - E, swflx, which set_forces sets at n before the predictor and
+  ! again at n+1/2 before the corrector: both are saved)
+  real(kind=8), allocatable :: FlxU_pred(:,:,:), FlxV_pred(:,:,:), AKs_pred(:,:,:), swflx_pred(:,:)
 
   character(len=*), parameter :: tname = 'offstep_time'
 
@@ -92,27 +99,31 @@ contains
     allocate( FlxU_pred(GLOBAL_2D_ARRAY,nz) ) ; FlxU_pred = 0._8
     allocate( FlxV_pred(GLOBAL_2D_ARRAY,nz) ) ; FlxV_pred = 0._8
     allocate( AKs_pred (GLOBAL_2D_ARRAY,0:nz) ) ; AKs_pred = 0._8
+    allocate( swflx_pred(GLOBAL_2D_ARRAY) ) ; swflx_pred = 0._8
   end subroutine init_offline_step_output  !]
 
 !----------------------------------------------------------------------
   subroutine save_offline_step_pred  ![
-    ! Just before pre_step3d: the predictor's fluxes and AKs
+    ! Just before pre_step3d: the predictor's fluxes, AKs and P - E
     implicit none
     FlxU_pred(:,:,:) = FlxU(:,:,:)
     FlxV_pred(:,:,:) = FlxV(:,:,:)
     AKs_pred (:,:,:) = Akt(:,:,:,iTandS)
+    swflx_pred(:,:)  = swflx(:,:)
   end subroutine save_offline_step_pred  !]
 
 !----------------------------------------------------------------------
   subroutine wrt_offline_step_output  ![
     ! Just before step3d_t: one record, the predictor's fields (saved) and the corrector's
-    ! (FlxU, FlxV, Akt now), stamped with the start of the step (time is still at n).
+    ! (FlxU, FlxV, Akt, swflx now), stamped with the start of the step (time is still at n).
     implicit none
     integer(kind=4) :: ierr, ncid, start(4)
+    logical :: new_file
     character(len=max_name_size), save :: fname
 
     ncid = 0
-    if (record == nrpf_offline_step) then
+    new_file = record == nrpf_offline_step
+    if (new_file) then
       call create_offstep_file(fname)
       record = 0
     endif
@@ -140,6 +151,9 @@ contains
     pio_gtype = '3Dww'
     call ncwrite(ncid,'AKs_pred',AKs_pred(i0:i1,j0:j1,:),start,.true.)
     call ncwrite(ncid,'AKs_corr',Akt(i0:i1,j0:j1,:,iTandS),start,.true.)
+    pio_gtype = '2Drw'
+    call ncwrite(ncid,'swflx_pred',swflx_pred(i0:i1,j0:j1),(/1,1,record/),.true.)
+    call ncwrite(ncid,'swflx_corr',swflx(i0:i1,j0:j1),(/1,1,record/),.true.)
     call PIO_closefile(pio_FileDesc)
 #else
     ierr = nf90_open(fname,nf90_write,ncid)
@@ -151,13 +165,13 @@ contains
     call ncwrite(ncid,'FlxU_corr',FlxU     ( 1:i1,j0:j1,:),start)
     call ncwrite(ncid,'FlxV_corr',FlxV     (i0:i1, 1:j1,:),start)
     call ncwrite(ncid,'AKs_corr',Akt(i0:i1,j0:j1,:,iTandS),start)
+    call ncwrite(ncid,'swflx_pred',swflx_pred(i0:i1,j0:j1),(/1,1,record/))
+    call ncwrite(ncid,'swflx_corr',swflx(i0:i1,j0:j1),(/1,1,record/))
     ierr = nf90_close(ncid)
 #endif
 
-    if (mynode == 0) then
-      write(*,'(7x,A,1x,F11.4,2x,A,I7,1x,A,I4)')&
-      &'wrt_offline_step_output :: wrote step fields, tdays =', time/86400._8,&
-      &'step =', iic, 'rec =', record
+    if (new_file .and. mynode == 0) then
+      write(*,'(7x,A,I7,2A)') 'wrt_offline_step_output :: step', iic, ' created ', trim(fname)
     endif
 
   end subroutine wrt_offline_step_output  !]
@@ -204,8 +218,8 @@ contains
 
 !----------------------------------------------------------------------
   subroutine def_offstep_vars(ncid)  ![
-    ! The time variable, the global attribute dt (the replay checks it) and the six fields,
-    ! with the dimensions of the history's u, v and AKs
+    ! The time variable, the global attribute dt (the replay checks it), the six 3-D fields,
+    ! with the dimensions of the history's u, v and AKs, and the two 2-D P - E fields
     implicit none
     integer(kind=4), intent(in) :: ncid
     integer(kind=4) :: ierr, varid
@@ -227,6 +241,13 @@ contains
     &'v-grid layer volume flux at the corrector (FlxV before step3d_t)')
     call def_field('AKs_corr',(/dn_xr,dn_yr,dn_zw,dn_tm/),(/ds_xr,ds_yr,ds_zw,0/),'meter2 second-1',&
     &'salinity vertical diffusion coefficient at the corrector (before step3d_t)')
+
+    varid = nccreate(ncid,'swflx_pred',(/dn_xr,dn_yr,dn_tm/),(/ds_xr,ds_yr,0/),nf90_double)
+    ierr = nf90_put_att(ncid,varid,'long_name','Fresh water flux (P-E) at the predictor (swflx before pre_step3d)')
+    ierr = nf90_put_att(ncid,varid,'units','m/s')
+    varid = nccreate(ncid,'swflx_corr',(/dn_xr,dn_yr,dn_tm/),(/ds_xr,ds_yr,0/),nf90_double)
+    ierr = nf90_put_att(ncid,varid,'long_name','Fresh water flux (P-E) at the corrector (swflx before step3d_t)')
+    ierr = nf90_put_att(ncid,varid,'units','m/s')
 
   contains
     subroutine def_field(vn, dn, ds, units, lname)

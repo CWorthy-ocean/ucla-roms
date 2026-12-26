@@ -288,6 +288,17 @@ STOPS = {
                                                                     "offline_flux_cor": True},
                                                ["OFFLINE_SETTINGS: offline = .true. with offline_read_step_fields = "
                                                 ".true. does not work with offline_flux_cor = .true."]),
+    "offline_read_step_fields_with_read_swflx": ("OFFLINE_SETTINGS", {"offline_read_step_fields": True,
+                                                                      "offline_zeta_mode": "carry",
+                                                                      "offline_read_swflx": True},
+                                                 ["OFFLINE_SETTINGS: offline = .true. with offline_read_step_fields = "
+                                                  ".true. does not work with offline_read_swflx = .true.: the "
+                                                  "per-step record supplies P - E"]),
+    "offline_read_step_fields_with_relax_zeta": ("OFFLINE_SETTINGS", {"offline_read_step_fields": True,
+                                                                      "offline_zeta_mode": "carry",
+                                                                      "offline_relax_zeta": 1e-5},
+                                                 ["OFFLINE_SETTINGS: offline = .true. with offline_read_step_fields = "
+                                                  ".true. does not work with offline_relax_zeta > 0"]),
     "offline_with_wrt_offline_step": ("OFFLINE_STEP_OUTPUT_SETTINGS", {"wrt_offline_step": True},
                                       ["OFFLINE_SETTINGS: offline = .true. does not work with wrt_offline_step = "
                                        ".true. (OFFLINE_STEP_OUTPUT_SETTINGS): an offline run has no online fluxes "

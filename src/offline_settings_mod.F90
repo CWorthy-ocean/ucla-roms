@@ -43,9 +43,11 @@ module offline_settings_mod
   !                      for the P - E the driver uses: the saved one
   !                      (offline_read_swflx) or none, never offline_bulk_frc.
   ! offline_read_step_fields: replay the online run's per-step fluxes and vertical
-  !                      diffusivities (OFFLINE_STEP_OUTPUT_SETTINGS, offline_step_output.F90)
+  !                      diffusivities and P - E (OFFLINE_STEP_OUTPUT_SETTINGS, offline_step_output.F90)
   !                      in place of those rebuilt from the saved physics; exact at
-  !                      any physics cadence. Needs 'carry'; not with offline_flux_cor.
+  !                      any physics cadence for passive tracers (not with obc_t = 'orlanski',
+  !                      nor the CDR_LITE gas exchange). Needs 'carry'; not with offline_flux_cor,
+  !                      offline_read_swflx (the record supplies P - E) or offline_relax_zeta > 0.
   ! offline_reuse_physics: take the physics at n of a step from the previous
   !                      step's n+1 instead of reading it again (the same
   !                      result, bit for bit).

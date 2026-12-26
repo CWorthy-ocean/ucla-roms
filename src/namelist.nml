@@ -507,11 +507,11 @@ nrpf_frc = 0                    ! Number of time records in forcing files (neede
 
 &OFFLINE_STEP_OUTPUT_SETTINGS                                     !offline_step_output.F90
 !----------------------------
-! Online run: save, every step, the predictor's and the corrector's layer fluxes and AKs for an exact
+! Online run: save, every step, the predictor's and the corrector's layer fluxes, AKs and P - E for an exact
 ! offline replay (offline_read_step_fields in OFFLINE_SETTINGS). Optional group; absent = off.
 !----------------------------
-wrt_offline_step = .false.  ! Write FlxU, FlxV and AKs of both stages every step (not with offline = .true.)
-nrpf_offline_step = 10          ! Number of step records per file (>= 1; a record is six 3-D fields)
+wrt_offline_step = .false.  ! Write FlxU, FlxV, AKs and swflx of both stages every step (not with offline = .true.)
+nrpf_offline_step = 10          ! Number of step records per file (>= 1; a record is six 3-D fields and two 2-D)
 /
 
 &SURF_FLX_OUTPUT_SETTINGS                                          !surf_flux.F90
@@ -672,7 +672,7 @@ offline_read_swflx = .false.         ! T: read the saved rain minus evaporation 
 offline_diagnostics = .true.         ! Print the OFF-VOL and OFF-INV budgets every ninfo steps
 offline_flux_cor = .false.           ! Add the barotropic flux correction du_cor0 from frcfiles (needs 'carry')
 offline_reuse_physics = .true.       ! Take the physics at n from the previous step's n+1, not read again (same result)
-offline_read_step_fields = .false.    ! T: read the online run's per-step fluxes and AKs (OFFLINE_STEP_OUTPUT_SETTINGS) from frcfiles: exact replay (needs 'carry'; not with offline_flux_cor)
+offline_read_step_fields = .false.    ! T: read the online run's per-step fluxes and AKs (OFFLINE_STEP_OUTPUT_SETTINGS) from frcfiles: exact replay of passive tracers with obc_t = 'gradient' (needs 'carry'; not with offline_flux_cor, offline_read_swflx or offline_relax_zeta > 0)
 offline_read_ts = .false.            ! Also read the saved salt each step
 offline_time_name = 'ocean_time'     ! Time variable of the saved physics
 offline_ubar_from_u = .false.        ! The physics files hold no ubar, vbar: integrate u, v instead

@@ -1418,9 +1418,9 @@ def test_skipping_is_exact_on_one_rank(offline_conf, input_dir, skip_inputs, phy
 
 
 # ---- exact replay of the online run (wrt_offline_step, offline_read_step_fields) ---------------------------
-# An online run with no surface forcing (so no P - E) saves, every step, the predictor's and the corrector's layer
-# fluxes and AKs (``roms_offstep``). Offline, on the history thinned to every REPLAY_EVERY steps (so that the physics is
-# interpolated in time) plus those files, the tracers must be the online ones. Per-rank and PIO builds.
+# An online run with bulk surface forcing (rain and evaporation, so P - E is nonzero) saves, every step, the predictor's
+# and the corrector's layer fluxes, AKs and P - E (``roms_offstep``). Offline, on the history thinned to every REPLAY_EVERY steps (so that the physics is
+# interpolated in time, and the SST with it) plus those files, with offline_bulk_frc = .true., the tracers must be the online ones. Per-rank and PIO builds.
 REPLAY_STEPS = 31       # online steps; the history has a record at each, from the start
 REPLAY_OFF_STEPS = 27   # offline steps: the thinned history (every REPLAY_EVERY) needs a record strictly after the end
 REPLAY_EVERY = 3
@@ -1446,23 +1446,28 @@ def step_conf(request, tmp_path_factory) -> ROMSConfiguration:
 
 @pytest.fixture(scope="module")
 def step_grid_dir(step_conf, input_dir, tmp_path_factory) -> Path:
-    """The directory of the grid file: the suite's inputs, or for PIO a classic-format copy (it reads joined files)."""
+    """The directory of the grid and surface forcing files: the suite's inputs, or for PIO classic-format copies (it reads
+    joined files)."""
     if not step_conf.pio:
         return input_dir
     out = tmp_path_factory.mktemp("step_pio_grid")
-    with xr.open_dataset(input_dir / "example_input_grid.nc", decode_cf=False) as ds:
-        ds.load().to_netcdf(out / "example_input_grid.nc", format="NETCDF3_64BIT")
+    for name in ("example_input_grid.nc", "example_input_surface_forcing.nc"):
+        with xr.open_dataset(input_dir / name, decode_cf=False) as ds:
+            ds.load().to_netcdf(out / name, format="NETCDF3_64BIT")
     return out
 
 
 def _step_namelist(grid_dir: Path, skill_inputs: Path, ntimes: int) -> dict:
-    """The two tracers (``skill_inputs``) from the initial file, no surface forcing, history every step."""
+    """The two tracers (``skill_inputs``) from the initial file, bulk surface forcing (rain and evaporation), history
+    every step."""
     nml = create_test_namelist_dict(grid_dir)
     nml["TIME_STEPPING"].update(dt=ONLINE_DT, ntimes=ntimes)
     nml["PARAM_SETTINGS"]["nt_passive"] = len(R5_TRACERS)
     nml["INITIAL_CONDITIONS"]["inifile"] = str(skill_inputs / INPUTS[1])
-    nml["FORCING_FILES"]["frcfiles"] = [str(skill_inputs / INPUTS[0]), str(skill_inputs / SKILL_BRY)]
-    nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "none"
+    nml["FORCING_FILES"]["frcfiles"] = [
+        str(skill_inputs / INPUTS[0]), str(skill_inputs / SKILL_BRY), str(grid_dir / "example_input_surface_forcing.nc"),
+    ]
+    nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "bulk"
     nml["BOUNDARY_SETTINGS"]["obc_t"] = REPLAY_OBC_T
     nml["BASIC_OUTPUT_SETTINGS"].update(output_period_his=ONLINE_DT, nrpf_his=ntimes + 1)
     nml["TS_OUTPUT_SETTINGS"].update(wrt_temp=True, wrt_salt=True)
@@ -1509,7 +1514,7 @@ def _replay_namelist(conf, grid_dir, skill_inputs, thinned: Path, steps: list, r
     nml["FORCING_FILES"]["frcfiles"] += [str(thinned)] + ([str(f) for f in steps] if read else [])
     nml["BASIC_OUTPUT_SETTINGS"].update(wrt_Akt=False, wrt_avg_Akt=False)
     nml["OFFLINE_SETTINGS"] = {
-        "offline": True, "offline_zeta_mode": "carry", "offline_bulk_frc": False, "offline_read_step_fields": read,
+        "offline": True, "offline_zeta_mode": "carry", "offline_bulk_frc": True, "offline_read_step_fields": read,
     }
     return nml
 
@@ -1558,8 +1563,8 @@ def test_step_output_does_not_change_the_run(step_online):
 
 
 def test_step_file_layout(step_online):
-    """One record per step, stamped with the start of the step, in files of REPLAY_NRPF records: the six fields on the
-    history's grids, the time variable with the units of ocean_time and the global attribute dt."""
+    """One record per step, stamped with the start of the step, in files of REPLAY_NRPF records: the six 3-D fields on the
+    history's grids and the two P - E fields, the time variable with the units of ocean_time and the global attribute dt."""
     files = step_online["with"]["steps"]
     assert len(files) == -(-REPLAY_STEPS // REPLAY_NRPF)
     times = []
@@ -1570,6 +1575,9 @@ def test_step_file_layout(step_online):
                 assert ds["offstep_time"].attrs["units"] == his["ocean_time"].attrs["units"]
                 assert ds["offstep_time"].attrs["long_name"] == his["ocean_time"].attrs["long_name"]
                 for kind in ("pred", "corr"):
+                    assert ds[f"swflx_{kind}"].dims == ("time", "eta_rho", "xi_rho")
+                    assert ds[f"swflx_{kind}"].attrs["units"] == "m/s"
+                    assert np.abs(ds[f"swflx_{kind}"].values).max() > 0, "the online P - E is zero"
                     assert ds[f"FlxU_{kind}"].dims == ("time", "s_rho", "eta_rho", "xi_u")
                     assert ds[f"FlxV_{kind}"].dims == ("time", "s_rho", "eta_v", "xi_rho")
                     assert ds[f"AKs_{kind}"].dims == ("time", "s_w", "eta_rho", "xi_rho")
@@ -1617,3 +1625,33 @@ def test_replay_stops_without_the_record_of_a_step(step_conf, step_grid_dir, ski
         _partition(step_conf, broken)
         nml = _replay_namelist(step_conf, step_grid_dir, skill_inputs, thinned_physics, [broken], True)
         _stopped(step_conf, nml, tmp_path, message, label)
+
+
+def test_replay_stops_with_files_out_of_time_order(step_conf, step_grid_dir, skill_inputs, step_online, thinned_physics,
+                                                   tmp_path):
+    """Per-step files listed out of time order stop at start-up, saying to list them in time order."""
+    steps = list(step_online["with"]["steps"])
+    steps[0], steps[1] = steps[1], steps[0]
+    nml = _replay_namelist(step_conf, step_grid_dir, skill_inputs, thinned_physics, steps, True)
+    _stopped(step_conf, nml, tmp_path, "list them in time order, earliest first", "swapped files")
+
+
+def test_replay_with_records_repeated_at_a_file_boundary(step_conf, step_grid_dir, skill_inputs, step_online,
+                                                         thinned_physics, tmp_path):
+    """Files in time order whose records overlap, as a crash restart leaves them (records 0-11, 6-23 and 24-30), are
+    replayed: the earlier file's records are used, and the tracers still equal the online ones."""
+    first, second, third = step_online["with"]["steps"]
+    with xr.open_dataset(first, decode_cf=False) as a, xr.open_dataset(second, decode_cf=False) as b:
+        merged = xr.concat([a.isel(time=slice(6, None)).load(), b.load()], dim="time", data_vars="minimal",
+                           coords="minimal", compat="override")
+        merged.attrs = b.attrs
+        merged.to_netcdf(tmp_path / "overlap.nc", format="NETCDF3_64BIT")
+    _partition(step_conf, tmp_path / "overlap.nc")
+    nml = _replay_namelist(step_conf, step_grid_dir, skill_inputs, thinned_physics,
+                           [first, tmp_path / "overlap.nc", third], True)
+    step_conf.run(nml, cwd=tmp_path, capture_output=True)
+    (history,) = _joined_outputs(step_conf, tmp_path, "roms_his")
+    for tracer, (diff, moved) in _tracer_difference(step_online["with"]["history"], history).items():
+        assert moved > 1e-3, f"the online {tracer} did not move"
+        assert diff <= REPLAY_TOL, f"{tracer}: {diff} with overlapping files"
+

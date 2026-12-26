@@ -308,7 +308,7 @@ module roms_read_write
   public :: insert_nodes
   public :: findstr,append_date_node
   public :: set_frc_data
-  public :: set_frc_step_record
+  public :: set_frc_step_record, set_frc_step_record_2d
   public :: init_output_indices
   public :: find_new_record
   public :: time_scale_to_days
@@ -1288,6 +1288,39 @@ contains
     var3d = nc%vdata(:,:,:,1)
 
   end subroutine set_frc_step_record  !]
+
+  subroutine set_frc_step_record_2d(nc,var2d,gtype)  ![
+    ! The 2-D counterpart of set_frc_step_record, through the surface slice reader (which
+    ! exchanges the halos itself): the record of nc%vname stamped with the start of the step,
+    ! same rule (first record after tdays minus a quarter step, which must be within a quarter step of tdays).
+    ! nc%vdata is allocated as for set_frc_data_surf (the reader fills slot 1).
+    implicit none
+    character(len=22) :: sr_name = "set_frc_step_record_2d"
+    type(ncforce),                 intent(inout) :: nc
+    real(kind=8),dimension(1-bf:nx+bf,1-bf:ny+bf),intent(out) :: var2d
+    character(len=1),              intent(in)    :: gtype
+    real(kind=8)     :: tol
+    character(len=512) :: msg
+
+    tol = 0.25_8*dt*sec2day
+    if (nc%ifile == 0) then
+      nc%ifile = 1
+      nc%irec  = 0
+    endif
+
+    call fill_frc_slice_surf(nc,tdays-tol,1,gtype,quiet=.true.)
+
+    if (abs(nc%times(1) - tdays) > tol) then
+      write(msg,'(A,F16.6,A,F16.6,A)') "'"//trim(nc%vname)//"': no record at the start of the step, t =",&
+      &tdays*86400._8, ' s; the first record after it is at t =', nc%times(1)*86400._8,&
+      &' s (the per-step file must hold a record for every step start of the run)'
+      call error_log%raise_global(context=module_name//"/"//sr_name, info=trim(msg))
+    endif
+    call error_log%abort_check()
+
+    var2d = nc%vdata(:,:,1)
+
+  end subroutine set_frc_step_record_2d  !]
 
   subroutine set_frc_data_surf(nc,var2d,gtype)  ![
     implicit none
@@ -2431,7 +2464,7 @@ contains
 
   end subroutine fill_frc_slice_aux3d !]
 ! ----------------------------------------------------------------------
-  subroutine fill_frc_slice_surf(nc,modtime,it,gtype,first_fill) ![
+  subroutine fill_frc_slice_surf(nc,modtime,it,gtype,first_fill,quiet) ![
     ! Fill a time slice of forcing data
     use param, only: ocean_grid_comm
     use mpi_f08, only: mpi_double_precision, mpi_integer, mpi_bcast, mpi_barrier,&
@@ -2446,6 +2479,7 @@ contains
     integer(kind=4)            ,intent(in)    :: it      ! index (1 or 2) of the forcing data
     character(len=1)   ,intent(in)    :: gtype   ! 'u','v','r' grid type
     logical, optional  ,intent(in)    :: first_fill ! passed on to find_new_record
+    logical, optional  ,intent(in)    :: quiet      ! no log line for the read (the per-step reads)
 
     ! local
     integer(kind=4) :: ierr,ncid
@@ -2455,10 +2489,12 @@ contains
     character(len=100) :: forcing_version ! version of forcing input data
     character(len=300) :: frcstr
     integer(kind=4)            :: irec,ifile
-    logical :: var_absent
+    logical :: var_absent, log_read
 
     if (nc%missing) return
 
+    log_read = .true.
+    if (present(quiet)) log_read = .not. quiet
     irec  = nc%irec
     ifile = nc%ifile
     vname = nc%vname
@@ -2561,7 +2597,7 @@ contains
 #endif
     call exchange_xxx(nc%vdata(:,:,it))
 
-    if (mynode==0) then
+    if (mynode==0 .and. log_read) then
       call display_read_time_to_log(vname,nc%times(it),irec )
     endif
 

@@ -3,9 +3,11 @@ on:
   push:
     paths:
       - "Tools-Roms/flux_cor/**"
+      - ".github/workflows/automated_testing_workflow_python_flux_cor.yml"
   pull_request:
     paths:
       - "Tools-Roms/flux_cor/**"
+      - ".github/workflows/automated_testing_workflow_python_flux_cor.yml"
 jobs:
   test:
     runs-on: ubuntu-latest

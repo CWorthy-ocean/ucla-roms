@@ -285,12 +285,17 @@ module offline_step_mod
   ! ---------------------------------------
   ! The step the saved physics gives is exact only if the physics is saved at every
   ! step.  An online run with wrt_offline_step saves, at every step, the predictor's
-  ! FlxU, FlxV and AKs (before pre_step3d) and the corrector's (before step3d_t).
-  ! Read by the time of the step's start, they replace offline_flx and the read AKs at
-  ! both stages, and the column sums of the corrector's flux are the barotropic flux
-  ! of the free-surface budget (*), so any physics cadence replays the online tracers
-  ! (offline_zeta_mode = 'carry').  The physics reads stay (u, v, zeta, SST for the
-  ! surface fluxes and the boundary values).
+  ! FlxU, FlxV, AKs and P - E (swflx) (before pre_step3d) and the corrector's (before step3d_t).
+  ! Read by the time of the step's start, they replace offline_flx, the read AKs and the
+  ! driver's P - E (bulk or saved) at both stages, and the column sums of the corrector's flux
+  ! are the barotropic flux of the free-surface budget (*), so any physics cadence replays
+  ! the online passive tracers (offline_zeta_mode = 'carry').  The physics reads stay (u, v, zeta, SST
+  ! for the wind and the surface fluxes, and the boundary values).  The P - E is set after
+  ! the driver's own, before the predictor's omega and before offline_zeta_new (after the
+  ! corrector's forcing reads), so both omegas, the budget and pe_vol use the online value.
+  ! Not replayed exactly: the surface gas exchange of CDR_LITE tracers (computed from the SST
+  ! interpolated from the saved physics, not the online temperature) and, with obc_t = 'orlanski',
+  ! the tracer boundary values, which the flow carries inward.
   !
   !
   ! DIAGNOSTICS (offline_diagnostics)
