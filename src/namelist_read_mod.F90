@@ -148,7 +148,7 @@ contains
     use offline_settings_mod, only: offline_bulk_frc, offline_read_ts, offline_zeta_mode,&
     &                               offline_flux_cor, offline_relax_zeta, offline_read_swflx,&
     &                               offline_read_step_fields, offline_substeps, offline_substep_n,&
-    &                               offline_substep_box, offline_substep_nmax
+    &                               offline_substep_box, offline_substep_nmax, offline_substep_courant
     use tracer_adv_mod, only: passive_horizontal_is_u3
     use upscale_output, only: do_upscale
     use sponge_tune, only: apply_sponge_tune
@@ -261,6 +261,12 @@ contains
     &  call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. needs offline_substep_n = 0 (from the Courant number) or 2 to "//&
     &trim(nmax_text)//" (OFFLINE_SETTINGS)")
+    if (.not. offline_substep_courant > 0._8) then     ! also a NaN
+      write(rbuf,'(ES10.3)') offline_substep_courant
+      call error_log%raise_global(context=ctx,&
+      &info="OFFLINE_SETTINGS: offline = .true. needs offline_substep_courant above 0 (the Courant number above "//&
+      &"which a column is sub-stepped), not "//trim(adjustl(rbuf)))
+    endif
     if (any(offline_substep_box /= 0)) then
       if (offline_substep_box(1) > offline_substep_box(2) .or. offline_substep_box(3) > offline_substep_box(4)) &
       &  call error_log%raise_global(context=ctx,&

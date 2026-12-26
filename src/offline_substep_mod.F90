@@ -56,9 +56,9 @@ module offline_substep_mod
   ! out, the Hz_bak range). B's one-cell margin keeps those cells and faces out of the zone and
   ! off the edge faces: a zone cell on B's rim would make its outer neighbour part of B.
   !
-  ! Constants: a column is fast above Courant number 0.9; the zone is the fast columns grown
-  ! by 2 cells (8-neighbour, twice); N = ceil(cmax/0.8), at least 2 and at most
-  ! offline_substep_nmax (offline_settings_mod).
+  ! The zone: a column is fast above the Courant number offline_substep_courant (default 0.3;
+  ! offline_settings_mod); the zone is the fast columns grown by 2 cells (8-neighbour, twice);
+  ! N = ceil(cmax/0.8), at least 2 and at most offline_substep_nmax (offline_settings_mod).
   !
   ! The edge-face list and the box assume one tile per rank (NSUB_X = NSUB_E = 1, as the build
   ! sets them). Storage: full arrays hz_n, ak_n, flx_n_u, flx_n_v (from the first step on; the last
@@ -78,7 +78,6 @@ module offline_substep_mod
   public :: substep_save_ak_n, substep_save_flx_n, substep_set_flx_np1, substep_active
   public :: in_inner_pass
 
-  real(kind=8),    parameter :: c_fast = 0.9_8     ! a column is fast above this Courant number
   real(kind=8),    parameter :: c_sub  = 0.8_8     ! the Courant number a sub-step aims at
   integer(kind=4), parameter :: ngrow  = 2         ! the zone is grown by this many cells
   ! the vector width (in reals) the box's columns are aligned to (substep_regions): 2 makes the box's zone
@@ -249,7 +248,7 @@ contains
     use ocean_vars, only: hz, flxu, flxv
     use roms_mpi, only: exchange_xxx
     use scalars, only: dt, iic, ntstart, ntimes, ninfo
-    use offline_settings_mod, only: offline_substep_n, offline_substep_box, offline_substep_nmax
+    use offline_settings_mod, only: offline_substep_n, offline_substep_box, offline_substep_nmax, offline_substep_courant
     implicit none
     integer(kind=4) :: i, j, k, ii, jj, ierr, nzone
     real(kind=8)    :: c, cc, cmax
@@ -283,10 +282,10 @@ contains
           in_box = iSW_corn+i >= offline_substep_box(1) .and. iSW_corn+i <= offline_substep_box(2) .and.&
           &        jSW_corn+j >= offline_substep_box(3) .and. jSW_corn+j <= offline_substep_box(4)
         endif
-        if (c > c_fast .and. (near_open(i,j) .or. rexcl(i,j) > 0.5_8)) then   ! fast, but never in the zone
+        if (c > offline_substep_courant .and. (near_open(i,j) .or. rexcl(i,j) > 0.5_8)) then   ! fast, but never in the zone
           nfast = nfast + 1 ; cfast = max(cfast, c)
         endif
-        if ((c > c_fast .or. in_box) .and. .not. near_open(i,j) .and. rexcl(i,j) < 0.5_8) zraw(i,j) = 1._8
+        if ((c > offline_substep_courant .or. in_box) .and. .not. near_open(i,j) .and. rexcl(i,j) < 0.5_8) zraw(i,j) = 1._8
       enddo
     enddo
     call exchange_xxx(zraw)
@@ -322,7 +321,7 @@ contains
     cmax = cmaxes(1) ; cfast = cmaxes(2) ; any_zone = cmaxes(3) > 0.5_8
     ng = iic - ntstart + 1
     log_step = mod(ng,max(ninfo,1)) == 0 .or. ng == ntimes
-    ! cfast > 0 on some rank is the same as nfast > 0 in total (a fast column left out has c > c_fast)
+    ! cfast > 0 on some rank is the same as nfast > 0 in total (a fast column left out has c > offline_substep_courant)
     need_counts = log_step .or. (cfast > 0._8 .and. .not. fast_logged)
     if (need_counts) then       ! every rank has the same log_step, cfast and fast_logged
       counts = (/ nzone, nfast /)

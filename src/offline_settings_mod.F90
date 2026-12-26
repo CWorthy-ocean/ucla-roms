@@ -65,8 +65,11 @@ module offline_settings_mod
   ! offline_ubar_from_u: the physics files hold no ubar/vbar; the barotropic
   !                      flux is the vertical integral of the saved u, v.
   ! offline_substeps   : prototype: in a zone of fast columns (horizontal outflow Courant
-  !                      number above 0.9) advance the tracers N times with dt/N while the
-  !                      cells outside hold (offline_substep_mod).
+  !                      number above offline_substep_courant) advance the tracers N times with
+  !                      dt/N while the cells outside hold (offline_substep_mod).
+  ! offline_substep_courant: a column is fast, and its zone sub-stepped, above this horizontal
+  !                      outflow Courant number (default 0.3; must be above 0). A lower value
+  !                      sub-steps more columns: closer to a plain dt/N run, more cost.
   ! offline_substep_n  : testing: N of the sub-steps; 0 = from the Courant number, or 2 to
   !                      offline_substep_nmax.
   ! offline_substep_box: testing: ROMS interior indices i0 i1 j0 j1 (the 0-based index of the
@@ -85,6 +88,7 @@ module offline_settings_mod
   logical,           public, protected :: offline_ubar_from_u   = .false.
   integer(kind=4),   public, parameter :: offline_substep_nmax = 16   ! the most sub-steps of a step
   logical,           public, protected :: offline_substeps      = .false.
+  real(kind=8),      public, protected :: offline_substep_courant = 0.3_8
   integer(kind=4),   public, protected :: offline_substep_n     = 0
   integer(kind=4),   public, protected :: offline_substep_box(4) = 0
 
@@ -111,7 +115,8 @@ contains
     &                           offline_flux_cor, offline_reuse_physics,&
     &                           offline_read_step_fields, offline_read_ts, offline_time_name,&
     &                           offline_ubar_from_u, offline_skip_zero_tracers,&
-    &                           offline_substeps, offline_substep_n, offline_substep_box
+    &                           offline_substeps, offline_substep_courant, offline_substep_n,&
+    &                           offline_substep_box
 
     offline = .false.
     call open_namelist_file(namelist_unit)
