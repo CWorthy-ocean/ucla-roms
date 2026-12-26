@@ -44,7 +44,7 @@ module offline_substep_mod
   ! The edge-face list and the box assume one tile per rank (NSUB_X = NSUB_E = 1, as the build
   ! sets them). Storage: hz_n (full, from the first step on), we_s, wi_s (full, from the first
   ! zone step on), and over R only: the stepped tracers' three slots and their end values,
-  ! hz_np1 and four W splits, reallocated when R or the number of stepped tracers changes.
+  ! hz_np1 and four W splits, grown when R leaves their bounds or the number of stepped tracers changes.
 
 #include "set_global_definitions.h"
 
@@ -103,6 +103,8 @@ module offline_substep_mod
   real(kind=8), allocatable :: hz_np1(:,:,:), we_p(:,:,:), wi_p(:,:,:), we_c(:,:,:), wi_c(:,:,:)
   ! over R: the three tracer slots of the stepped tracers at entry, and the zone's value at the end of the sub-steps
   real(kind=8), allocatable :: tsv(:,:,:,:,:), tend(:,:,:,:)
+  ! the bounds the R-sized arrays are allocated with: they only grow (to the union of the regions so far)
+  integer(kind=4) :: ai0, ai1, aj0, aj1
 
   ! run-scoped scalars of the step, swapped for the inner pass
   real(kind=8)    :: dt_s
@@ -532,19 +534,25 @@ contains
     we_s(:,:,:) = we(:,:,:) ; wi_s(:,:,:) = wi(:,:,:)
     if (.not. rank_zone) return
 
-    ! sized to R and to n_step, which grows when update_skipped_tracers starts a tracer
+    ! Allocated over R and n_step, which grows when update_skipped_tracers starts a tracer. The arrays are kept
+    ! when R moves inside them, and grow to the union of the old bounds and R when it does not, so a zone that
+    ! drifts does not reallocate them every step. Only R's part of them is used.
     if (allocated(tsv)) then
-      if (any(lbound(tsv) /= (/ ri0, rj0, 1, 1, 1 /)) .or. any(ubound(tsv) /= (/ ri1, rj1, nz, 3, n_step /)))&
-      &  deallocate( tsv, tend, hz_np1, we_p, wi_p, we_c, wi_c )
+      if (ri0 < ai0 .or. ri1 > ai1 .or. rj0 < aj0 .or. rj1 > aj1 .or. size(tsv,5) /= n_step) then
+        ai0 = min(ai0,ri0) ; ai1 = max(ai1,ri1) ; aj0 = min(aj0,rj0) ; aj1 = max(aj1,rj1)
+        deallocate( tsv, tend, hz_np1, we_p, wi_p, we_c, wi_c )
+      endif
+    else
+      ai0 = ri0 ; ai1 = ri1 ; aj0 = rj0 ; aj1 = rj1
     endif
     if (.not. allocated(tsv)) then
-      allocate( tsv(ri0:ri1,rj0:rj1,nz,3,n_step), tend(ri0:ri1,rj0:rj1,nz,n_step), hz_np1(ri0:ri1,rj0:rj1,nz) )
-      allocate( we_p(ri0:ri1,rj0:rj1,0:nz), wi_p(ri0:ri1,rj0:rj1,0:nz) )
-      allocate( we_c(ri0:ri1,rj0:rj1,0:nz), wi_c(ri0:ri1,rj0:rj1,0:nz) )
+      allocate( tsv(ai0:ai1,aj0:aj1,nz,3,n_step), tend(ai0:ai1,aj0:aj1,nz,n_step), hz_np1(ai0:ai1,aj0:aj1,nz) )
+      allocate( we_p(ai0:ai1,aj0:aj1,0:nz), wi_p(ai0:ai1,aj0:aj1,0:nz) )
+      allocate( we_c(ai0:ai1,aj0:aj1,0:nz), wi_c(ai0:ai1,aj0:aj1,0:nz) )
     endif
-    hz_np1(:,:,:) = hz(ri0:ri1,rj0:rj1,:)
+    hz_np1(ri0:ri1,rj0:rj1,:) = hz(ri0:ri1,rj0:rj1,:)
     do ii=1,n_step
-      tsv(:,:,:,:,ii) = t(ri0:ri1,rj0:rj1,:,:,itrc_step(ii))
+      tsv(ri0:ri1,rj0:rj1,:,:,ii) = t(ri0:ri1,rj0:rj1,:,:,itrc_step(ii))
     enddo
   end subroutine save_state  !]
 
@@ -562,10 +570,10 @@ contains
     dt = dt_s ; forw_start = fws_s ; nrhs = nrhs_s ; nnew = nnew_s
     we(:,:,:) = we_s(:,:,:) ; wi(:,:,:) = wi_s(:,:,:)
     if (.not. rank_zone) return
-    hz(ri0:ri1,rj0:rj1,:) = hz_np1(:,:,:)
+    hz(ri0:ri1,rj0:rj1,:) = hz_np1(ri0:ri1,rj0:rj1,:)
     do ii=1,n_step
       itrc = itrc_step(ii)
-      t(ri0:ri1,rj0:rj1,:,:,itrc) = tsv(:,:,:,:,ii)
+      t(ri0:ri1,rj0:rj1,:,:,itrc) = tsv(ri0:ri1,rj0:rj1,:,:,ii)
       do k=1,nz
         do j=rj0,rj1
           do i=ri0,ri1
@@ -603,12 +611,12 @@ contains
     nrhs = nstp
     call omega
     if (rank_zone) then
-      we_p(:,:,:) = we(ri0:ri1,rj0:rj1,:) ; wi_p(:,:,:) = wi(ri0:ri1,rj0:rj1,:)
+      we_p(ri0:ri1,rj0:rj1,:) = we(ri0:ri1,rj0:rj1,:) ; wi_p(ri0:ri1,rj0:rj1,:) = wi(ri0:ri1,rj0:rj1,:)
     endif
     nrhs = 3
     call omega
     if (rank_zone) then
-      we_c(:,:,:) = we(ri0:ri1,rj0:rj1,:) ; wi_c(:,:,:) = wi(ri0:ri1,rj0:rj1,:)
+      we_c(ri0:ri1,rj0:rj1,:) = we(ri0:ri1,rj0:rj1,:) ; wi_c(ri0:ri1,rj0:rj1,:) = wi(ri0:ri1,rj0:rj1,:)
     endif
 
     phase = PH_INNER
@@ -619,8 +627,8 @@ contains
 
         ! predictor: Hz_m, the predictor's split; the cells outside the zone hold the step's own n+1/2 value
         ! (the outer corrector reads that at the edge faces)
-        hz(ri0:ri1,rj0:rj1,:) = hz_n(ri0:ri1,rj0:rj1,:) + f0*( hz_np1(:,:,:) - hz_n(ri0:ri1,rj0:rj1,:) )
-        we(ri0:ri1,rj0:rj1,:) = we_p(:,:,:) ; wi(ri0:ri1,rj0:rj1,:) = wi_p(:,:,:)
+        hz(ri0:ri1,rj0:rj1,:) = hz_n(ri0:ri1,rj0:rj1,:) + f0*( hz_np1(ri0:ri1,rj0:rj1,:) - hz_n(ri0:ri1,rj0:rj1,:) )
+        we(ri0:ri1,rj0:rj1,:) = we_p(ri0:ri1,rj0:rj1,:) ; wi(ri0:ri1,rj0:rj1,:) = wi_p(ri0:ri1,rj0:rj1,:)
         nrhs = nstp ; nnew = 3
         if (rank_box) call pre_stage(bi0, bi1, bj0, bj1)
         do ii=1,n_step
@@ -636,8 +644,8 @@ contains
         call zone_exchange(3)
 
         ! corrector: Hz_{m+1}, the corrector's split
-        hz(ri0:ri1,rj0:rj1,:) = hz_n(ri0:ri1,rj0:rj1,:) + f1*( hz_np1(:,:,:) - hz_n(ri0:ri1,rj0:rj1,:) )
-        we(ri0:ri1,rj0:rj1,:) = we_c(:,:,:) ; wi(ri0:ri1,rj0:rj1,:) = wi_c(:,:,:)
+        hz(ri0:ri1,rj0:rj1,:) = hz_n(ri0:ri1,rj0:rj1,:) + f1*( hz_np1(ri0:ri1,rj0:rj1,:) - hz_n(ri0:ri1,rj0:rj1,:) )
+        we(ri0:ri1,rj0:rj1,:) = we_c(ri0:ri1,rj0:rj1,:) ; wi(ri0:ri1,rj0:rj1,:) = wi_c(ri0:ri1,rj0:rj1,:)
         nrhs = 3 ; nnew = 3-nstp
         if (rank_box) call cor_stage(bi0, bi1, bj0, bj1, iic)
         call zone_exchange(nnew)
@@ -655,7 +663,7 @@ contains
         enddo
       enddo
       do ii=1,n_step
-        tend(:,:,:,ii) = t(ri0:ri1,rj0:rj1,:,nstp,itrc_step(ii))
+        tend(ri0:ri1,rj0:rj1,:,ii) = t(ri0:ri1,rj0:rj1,:,nstp,itrc_step(ii))
       enddo
     endif
     phase = PH_OUTER
