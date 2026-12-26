@@ -534,6 +534,25 @@ def test_ndtfast_may_be_left_out(offline_conf, input_dir, tracer_inputs, physics
         assert float(ds.attrs["dtfast"]) == pytest.approx(DT / 30)
 
 
+def test_diagnostics_off_changes_no_output(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
+    """offline_diagnostics = .false. skips the boundary-flux budget (no face lists, no per-level accumulation) and
+    prints no budget; the tracers it writes are bit for bit those of the run with it on."""
+    his = {}
+    for diag in (True, False):
+        run_dir = tmp_path / f"diag_{diag}"
+        run_dir.mkdir()
+        nml = _offline_namelist(input_dir, tracer_inputs, physics, bulk=False, offline_diagnostics=diag)
+        nml["TIME_STEPPING"]["ntimes"] = 4
+        output = offline_conf.run(nml, cwd=run_dir, capture_output=True)
+        assert ("OFF-VOL" in output) == diag
+        files = sorted(run_dir.glob("roms_his.*.0.nc"))
+        assert files, "the run wrote no history"
+        his[diag] = files[0]
+    with xr.open_dataset(his[True], decode_cf=False) as on, xr.open_dataset(his[False], decode_cf=False) as off:
+        for name in ("passive_tracer1", "passive_tracer2"):
+            assert np.array_equal(on[name].values, off[name].values), name
+
+
 # ---- the checks of the saved P - E and of the flux correction's swflx_source ------------------------------------
 def test_online_swflx_file_starts_one_period_after_the_online_start(
     offline_conf, input_dir, tracer_inputs, physics, online_swflx, tmp_path

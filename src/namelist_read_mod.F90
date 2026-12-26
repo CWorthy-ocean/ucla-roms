@@ -141,7 +141,7 @@ contains
     use pipe_frc, only: pipe_source
     use cdr_frc, only: cdr_volume
     use basic_output, only: wrt_Akt, wrt_avg_Akt
-    use scalars, only: ana_vmix_on
+    use scalars, only: ana_vmix_on, dt
     use surf_flux, only: bulk_frc_on
     use offline_settings_mod, only: offline_bulk_frc, offline_read_ts, offline_zeta_mode,&
     &                               offline_flux_cor, offline_relax_zeta, offline_read_swflx
@@ -150,6 +150,7 @@ contains
     use numerics_settings_mod, only: adv_isoneutral
     implicit none
     character(len=:), allocatable :: ctx
+    character(len=96) :: rbuf
 
     ctx = trim(module_name)//"/check_offline_settings"
 #ifdef MARBL
@@ -211,6 +212,14 @@ contains
     &"never the bulk recomputation")
     if (offline_relax_zeta < 0._8) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. needs offline_relax_zeta >= 0")
+    ! the relaxation step dt*rate pulls zeta toward the saved one by that fraction: at 1 or more it overshoots
+    ! every step (a rate in 1/day or 1/h instead of 1/s)
+    if (offline_relax_zeta >= 0._8 .and. dt*offline_relax_zeta >= 1._8) then
+      write(rbuf,'(3(A,ES10.3))') "offline_relax_zeta = ", offline_relax_zeta, " 1/s, dt = ", dt,&
+      &" s, dt*offline_relax_zeta = ", dt*offline_relax_zeta
+      call error_log%raise_global(context=ctx,&
+      &info="OFFLINE_SETTINGS: offline = .true. needs dt*offline_relax_zeta < 1 (the rate is in 1/s): "//trim(rbuf))
+    endif
     if (adv_isoneutral) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. does not work with adv_isoneutral = .true. (NUMERICS_SETTINGS): "//&
     &"the density gradients it needs are not computed offline; set adv_isoneutral = .false.")

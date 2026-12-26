@@ -276,6 +276,10 @@ STOPS = {
                                       "(P - E); set offline_bulk_frc = .false. or offline_read_swflx = .false."]),
     "offline_negative_relax_zeta": ("OFFLINE_SETTINGS", {"offline_relax_zeta": -1.0},
                                     ["OFFLINE_SETTINGS: offline = .true. needs offline_relax_zeta >= 0"]),
+    # a rate in 1/day (or 1/h) instead of 1/s: dt*rate >= 1 overshoots every step
+    "offline_relax_zeta_rate_too_large": ("OFFLINE_SETTINGS", {"offline_relax_zeta": 1.0},
+                                          ["OFFLINE_SETTINGS: offline = .true. needs dt*offline_relax_zeta < 1 "
+                                           "(the rate is in 1/s): offline_relax_zeta ="]),
 }
 # the switch in `keys` is on and its rate is left out
 RATE_LEFT_OUT = {

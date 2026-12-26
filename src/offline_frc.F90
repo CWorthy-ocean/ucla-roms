@@ -70,7 +70,7 @@ module offline_frc
 
 #include "set_global_definitions.h"
 
-  use param, only: nz, isalt, itemp, lm, mm, cdr_lite_on   ! lm,mm: GLOBAL_2D_ARRAY bounds
+  use param, only: nz, isalt, lm, mm, cdr_lite_on   ! lm,mm: GLOBAL_2D_ARRAY bounds
   use roms_read_write, only: ncforce, ncforce3d, set_frc_data
   use ocean_vars, only: zeta, ubar, vbar, u, v
   use surf_flux, only: swflx

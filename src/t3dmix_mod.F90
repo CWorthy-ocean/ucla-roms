@@ -138,8 +138,7 @@ contains
     use ocean_vars, only: hz
     use scalars, only: dt, nnew
     use tracers, only: t, wrt_t_dia
-    use offline_settings_mod, only: offline_on
-    use offline_diag_mod, only: offline_acc_bry_flux
+    use offline_diag_mod, only: offline_acc_bry_flux, bry_flux_on
     use diagnostics, only:&
     &calc_diag, tmixx, tmixy, td,&
     &tdiag, diag_trc
@@ -186,7 +185,7 @@ contains
       enddo
       ! FX,FE here are minus the flux in the +xi/+eta direction
       if (do_upscale) call add_mixing_rates(itrc,k,FX,FE,istr,iend,jstr,jend,-1._8)
-      if (offline_on) call offline_acc_bry_flux(itrc,istr,iend,jstr,jend,FX,FE,-1._8)
+      if (bry_flux_on) call offline_acc_bry_flux(itrc,istr,iend,jstr,jend,FX,FE,-1._8)
 
     enddo
   end subroutine t3dmix_s_tile

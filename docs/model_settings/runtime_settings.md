@@ -705,7 +705,7 @@ Offline tracer mode: ROMS advances only the passive and CDR_LITE tracers (temper
 |--------|-------------|
 | `offline` | Run in offline tracer mode if `.true.` (default `.false.`) |
 | `offline_zeta_mode` | `'diagnose'` (default, the saved zeta), `'carry'` (the zeta the previous step diagnosed) or `'read'` (the saved zeta, without the budget; for comparison only) |
-| `offline_relax_zeta` | Relaxation (1/s, must be `>= 0`) of the diagnosed free surface toward the saved one (default `0`) |
+| `offline_relax_zeta` | Relaxation rate (1/s, must be `>= 0` and `dt*offline_relax_zeta < 1`, else the run stops: a rate in 1/day would overshoot every step) of the diagnosed free surface toward the saved one (default `0`) |
 | `offline_bulk_frc` | Recompute rain and evaporation with the bulk formulas every half step if `.true.` (default); needs `surf_frc_type = 'bulk'`. The diagnosed free surface includes the freshwater flux (`dt*(P-E)` per step), as the online `step2d` does, and the OFF-VOL budget counts it (`pe_vol`). With `.false.` the freshwater flux is zero, or the saved one with `offline_read_swflx` |
 | `offline_read_swflx` | Read the saved rain minus evaporation (`swflx`, m/s, positive for rain, units `m/s` or `m s-1`) from `frcfiles` if `.true.` (default `.false.`), linear in time at `n` and `n+1/2`, instead of recomputing it or setting it to zero; the online run must have saved it at the physics cadence (`wrt_swflx` in `SURF_FLX_OUTPUT_SETTINGS`). Not with `offline_bulk_frc = .true.`. The files holding `swflx` must cover the run as those holding `zeta` do; the online `wrt_swflx` file's first record is one output period after the online start, so an offline run reading it starts at or after that record |
 | `offline_diagnostics` | Print the OFF-VOL and OFF-INV budgets every `ninfo` steps if `.true.` (default). OFF-VOL: `colres_max` (column volume residual, at roundoff in `'diagnose'` and `'carry'`), `vol` and `vol_resid` (domain volume against the net inflow through the open boundaries and rivers and the rain minus evaporation volume: at roundoff in `'carry'`; in `'diagnose'` the reset to the saved surface each step leaks by design, in `'read'` it measures how far the saved surface is from the transports and P - E), `zeta_dmax` and `zeta_drms` (diagnosed minus saved surface) and `pe_vol`, the cumulative rain minus evaporation volume (m3, positive for rain). OFF-INV: one line per tracer |
@@ -729,7 +729,7 @@ With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SE
 - `offline_read_ts = .true.` without `salinity = .true.` (`PARAM_SETTINGS`): salt would go to a passive tracer slot.
 - `passive_horizontal = 'mpdata'` or `passive_posdef_limit = .true.` (`TRACER_ADVECTION_SETTINGS`): their fluxes bypass the budget the offline run reads.
 - no passive or CDR_LITE tracer (`nt_passive`, `nt_cdr_oae`, `nt_cdr_dor` all zero).
-- `offline_zeta_mode` not one of the three choices, `offline_flux_cor` without `'carry'` or with `offline_bulk_frc = .true.` (the correction is made for the saved rain and evaporation or none, not for the bulk recomputation), or a negative `offline_relax_zeta`.
+- `offline_zeta_mode` not one of the three choices, `offline_flux_cor` without `'carry'` or with `offline_bulk_frc = .true.` (the correction is made for the saved rain and evaporation or none, not for the bulk recomputation), or an `offline_relax_zeta` that is negative or has `dt*offline_relax_zeta >= 1`.
 
 `ndtfast` (`TIME_STEPPING`) is not required offline, since the barotropic mode is not stepped.
 

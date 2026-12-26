@@ -25,7 +25,7 @@
 
       ! Offline budget: net advective flux through the open-boundary, river and
       ! wet/dry faces (FX,FE are final here)
-      if (offline_on) call offline_acc_bry_flux(itrc,istr,iend,jstr,jend,FX,FE,1._8)
+      if (bry_flux_on) call offline_acc_bry_flux(itrc,istr,iend,jstr,jend,FX,FE,1._8)
 
 #ifdef UPSTREAM_TS
       if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then

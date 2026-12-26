@@ -303,7 +303,7 @@ module offline_step_mod
 #include "set_global_definitions.h"
 
   use param, only: nz, lm, mm, nt, mynode, ocean_grid_comm, cdr_lite_on   ! lm,mm: GLOBAL_2D_ARRAY bounds
-  use error_handling_mod, only: error_log
+  use mpi_f08, only: MPI_Request
   use open_boundary_mod, only: ew_periodic, ns_periodic   ! the edge tests of compute_auxiliary_bounds.h
   use offline_settings_mod, only: offline_zeta_mode, offline_relax_zeta, offline_bulk_frc,&
   &offline_read_swflx, offline_diagnostics, offline_flux_cor, offline_reuse_physics, offline_ubar_from_u,&
@@ -353,6 +353,10 @@ module offline_step_mod
   ! loop reads it there). skip_started: update_skipped_tracers has made its first call.
   logical, allocatable :: skip_cand(:)
   logical              :: skip_started = .false.
+  ! the check's nonblocking reduction: posted by start_skip_check, completed by finish_skip_check
+  logical, allocatable, asynchronous :: skip_act_loc(:), skip_act(:)
+  type(MPI_Request)    :: skip_req
+  logical              :: skip_pending = .false.
 
 contains
 
@@ -421,7 +425,7 @@ contains
     enddo
     allocate( cum_surf(nt), cum_gas(nt), cum_bry(nt), cum_src(nt), inv0(nt) )
     cum_surf = 0._8 ; cum_gas = 0._8 ; cum_bry = 0._8 ; cum_src = 0._8 ; inv0 = 0._8
-    call init_offline_diag      ! the step3d_t and t3dmix call sites accumulate into its arrays
+    call init_offline_diag( offline_diagnostics )   ! the step3d_t and t3dmix call sites accumulate into its arrays
     call init_skip_cand
 
   end subroutine init_offline_step  !]
@@ -431,13 +435,14 @@ contains
     ! The tracers that may be skipped: the passive, CDR_OAE and CDR_DOR tracers (never T, S or a
     ! MARBL tracer) that are zero in every time slot on every rank, from the initial file or the
     ! restart; the two tracers of a CDR_OAE pair both. One collective. A NaN counts as nonzero.
-    use tracers, only: t, iTandS, ibgc0, t_vname
+    use tracers, only: t, iTandS, ibgc0
     use mpi_f08, only: mpi_allreduce, mpi_in_place, mpi_land, mpi_logical
     implicit none
     integer(kind=4) :: itrc, ierr, ncand
 
-    allocate( skip_cand(nt) )
+    allocate( skip_cand(nt), skip_act_loc(nt), skip_act(nt) )
     skip_cand = .false.
+    skip_act_loc = .false. ; skip_act = .false.
     if (.not. offline_skip_zero_tracers .or. ibgc0 <= iTandS) return
 
     do itrc=iTandS+1,ibgc0
@@ -488,52 +493,70 @@ contains
   end subroutine share_pair_fate  !]
 
 !----------------------------------------------------------------------
-  subroutine update_skipped_tracers( corrector )  ![
-    ! The one place that decides which tracers the step leaves out. A skipped tracer is zero and
-    ! stays zero until an input is nonzero; from then on it is stepped for the rest of the run.
-    ! Skipping a tracer whose inputs are all zero gives what stepping it would, exactly.
-    ! Called before the predictor (corrector = .false.) and before the corrector, each time with
-    ! the inputs that step reads, and with one collective (logical OR) while any candidate
-    ! remains, so that no rank decides alone:
+  subroutine start_skip_check( corrector )  ![
+    ! The one place that decides which tracers the step leaves out (with finish_skip_check). A
+    ! skipped tracer is zero and stays zero until an input is nonzero; from then on it is stepped
+    ! for the rest of the run. Skipping a tracer whose inputs are all zero gives what stepping it
+    ! would, exactly.
+    ! Called before the predictor (corrector = .false.) and before the corrector, as soon as that
+    ! step's inputs are final, with one nonblocking collective (logical OR) while any candidate
+    ! remains, so that no rank decides alone; finish_skip_check completes it just before the step
+    ! reads which tracers it steps, and the work in between (depths, fluxes, omega) overlaps it:
     !   predictor: the river values (set_river_frc, at n); on the first call also whether the tracer
     !     is in the boundary files on a side the rank holds (set_bry_all has run), in which case it
     !     is never skipped, its values zero or not;
     !   corrector: the river values (at n+1/2), the CDR release (a tracer has one if some column's
     !     cdr_prf and some cdr_flx of it are nonzero, whatever the forcing type) and the surface
     !     flux stflx.
-    use tracers, only: iTandS, ibgc0, t_vname, set_tracers_skipped
-    use scalars, only: iic
+    ! skip_cand is the same on every rank, so every rank posts and completes the same collectives.
+    use tracers, only: iTandS, ibgc0
     use river_frc, only: riv_trc
     use cdr_frc, only: cdr_flx, cdr_prf
     use surf_flux, only: stflx
     use dimensions, only: nx, ny
     use boundary, only: tracer_bry_data_here
-    use mpi_f08, only: mpi_allreduce, mpi_in_place, mpi_lor, mpi_logical
+    use mpi_f08, only: mpi_iallreduce, mpi_lor, mpi_logical
     implicit none
     logical, intent(in) :: corrector
-    logical :: act(nt), was(nt)
     integer(kind=4) :: itrc, ierr
 
     if (.not. any(skip_cand)) return
 
     ! NaN counts as nonzero
-    act = .false.
+    skip_act_loc = .false.
     do itrc=iTandS+1,ibgc0
       if (.not. skip_cand(itrc)) cycle
-      if (allocated(riv_trc)) act(itrc) = act(itrc) .or. any(.not.(riv_trc(:,itrc) == 0._8))
+      if (allocated(riv_trc)) skip_act_loc(itrc) = skip_act_loc(itrc) .or. any(.not.(riv_trc(:,itrc) == 0._8))
       if (corrector) then
         if (allocated(cdr_flx) .and. allocated(cdr_prf)) then
-          if (any(.not.(cdr_flx(:,itrc) == 0._8))) act(itrc) = act(itrc) .or. any(.not.(cdr_prf(:,itrc,:) == 0._8))
+          if (any(.not.(cdr_flx(:,itrc) == 0._8))) skip_act_loc(itrc) = skip_act_loc(itrc) .or.&
+          &                                        any(.not.(cdr_prf(:,itrc,:) == 0._8))
         endif
-        act(itrc) = act(itrc) .or. any(.not.(stflx(1:nx,1:ny,itrc) == 0._8))
+        skip_act_loc(itrc) = skip_act_loc(itrc) .or. any(.not.(stflx(1:nx,1:ny,itrc) == 0._8))
       elseif (.not. skip_started) then
-        act(itrc) = act(itrc) .or. tracer_bry_data_here(itrc)
+        skip_act_loc(itrc) = skip_act_loc(itrc) .or. tracer_bry_data_here(itrc)
       endif
     enddo
-    call MPI_Allreduce(MPI_IN_PLACE, act, nt, MPI_LOGICAL, MPI_LOR, ocean_grid_comm, ierr)
+    call MPI_Iallreduce(skip_act_loc, skip_act, nt, MPI_LOGICAL, MPI_LOR, ocean_grid_comm, skip_req, ierr)
+    skip_pending = .true.
+  end subroutine start_skip_check  !]
+
+!----------------------------------------------------------------------
+  subroutine finish_skip_check  ![
+    ! Complete the reduction start_skip_check posted, if any, and publish the tracers to step.
+    use tracers, only: iTandS, ibgc0, t_vname, set_tracers_skipped
+    use scalars, only: iic
+    use mpi_f08, only: mpi_wait, mpi_status_ignore
+    implicit none
+    logical :: was(nt)
+    integer(kind=4) :: itrc, ierr
+
+    if (.not. skip_pending) return
+    call MPI_Wait(skip_req, MPI_STATUS_IGNORE, ierr)
+    skip_pending = .false.
 
     was = skip_cand
-    skip_cand = skip_cand .and. .not. act
+    skip_cand = skip_cand .and. .not. skip_act
     call share_pair_fate
     if (mynode == 0) then
       if (skip_started) then
@@ -547,7 +570,7 @@ contains
     endif
     skip_started = .true.
     call set_tracers_skipped(skip_cand)
-  end subroutine update_skipped_tracers  !]
+  end subroutine finish_skip_check  !]
 
 !----------------------------------------------------------------------
   subroutine offline_bar_flux( tile, itime, du, dv )  ![
@@ -1151,6 +1174,8 @@ contains
     ! tracer lateral boundary values for the predictor -- see the header note.
     frc_time = '1/2 fwd'
     call set_bry_all
+    call start_skip_check( .false. )   ! the river values (and, once, the boundary files) the predictor reads;
+                                       ! finish_skip_check completes it before pre_step3d, the work between overlaps it
 
     !=== recover the barotropic fluxes, each on its own geometry ==========
     ! Order matters: DU(n+1) must be recovered from the READ zeta(n+1), before
@@ -1201,7 +1226,7 @@ contains
     call offline_flx( 0, du_n, dv_n ) ! FlxU,FlxV from u(nrhs=nstp), Hz(n)
     call omega                       ! We,Wi at n
 
-    call update_skipped_tracers( .false. )   ! the river values (and, once, the boundary files) the predictor reads
+    call finish_skip_check           ! decided before the predictor reads the stepped tracers
     call pre_step3d(0)               ! -> t(:,:,:,3,:) at n+1/2
 
     !=== corrector ======================================================
@@ -1240,6 +1265,8 @@ contains
     if (cdr_lite_on .and. bulk_frc_on .and. .not.offline_bulk_frc) call set_wind_frc
     if (cdr_lite_on) call set_carbonate_sensitivity   ! beta (ddic_dco2), eta (ddic_dalk)
     if (nt > iTandS) call set_surf_tracer_flx   ! k_gas, then the dDIC sink into stflx
+    call start_skip_check( .true. )   ! the river values, CDR release and stflx the corrector reads (all final);
+                                      ! finish_skip_check completes it before step3d_t, the free surface, depth and omega overlap it
 
     ! The first step after an exact restart has made its initial forcing reads
     ! (see frc_restart_exact in roms_read_write), as in roms_step; later first
@@ -1265,7 +1292,7 @@ contains
       bflx(:) = 0._8
     endif
 
-    call update_skipped_tracers( .true. )   ! the inputs the corrector reads: release, flux, river
+    call finish_skip_check           ! decided before the corrector reads the stepped tracers
     call step3d_t(0, tstep=iic)      ! -> t at n+1, incl. vertical diffusion
 
     if (diff_on) call t3dmix         ! horizontal diffusion, incl. the open-boundary sponge

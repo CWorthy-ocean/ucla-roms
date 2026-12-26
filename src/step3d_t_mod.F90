@@ -55,8 +55,7 @@ contains
   &nriv_u, riv_u_i, riv_u_j, nriv_v, riv_v_i, riv_v_j
   use surf_flux, only: stflx, srflx
   use tracers, only: t, itands, itrc_step, n_step, itrc_fac, wrt_t_dia, exchange_tracers
-  use offline_settings_mod, only: offline_on
-  use offline_diag_mod, only: offline_acc_bry_flux
+  use offline_diag_mod, only: offline_acc_bry_flux, bry_flux_on
   use advection, only: t_vadv_pre, t_vadv_cor, t_vadv_reset_cache
   use tracer_adv_mod, only: split_flux, fx3, fe3, scheme, SCHEME_DEFAULT, SCHEME_HSIMT,&
   &any_hsimt, any_mpdata

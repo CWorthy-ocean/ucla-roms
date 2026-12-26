@@ -43,16 +43,24 @@ module offline_diag_mod
   ! to be multiplied by dt at the point of use (the driver does this each step)
   real(kind=8), public, allocatable :: bflx(:)
 
+  ! the step3d_t and t3dmix call sites accumulate only when the budget is printed
+  ! (offline_diagnostics): no face lists, no per-level calls otherwise
+  logical, public :: bry_flux_on = .false.
+
   public :: init_offline_diag, offline_acc_bry_flux
 
 contains
 
 !----------------------------------------------------------------------
-  subroutine init_offline_diag  ![
-    ! Build the face lists from the (static) land mask.
+  subroutine init_offline_diag( on )  ![
+    ! Build the face lists from the (static) land mask, if the budget is wanted (on).
     implicit none
+    logical, intent(in) :: on
     integer(kind=4) :: i, j, iface, nu, nv
     real(kind=8)    :: wet_w, wet_e
+
+    bry_flux_on = on
+    if (.not. on) return
 
     allocate( bflx(nt) ) ; bflx = 0._8
 
