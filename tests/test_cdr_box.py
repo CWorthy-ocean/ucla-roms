@@ -9,6 +9,7 @@ here, so they need no reference hashes.
 """
 import copy
 import datetime
+import re
 import shutil
 import subprocess
 
@@ -41,9 +42,9 @@ A_VOLUME, A_DEPTH, A_VSC = 200.0, 60.0, 5.0
 B_CENTRE = (16.5, 16.5)   # release B's centre in global (i, j) index units
 
 
-def _box_configuration(tmp_path_factory, name, make_args="") -> ROMSConfiguration:
+def _box_configuration(tmp_path_factory, name, make_args="", pio=False) -> ROMSConfiguration:
     build_dir = tmp_path_factory.mktemp(name)
-    conf = ROMSConfiguration(location=build_dir)
+    conf = ROMSConfiguration(location=build_dir, pio=pio)
     (build_dir / "ana_grid.h").symlink_to(ADDITIONAL_FILES / "cdr_box_ana_grid.h")
     (build_dir / "ana_init.h").symlink_to(ADDITIONAL_FILES / "cdr_box_ana_init.h")
     conf.compile(make_args)
@@ -628,3 +629,72 @@ def test_dates_after_2038(monthly_runs):
     his = sorted({p.name.rsplit(".", 2)[0] for p in run_dir.glob("roms_his.*.0.nc")})
     assert his[-1] == f"roms_his.{stamp(TM + K * DT)}"
     assert _cdr_lite_avg_records(run_dir) == [(TM, TM - K * DT)]
+
+
+# --------------------------------------------------------------------------
+# PIO: a surface field read after the serial read of the CDR releases
+# --------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def box_pio_conf(tmp_path_factory) -> ROMSConfiguration:
+    """The box, compiled with ParallelIO (make PIO=yes)."""
+    return _box_configuration(tmp_path_factory, "cdr_box_pio_build", pio=True)
+
+
+def _write_surface_file(path, fields, period):
+    """Constant 2-D fields on the box grid (32 x 32 interior), one joined classic
+    CDF-5 file as PIO reads it, with a record every ``period`` seconds from
+    -period to past the end of a whole run. ``fields`` maps a variable to its
+    time name, grid ('r', 'u' or 'v') and value."""
+    sizes = {"r": (34, 34), "u": (34, 33), "v": (33, 34)}    # (eta, xi)
+    dims = {"r": ("eta_rho", "xi_rho"), "u": ("eta_rho", "xi_u"), "v": ("eta_v", "xi_rho")}
+    times = np.arange(-1, NSTEPS * DT / period + 2) * period / 86400.0
+    data = {}
+    for name, (tname, grid, value) in fields.items():
+        data[name] = ((tname, *dims[grid]), np.full((len(times), *sizes[grid]), value))
+        data[tname] = ((tname,), times, {"units": "days"})
+    xr.Dataset(data).to_netcdf(path, format="NETCDF3_64BIT_DATA", engine="netcdf4")
+    return path
+
+
+FRC_READ = re.compile(r"set_frc :: (\S+)\s+input time \(days\) =\s*(\S+)\s+rec =\s*(\d+)")
+
+
+@pytest.mark.parametrize("reader", ["carbonate_sensitivity", "flux_forcing"])
+def test_pio_surface_read_after_cdr_release(box_pio_conf, input_dir, tmp_path, reader):
+    """With PIO, a surface field takes new records through a whole run in the
+    closed box, where the CDR releases are the last forcing read of every step.
+
+    The releases are read serially (``pio_gtype`` '----'), and in the closed box
+    no boundary data is read, so nothing sets another grid type before the next
+    step's first surface read (boundary data reads, and output writes for their
+    step, set one and hid the crash). In 0.18.0 that read then skipped opening
+    its file and segfaulted in PIO at its first new record: the carbonate sensitivity of CDR_LITE
+    (``cdr_online_carbonate_sensitivity = .false.``) and, in a run without
+    CDR_LITE, flux forcing. A record every 2 steps gives new records mid-run."""
+    period = 2 * DT
+    if reader == "carbonate_sensitivity":
+        cdr_file = _write_box_cdr_file(tmp_path, n_tracers=4)   # T, S and the OAE ALK and DIC
+        fields = {v: (f"{v}_time", "r", c) for v, c in CARBONATE_SENSITIVITY.items()}
+    else:
+        cdr_file = _write_box_cdr_file(tmp_path)
+        fields = {
+            "sustr": ("sms_time", "u", 0.01), "svstr": ("sms_time", "v", 0.0),
+            "shflux": ("shf_time", "r", -50.0), "swflux": ("swf_time", "r", 0.0),
+            "swrad": ("srf_time", "r", 100.0),
+        }
+    surf_file = _write_surface_file(tmp_path / "box_surface.nc", fields, period)
+    nml = box_namelist(input_dir, cdr_file)
+    nml["FORCING_FILES"] = {"frcfiles": [str(cdr_file), str(surf_file)]}
+    if reader == "carbonate_sensitivity":
+        nml["PARAM_SETTINGS"]["nt_cdr_oae"] = 1
+        nml["CDR_LITE_SETTINGS"]["cdr_online_carbonate_sensitivity"] = False
+    else:
+        nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "flux"
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    log = box_pio_conf.run(nml, cwd=run_dir, capture_output=True)
+
+    name = next(iter(fields))
+    times = [float(t) for v, t, _ in FRC_READ.findall(log) if v == name]
+    assert times, f"no record of {name} read"
+    assert max(times) * 86400.0 >= NSTEPS * DT, f"{name} read only up to {max(times)} days"
