@@ -1817,7 +1817,9 @@ def _substep_errors(offline_conf, input_dir, tracer_inputs, phys, tmp_path, k, b
 
     def dist(run, t):
         return np.linalg.norm((his[run][t] - his["small"][t])[region]) / np.linalg.norm(his["small"][t][region])
-    return {t: (dist("sub", t), dist("big", t)) for t in TRACERS}
+    errors = {t: (dist("sub", t), dist("big", t)) for t in TRACERS}
+    errors["uniform"] = {run: np.abs(his[run]["passive_tracer2"][region] - 1.0).max() for run in his}
+    return errors
 
 
 def test_substep_edges_add_no_error_beyond_the_large_step(
@@ -1852,13 +1854,14 @@ FAST_CENTRE = (20.0, 9.5)   # (xi, eta) of the fast gyre, in ROMS interior indic
 FAST_RADIUS = 5.0           # cells; the gyre is zero beyond, so it stays clear of the open boundaries and the land
 
 
-def _fast_physics(physics, input_dir, out, courant, centre=FAST_CENTRE, radius=FAST_RADIUS, ramp=False, pump=0.0):
+def _fast_physics(physics, input_dir, out, courant, centre=FAST_CENTRE, radius=FAST_RADIUS, weights=None, pump=0.0):
     """The saved physics, steady (the first record), with a compact barotropic gyre added to u, v, ubar and vbar, strong
     enough that the largest column outflow Courant number at DT is ``courant``. The gyre is the curl of a stream function
     on the C grid, so its transports are non-divergent (the carried free surface keeps its height, the Courant number
-    stays what it was set to) and the same velocity serves every level and the barotropic mode. With ``ramp`` the gyre's amplitude grows linearly
-    from 0 at the first record to that Courant number at the last. With ``pump`` the unit field also has a divergent part, a
-    source at the gyre's centre of ``pump`` times the gyre's size, so the carried surface moves with the transports."""
+    stays what it was set to) and the same velocity serves every level and the barotropic mode. With ``weights`` (one per record of the
+    physics) the gyre's amplitude at each record is that many times the one set by the Courant number (default 1). With
+    ``pump`` the unit field also has a divergent part, a source at the gyre's centre of ``pump`` times the gyre's size, so
+    the carried surface moves with the transports."""
     with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
         pm, pn, h = (grid[v].values.astype(float) for v in ("pm", "pn", "h"))
     ny, nx = h.shape[0] - 2, h.shape[1] - 2
@@ -1902,14 +1905,15 @@ def _fast_physics(physics, input_dir, out, courant, centre=FAST_CENTRE, radius=F
 
     def edit(name, values):
         values = np.array(np.broadcast_to(values[0:1], values.shape))
-        weight = np.linspace(0.0, 1.0, len(values)) if ramp else np.ones(len(values))
+        weight = np.ones(len(values)) if weights is None else np.asarray(weights, dtype=float)
         weight = weight.reshape((-1,) + (1,) * (values.ndim - 1))
         if name in ("u", "ubar"):
             values += amplitude * weight * gyre_u
         elif name in ("v", "vbar"):
             values += amplitude * weight * gyre_v
         return values
-    return _edited_physics(physics, input_dir, out, f"fast_{courant}_{centre[0]}{'_ramp' if ramp else ''}.nc", edit)
+    tag = "_".join(map(str, weights or ()))
+    return _edited_physics(physics, input_dir, out, f"fast_{courant}_{centre[0]}_{tag}_{pump}.nc", edit)
 
 
 def test_substeps_make_a_zone_from_the_courant_number(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
@@ -2039,15 +2043,11 @@ def test_substeps_courant_threshold(offline_conf, input_dir, tracer_inputs, phys
     assert set(zones["high"]) == {(0, 0)}, zones["high"]
 
 
-# The sub-steps' error against the plain run at DT as a ratio of the plain run at K*DT's, over the zone (_substep_errors).
-# A physics variable that moves in time and that the sub-steps hold at the step's value gives a ratio of 1 or more for the
-# tracer it acts on. Measured (build, then mutants: AKs held at the step's value; the transport offset left out):
-#   AKs test, passive_tracer1:        0.001 real, 1.99 AKs held        -> AKS_RATIO = 0.02
-#   transports test, passive_tracer2: 0.48 real, 2.56 no offset        -> TRANSPORT_RATIO = 1.0
-# passive_tracer1 of the transports test (0.30 real, 0.36 no offset) and the old barotropic removal (0.21) do not separate.
 AKS_K, AKS_STRENGTH, AKS_RATIO = 2, 4.0, 0.02
-TRANSPORT_K, TRANSPORT_COURANT, TRANSPORT_PUMP = 2, 0.8, 0.2
-TRANSPORT_RATIO = {"passive_tracer1": 0.6, "passive_tracer2": 1.0}
+# The transports test: the physics records are PHYSICS_EVERY*ONLINE_DT = 120 s apart, so K = 4 puts the gyre's kinks on the
+# big steps. Measured, passive_tracer1, d_sub/d_big: 0.28 real, 0.975 with the transports held (frozen, consistent) and
+# 0.975 with the old barotropic removal (the gyre is barotropic, so the two are the same here); the bound is 0.5.
+TRANSPORT_K, TRANSPORT_COURANT, TRANSPORT_PUMP, TRANSPORT_RATIO = 4, 0.4, 0.2, 0.5
 
 
 def test_substeps_follow_aks_in_time(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
@@ -2068,18 +2068,24 @@ def test_substeps_follow_aks_in_time(offline_conf, input_dir, tracer_inputs, phy
 
 
 def test_substeps_follow_the_transports_in_time(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
-    """Everything steady but a gyre whose amplitude grows linearly from 0 to a column Courant number of TRANSPORT_COURANT
-    (at DT) at the last record, with a divergent part (TRANSPORT_PUMP of its size, so the carried surface moves too): in a
-    box over the whole interior the sub-steps at TRANSPORT_K*DT stay at most ``TRANSPORT_RATIO`` of the plain run's error
-    against the plain run at DT, for the tracer with structure and for the uniform one. The uniform tracer is the sharp
-    one: with the transport offset left out of the sub-steps (the thickness still moving) its error is five times as
-    large, above the plain run's. This setup does not catch the old removal of the barotropic part of the offset."""
-    phys = _fast_physics(physics, input_dir, tmp_path, TRANSPORT_COURANT, ramp=True, pump=TRANSPORT_PUMP)
+    """The transports follow the sub-steps. Everything steady but a gyre whose amplitude is a triangle wave in time (-A, +A,
+    -A, ... at the physics records, 120 s apart = TRANSPORT_K*DT, so it is linear within each big step and a plain run at DT
+    sees it exactly), with a divergent part (TRANSPORT_PUMP of its size) so the carried surface moves. The peak column
+    Courant number is TRANSPORT_COURANT at DT. In a box over the whole interior the sub-steps at TRANSPORT_K*DT stay at most
+    ``TRANSPORT_RATIO`` of the plain run's error against the plain run at DT on passive_tracer1: transports held at the
+    step's value (zero for a full reversal) or the old removal of the barotropic offset give 0.975. passive_tracer2 (uniform
+    but, with the divergent part, not uniform in a plain run either) must be no worse than the plain run at K*DT."""
+    n = xr.open_dataset(physics, decode_cf=False).sizes["time"]
+    phys = _fast_physics(physics, input_dir, tmp_path, TRANSPORT_COURANT, weights=[(-1) ** (r + 1) for r in range(n)],
+                         pump=TRANSPORT_PUMP)
     errors = _substep_errors(offline_conf, input_dir, tracer_inputs, phys, tmp_path, TRANSPORT_K)
-    for t, (d_sub, d_big) in errors.items():
-        print(f"transports in time {t}: d_sub = {d_sub:.4e}, d_big = {d_big:.4e}, ratio = {d_sub / max(d_big, 1e-300):.3f}")
-    for t, (d_sub, d_big) in errors.items():
-        assert d_big > 0 and d_sub <= TRANSPORT_RATIO[t] * d_big, (t, d_sub, d_big)
+    for t in TRACERS:
+        d_sub, d_big = errors[t]
+        print(f"transports in time {t}: d_sub = {d_sub:.4e}, d_big = {d_big:.4e}, ratio = {d_sub / d_big:.3f}")
+    d_sub, d_big = errors["passive_tracer1"]
+    assert d_big > 0 and d_sub <= TRANSPORT_RATIO * d_big, (d_sub, d_big)
+    d_sub, d_big = errors["passive_tracer2"]
+    assert d_sub <= d_big, (d_sub, d_big)
 
 
 @pytest.mark.parametrize("case", ["no_offline", "hsimt", "upscale", "n1", "n17", "box", "courant"])
