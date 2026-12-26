@@ -5,7 +5,7 @@ module pre_step3d_mod
   implicit none
   private
 
-  public :: pre_step3d
+  public :: pre_step3d, pre_step3d_box
 contains
   ! Note that arrays A2d(1,1:4) in
   subroutine pre_step3d (tile)  ! the call just below are repeated
@@ -21,6 +21,19 @@ contains
     &A2d(1,1),A2d(1,2),A2d(1,3),A2d(1,4),&
     &A2d(1,5),A2d(1,6), A3d(1,5))
   end subroutine pre_step3d
+
+  subroutine pre_step3d_box (istr,iend,jstr,jend)
+    ! pre_step3d on the box istr..iend, jstr..jend of this rank's interior, with pre_step3d's scratch arrays:
+    ! the offline sub-steps (offline_substep_mod), whose box keeps the edge tests, which test the rank, off
+    ! its zone, and which exchange the halos themselves.
+    use private_scratch, only: a3d, a2d
+    implicit none
+    integer(kind=4), intent(in) :: istr,iend,jstr,jend
+    call pre_step3d_tile (istr,iend,jstr,jend,   A3d(1,1),A3d(1,2),&
+    &A3d(1,3),A3d(1,4), A2d(1,1),A2d(1,2),A2d(1,3),A2d(1,4),&
+    &A2d(1,1),A2d(1,2),A2d(1,3),A2d(1,4),&
+    &A2d(1,5),A2d(1,6), A3d(1,5))
+  end subroutine pre_step3d_box
 
   subroutine pre_step3d_tile (istr,iend,jstr,jend, ru,rv, Hz_bak,&
   &Hz_fwd,   WC,FC,CF,DC,&
@@ -42,6 +55,7 @@ contains
     use surf_flux, only: sustr, svstr
     use tracers, only: iTandS, itrc_step, n_step, itrc_fac, t, exchange_tracers
     use offline_settings_mod, only: offline_on
+    use offline_substep_mod, only: in_inner_pass
     use advection, only: t_vadv_pre, t_vadv_cor, t_vadv_reset_cache
     use coupling, only: r_d
     use roms_mpi, only: exchange_xxx
@@ -570,7 +584,8 @@ contains
     do ii=1,n_step
       call t3dbc_tile (istr,iend,jstr,jend, itrc_step(ii), wrk1)
     enddo
-    call exchange_tracers(nnew)   ! four tracers per MPI exchange
+    ! four tracers per MPI exchange; the offline sub-steps exchange only their zone
+    if (.not. in_inner_pass()) call exchange_tracers(nnew)
 
     if (nhmg_on) then
 !======================================================================

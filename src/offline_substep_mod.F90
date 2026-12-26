@@ -1,34 +1,50 @@
 module offline_substep_mod
 
-  ! Local sub-steps of the offline tracer step (OFFLINE_SETTINGS offline_substeps), a
-  ! correctness prototype.
+  ! Local sub-steps of the offline tracer step (OFFLINE_SETTINGS offline_substeps).
   !
   ! In a zone of fast columns the tracers advance N times with dt/N while the cells outside
   ! the zone hold; the faces between the zone and the outside carry the flux summed over the
-  ! sub-steps, which the ordinary step then applies to the outside cells. The inner pass
-  ! reruns the ordinary predictor (pre_step3d) and corrector (step3d_t) over the whole tile
-  ! N times and keeps only the zone: it is not a speed-up. The transports (FlxU, FlxV, total W)
-  ! are the corrector's and stay fixed; the layer thickness moves linearly from Hz(n) to
-  ! Hz(n+1), so each sub-step is 1/N of the step's own volume budget and a uniform tracer
-  ! stays uniform.
+  ! sub-steps, which the ordinary step then applies to the outside cells. The transports (FlxU,
+  ! FlxV, total W) are the corrector's and stay fixed; the layer thickness moves linearly from
+  ! Hz(n) to Hz(n+1), so each sub-step is 1/N of the step's own volume budget and a uniform
+  ! tracer stays uniform.
+  !
+  ! The inner pass runs on each rank's box around the zone only: the ordinary predictor and
+  ! corrector (pre_step3d_box, step3d_t_box) over the box, the state saved, set and restored
+  ! over a region around it, and halo exchanges only between ranks whose shared edge the zone
+  ! crosses. A rank without zone cells does no sub-step work. Per zone step every rank still
+  ! makes the two omega calls of the dt/N split (omega exchanges We, Wi) and copies We, Wi.
   !
   ! Per step, from roms_step_offline (offline_step_mod), after the corrector's omega:
-  !   substep_zone         the zone, its edge faces and N, once; every hook reads them
+  !   substep_zone         the zone, its edge faces, N and this rank's box and region, once
   !   substep_inner        N sub-steps; the step's own state is saved before and restored after
   !   (the ordinary step3d_t, which calls offline_sub_edge_flux on the edge faces)
   !   substep_outer_finish the zone cells take the end value of the sub-steps
   ! offline_sub_edge_flux is called by step3d_t after its horizontal fluxes are final and
-  ! before the offline budget. This module does not use step3d_t (which uses it): the two
-  ! stages are passed to substep_inner as arguments.
+  ! before the offline budget. This module does not use pre_step3d_mod or step3d_t_mod (which
+  ! use it): the two stages are passed to substep_inner as arguments.
+  !
+  ! The box and the region, per rank (substep_regions):
+  !   B (the box)  the bounding box of the interior cells that are in the zone or next to a zone
+  !                cell (4 neighbours, halo cells included). The box calls compute B only.
+  !   R (region)   the bounding box of B and of the zone cells of the whole array (halo
+  !                included), grown by 2 cells and cut to the array. Everything the inner pass
+  !                writes is in R: the box calls' cells and their stencil, the holds, the copies,
+  !                the exchanged zone cells. R is saved before the sub-steps and restored after.
+  ! The edge tests (WESTERN_EDGE, ...) test the rank, not the box: in a box call on a rank at the
+  ! domain edge, with a box that does not reach the edge, they act on the box's outer cells and
+  ! faces (the u3 slope at the box face, the open-boundary upwind term, t3dbc's writes one cell
+  ! out, the Hz_bak range). B's one-cell margin keeps those cells and faces out of the zone and
+  ! off the edge faces: a zone cell on B's rim would make its outer neighbour part of B.
   !
   ! Constants: a column is fast above Courant number 0.9; the zone is the fast columns grown
   ! by 2 cells (8-neighbour, twice); N = ceil(cmax/0.8), at least 2 and at most
   ! offline_substep_nmax (offline_settings_mod).
   !
-  ! The edge-face list assumes one tile per rank (NSUB_X = NSUB_E = 1, as the build sets them).
-  ! hz_n is allocated at the first step; the saved tracer slots (tsv, tend), hz_np1 and the W copies
-  ! at the first step with a zone, and all are kept (tsv and tend again when the number of stepped tracers changes): three
-  ! slots plus one of every stepped tracer, and eight 3-D work arrays (hz_n, hz_np1, six of We, Wi), per rank.
+  ! The edge-face list and the box assume one tile per rank (NSUB_X = NSUB_E = 1, as the build
+  ! sets them). Storage: hz_n (full, from the first step on), we_s, wi_s (full, from the first
+  ! zone step on), and over R only: the stepped tracers' three slots and their end values,
+  ! hz_np1 and four W splits, reallocated when R or the number of stepped tracers changes.
 
 #include "set_global_definitions.h"
 
@@ -44,6 +60,10 @@ module offline_substep_mod
   real(kind=8),    parameter :: c_fast = 0.9_8     ! a column is fast above this Courant number
   real(kind=8),    parameter :: c_sub  = 0.8_8     ! the Courant number a sub-step aims at
   integer(kind=4), parameter :: ngrow  = 2         ! the zone is grown by this many cells
+  ! the vector width (in reals) the box's columns are aligned to (substep_regions): 2 makes the box's zone
+  ! cells bit-identical to a whole-tile call where the compiler vectorizes in pairs (gfortran on arm64, or
+  ! on x86 without -march); with wider vectors (x86-64-v3, the x86 default) they differ by roundoff
+  integer(kind=4), parameter :: simd_w = 2
 
   ! what offline_sub_edge_flux does: nothing (no zone this step), accumulate (inner pass) or apply (outer pass)
   integer(kind=4), parameter :: PH_NONE = 0, PH_INNER = 1, PH_OUTER = 2
@@ -62,10 +82,26 @@ module offline_substep_mod
   integer(kind=4), allocatable :: eu_i(:), eu_j(:), ev_i(:), ev_j(:)
   real(kind=8),    allocatable :: esum_u(:,:,:), esum_v(:,:,:)
 
-  ! thickness at n (saved by the driver) and n+1, the step's own We, Wi, the two splits for dt/N
-  real(kind=8), allocatable :: hz_n(:,:,:), hz_np1(:,:,:)
-  real(kind=8), allocatable :: we_s(:,:,:), wi_s(:,:,:), we_p(:,:,:), wi_p(:,:,:), we_c(:,:,:), wi_c(:,:,:)
-  ! the three tracer slots of the stepped tracers at entry, and the zone's value at the end of the sub-steps
+  ! this rank's box B and region R (see the header); rank_zone: a zone cell in the array, rank_box: B not empty
+  logical         :: rank_zone = .false., rank_box = .false.
+  integer(kind=4) :: bi0, bi1, bj0, bj1, ri0, ri1, rj0, rj1
+
+  ! the zone exchanges: per side (1 west, 2 east, 3 south, 4 north) whether this rank sends or receives,
+  ! and the rectangles sent (from its interior strip, and with the halo columns for south and north) and
+  ! received (into its halo strip): the strip cut to the span of its zone cells
+  integer(kind=4), parameter :: XW = 1, XE = 2, XS = 3, XN = 4
+  logical         :: xsend(4) = .false., xrecv(4) = .false.
+  integer(kind=4) :: rs(4,4), rr(4,4)          ! (i0, i1, j0, j1) of the rectangle, per side
+  type buffer_t
+    real(kind=8), allocatable :: a(:)
+  end type buffer_t
+  type(buffer_t) :: sbuf(4), rbuf(4)
+
+  ! thickness at n (saved by the driver, full), the step's own We, Wi (full); over R: Hz(n+1) and the two
+  ! splits for dt/N
+  real(kind=8), allocatable :: hz_n(:,:,:), we_s(:,:,:), wi_s(:,:,:)
+  real(kind=8), allocatable :: hz_np1(:,:,:), we_p(:,:,:), wi_p(:,:,:), we_c(:,:,:), wi_c(:,:,:)
+  ! over R: the three tracer slots of the stepped tracers at entry, and the zone's value at the end of the sub-steps
   real(kind=8), allocatable :: tsv(:,:,:,:,:), tend(:,:,:,:)
 
   ! run-scoped scalars of the step, swapped for the inner pass
@@ -73,11 +109,11 @@ module offline_substep_mod
   integer(kind=4) :: fws_s, nrhs_s, nnew_s
 
   abstract interface
-    subroutine pre_stage_i(tile)
-      integer(kind=4) tile
+    subroutine pre_stage_i(istr, iend, jstr, jend)
+      integer(kind=4), intent(in) :: istr, iend, jstr, jend
     end subroutine pre_stage_i
-    subroutine cor_stage_i(tile, tstep)
-      integer(kind=4) tile
+    subroutine cor_stage_i(istr, iend, jstr, jend, tstep)
+      integer(kind=4), intent(in) :: istr, iend, jstr, jend
       integer(kind=4), intent(in) :: tstep
     end subroutine cor_stage_i
   end interface
@@ -88,7 +124,8 @@ contains
 
   !----------------------------------------------------------------------
   logical function in_inner_pass()  ![
-    ! The sub-steps are running: the budget accumulation of the ordinary step is off (offline_diag_mod)
+    ! The sub-steps are running: the budget accumulation of the ordinary step is off (offline_diag_mod), and
+    ! pre_step3d and step3d_t leave the halo exchange to substep_inner
     in_inner_pass = (phase == PH_INNER)
   end function in_inner_pass  !]
 
@@ -233,6 +270,7 @@ contains
     if (allocated(esum_v)) deallocate(esum_v)
     allocate( esum_u(nz,nt,max(neu,1)), esum_v(nz,nt,max(nev,1)) )
     esum_u = 0._8 ; esum_v = 0._8
+    call substep_regions
   end subroutine substep_zone  !]
 
   !----------------------------------------------------------------------
@@ -306,40 +344,215 @@ contains
     enddo
   end subroutine build_edge_faces  !]
 
+
+  !----------------------------------------------------------------------
+  subroutine substep_regions  ![
+    ! This rank's box B, region R and zone exchanges (see the header), from the exchanged zone (corners included).
+    ! A side's sender and receiver decide from the same cells (the receiver's halo holds the sender's interior
+    ! strip), so each side agrees on whether a message goes and on its rectangle.
+    use roms_mpi, only: p_W, p_E, p_S, p_N
+    implicit none
+    integer(kind=4) :: i, j, zi0, zi1, zj0, zj1
+
+    rank_zone = .false. ; rank_box = .false.
+    zi0 = huge(1) ; zi1 = -huge(1) ; zj0 = huge(1) ; zj1 = -huge(1)
+    do j=-1,ny+2
+      do i=-1,nx+2
+        if (zone(i,j) > 0.5_8) then
+          rank_zone = .true.
+          zi0 = min(zi0,i) ; zi1 = max(zi1,i) ; zj0 = min(zj0,j) ; zj1 = max(zj1,j)
+        endif
+      enddo
+    enddo
+    xsend = .false. ; xrecv = .false.
+    if (.not. rank_zone) return
+
+    bi0 = huge(1) ; bi1 = -huge(1) ; bj0 = huge(1) ; bj1 = -huge(1)
+    do j=1,ny
+      do i=1,nx
+        if (zone(i,j) > 0.5_8 .or. zone(i-1,j) > 0.5_8 .or. zone(i+1,j) > 0.5_8 .or.&
+        &   zone(i,j-1) > 0.5_8 .or. zone(i,j+1) > 0.5_8) then
+          rank_box = .true.
+          bi0 = min(bi0,i) ; bi1 = max(bi1,i) ; bj0 = min(bj0,j) ; bj1 = max(bj1,j)
+        endif
+      enddo
+    enddo
+    ! The compiler vectorizes the i loops from their first index, with a scalar remainder at the end, and a
+    ! vector and a scalar a*b+c may round differently. Widened to the tile's alignment and with simd_w - 1
+    ! cells to spare at each end, the box computes each zone cell as a whole-tile call does (in the same lane
+    ! or in the same remainder at the tile's own end).
+    if (rank_box) then
+      bi0 = max(1, bi0-(simd_w-2)) ; bi0 = bi0 - mod(bi0-1, simd_w)
+      bi1 = min(nx, bi1+(simd_w-2)) ; bi1 = bi1 + mod(nx-bi1, simd_w)
+    endif
+    ri0 = zi0 ; ri1 = zi1 ; rj0 = zj0 ; rj1 = zj1
+    if (rank_box) then
+      ri0 = min(ri0,bi0) ; ri1 = max(ri1,bi1) ; rj0 = min(rj0,bj0) ; rj1 = max(rj1,bj1)
+    endif
+    ri0 = max(ri0-2,-1) ; ri1 = min(ri1+2,nx+2) ; rj0 = max(rj0-2,-1) ; rj1 = min(rj1+2,ny+2)
+
+    ! first stage, west and east: rows 1..ny; second stage, south and north: columns -1..nx+2 (the halo
+    ! columns the first stage filled), which fills the corners
+    if (p_W >= 0) then
+      call strip(.true.,  1,    2,    1,    ny,   rs(:,XW), xsend(XW))
+      call strip(.true., -1,    0,    1,    ny,   rr(:,XW), xrecv(XW))
+    endif
+    if (p_E >= 0) then
+      call strip(.true.,  nx-1, nx,   1,    ny,   rs(:,XE), xsend(XE))
+      call strip(.true.,  nx+1, nx+2, 1,    ny,   rr(:,XE), xrecv(XE))
+    endif
+    if (p_S >= 0) then
+      call strip(.false., -1,   nx+2, 1,    2,    rs(:,XS), xsend(XS))
+      call strip(.false., -1,   nx+2, -1,   0,    rr(:,XS), xrecv(XS))
+    endif
+    if (p_N >= 0) then
+      call strip(.false., -1,   nx+2, ny-1, ny,   rs(:,XN), xsend(XN))
+      call strip(.false., -1,   nx+2, ny+1, ny+2, rr(:,XN), xrecv(XN))
+    endif
+  contains
+    subroutine strip(along_j, i0, i1, j0, j1, rect, found)
+      ! the zone cells of (i0:i1, j0:j1): found, and the rectangle cut to their span along j (along_j) or i
+      integer(kind=4), intent(in)  :: i0, i1, j0, j1
+      logical,         intent(in)  :: along_j
+      integer(kind=4), intent(out) :: rect(4)
+      logical,         intent(out) :: found
+      integer(kind=4) :: ii, jj, lo, hi
+
+      lo = huge(1) ; hi = -huge(1)
+      do jj=j0,j1
+        do ii=i0,i1
+          if (zone(ii,jj) > 0.5_8) then
+            if (along_j) then
+              lo = min(lo,jj) ; hi = max(hi,jj)
+            else
+              lo = min(lo,ii) ; hi = max(hi,ii)
+            endif
+          endif
+        enddo
+      enddo
+      found = (lo <= hi)
+      if (along_j) then
+        rect = (/ i0, i1, lo, hi /)
+      else
+        rect = (/ lo, hi, j0, j1 /)
+      endif
+    end subroutine strip
+  end subroutine substep_regions  !]
+
+  !----------------------------------------------------------------------
+  subroutine zone_exchange(slot)  ![
+    ! The halo values of the zone cells, tracer slot `slot` of the stepped tracers, from the ranks that compute
+    ! them: west and east first, then south and north (corners). Only the zone cells of a received rectangle
+    ! are written. Point-to-point between the ranks whose shared edge the zone crosses; a rank without a
+    ! message waits for nothing here.
+    use mpi_f08, only: MPI_Request, MPI_Irecv, MPI_Isend, MPI_Waitall, MPI_STATUSES_IGNORE, MPI_DOUBLE_PRECISION
+    use roms_mpi, only: p_W, p_E, p_S, p_N
+    use tracers, only: t, itrc_step, n_step
+    implicit none
+    integer(kind=4), intent(in) :: slot
+    integer(kind=4), parameter  :: tag0 = 9300
+    ! the tag of a message is its direction of travel: to the west 1, east 2, south 3, north 4
+    integer(kind=4), parameter  :: tag_send(4) = (/ 1, 2, 3, 4 /), tag_recv(4) = (/ 2, 1, 4, 3 /)
+    type(MPI_Request) :: req(4)
+    integer(kind=4) :: stage, side, s0, nreq, nbr(4), ierr, n, ii, itrc, k, i, j
+
+    nbr = (/ p_W, p_E, p_S, p_N /)
+    do stage=1,2
+      s0 = 2*stage - 2          ! sides s0+1, s0+2
+      nreq = 0
+      do side=s0+1,s0+2
+        if (.not. xrecv(side)) cycle
+        n = (rr(2,side)-rr(1,side)+1)*(rr(4,side)-rr(3,side)+1)*nz*n_step
+        call size_buffer(rbuf(side), n)
+        nreq = nreq + 1
+        call MPI_Irecv(rbuf(side)%a, n, MPI_DOUBLE_PRECISION, nbr(side), tag0+tag_recv(side), ocean_grid_comm,&
+        &              req(nreq), ierr)
+      enddo
+      do side=s0+1,s0+2
+        if (.not. xsend(side)) cycle
+        n = (rs(2,side)-rs(1,side)+1)*(rs(4,side)-rs(3,side)+1)*nz*n_step
+        call size_buffer(sbuf(side), n)
+        n = 0
+        do ii=1,n_step
+          itrc = itrc_step(ii)
+          do k=1,nz
+            do j=rs(3,side),rs(4,side)
+              do i=rs(1,side),rs(2,side)
+                n = n + 1
+                sbuf(side)%a(n) = t(i,j,k,slot,itrc)
+              enddo
+            enddo
+          enddo
+        enddo
+        nreq = nreq + 1
+        call MPI_Isend(sbuf(side)%a, n, MPI_DOUBLE_PRECISION, nbr(side), tag0+tag_send(side), ocean_grid_comm,&
+        &              req(nreq), ierr)
+      enddo
+      if (nreq > 0) call MPI_Waitall(nreq, req(1:nreq), MPI_STATUSES_IGNORE, ierr)
+      do side=s0+1,s0+2
+        if (.not. xrecv(side)) cycle
+        n = 0
+        do ii=1,n_step
+          itrc = itrc_step(ii)
+          do k=1,nz
+            do j=rr(3,side),rr(4,side)
+              do i=rr(1,side),rr(2,side)
+                n = n + 1
+                if (zone(i,j) > 0.5_8) t(i,j,k,slot,itrc) = rbuf(side)%a(n)
+              enddo
+            enddo
+          enddo
+        enddo
+      enddo
+    enddo
+  contains
+    subroutine size_buffer(b, n)
+      type(buffer_t), intent(inout) :: b
+      integer(kind=4), intent(in)   :: n
+      if (allocated(b%a)) then
+        if (size(b%a) < n) deallocate(b%a)
+      endif
+      if (.not. allocated(b%a)) allocate( b%a(max(n,1)) )
+    end subroutine size_buffer
+  end subroutine zone_exchange  !]
+
   !----------------------------------------------------------------------
   subroutine save_state  ![
-    ! The run-scoped state the inner pass swaps: dt, forw_start, nrhs, nnew, Hz, We, Wi and the
-    ! tracer slots. restore_state puts it back.
+    ! The run-scoped state the inner pass swaps: dt, forw_start, nrhs, nnew, We and Wi (every rank: the two
+    ! omega calls change them over the whole tile), and over R Hz and the tracer slots. restore_state puts it
+    ! back.
     use ocean_vars, only: hz, we, wi
     use scalars, only: dt, forw_start, nrhs, nnew
     use tracers, only: t, itrc_step, n_step
     implicit none
-    integer(kind=4) :: ii, itrc
+    integer(kind=4) :: ii
 
     dt_s = dt ; fws_s = forw_start ; nrhs_s = nrhs ; nnew_s = nnew
-    if (.not. allocated(hz_np1)) then
-      allocate( hz_np1(GLOBAL_2D_ARRAY,nz) )
-      allocate( we_s(GLOBAL_2D_ARRAY,0:nz), wi_s(GLOBAL_2D_ARRAY,0:nz) )
-      allocate( we_p(GLOBAL_2D_ARRAY,0:nz), wi_p(GLOBAL_2D_ARRAY,0:nz) )
-      allocate( we_c(GLOBAL_2D_ARRAY,0:nz), wi_c(GLOBAL_2D_ARRAY,0:nz) )
-    endif
-    hz_np1(:,:,:) = hz(:,:,:)
+    if (.not. allocated(we_s)) allocate( we_s(GLOBAL_2D_ARRAY,0:nz), wi_s(GLOBAL_2D_ARRAY,0:nz) )
     we_s(:,:,:) = we(:,:,:) ; wi_s(:,:,:) = wi(:,:,:)
-    ! n_step grows when update_skipped_tracers starts a tracer: size the saved slots to it
+    if (.not. rank_zone) return
+
+    ! sized to R and to n_step, which grows when update_skipped_tracers starts a tracer
     if (allocated(tsv)) then
-      if (size(tsv,5) /= n_step) deallocate( tsv, tend )
+      if (any(lbound(tsv) /= (/ ri0, rj0, 1, 1, 1 /)) .or. any(ubound(tsv) /= (/ ri1, rj1, nz, 3, n_step /)))&
+      &  deallocate( tsv, tend, hz_np1, we_p, wi_p, we_c, wi_c )
     endif
-    if (.not. allocated(tsv)) allocate( tsv(GLOBAL_2D_ARRAY,nz,3,n_step), tend(GLOBAL_2D_ARRAY,nz,n_step) )
+    if (.not. allocated(tsv)) then
+      allocate( tsv(ri0:ri1,rj0:rj1,nz,3,n_step), tend(ri0:ri1,rj0:rj1,nz,n_step), hz_np1(ri0:ri1,rj0:rj1,nz) )
+      allocate( we_p(ri0:ri1,rj0:rj1,0:nz), wi_p(ri0:ri1,rj0:rj1,0:nz) )
+      allocate( we_c(ri0:ri1,rj0:rj1,0:nz), wi_c(ri0:ri1,rj0:rj1,0:nz) )
+    endif
+    hz_np1(:,:,:) = hz(ri0:ri1,rj0:rj1,:)
     do ii=1,n_step
-      itrc = itrc_step(ii)
-      tsv(:,:,:,:,ii) = t(:,:,:,:,itrc)
+      tsv(:,:,:,:,ii) = t(ri0:ri1,rj0:rj1,:,:,itrc_step(ii))
     enddo
   end subroutine save_state  !]
 
   !----------------------------------------------------------------------
   subroutine restore_state  ![
-    ! Put back the state of save_state, and set the zone cells of slot 3 (the predictor's value at
-    ! n+1/2 that the ordinary corrector reads) to the mean of T(n) and the end value of the sub-steps.
+    ! Put back the state of save_state, and set the zone cells of slot 3 (the predictor's value at n+1/2 that
+    ! the ordinary corrector reads) to the mean of T(n) and the end value of the sub-steps. Outside R the inner
+    ! pass wrote nothing.
     use ocean_vars, only: hz, we, wi
     use scalars, only: dt, forw_start, nrhs, nnew, nstp
     use tracers, only: t, itrc_step, n_step
@@ -347,14 +560,15 @@ contains
     integer(kind=4) :: ii, itrc, k, i, j
 
     dt = dt_s ; forw_start = fws_s ; nrhs = nrhs_s ; nnew = nnew_s
-    hz(:,:,:) = hz_np1(:,:,:)
     we(:,:,:) = we_s(:,:,:) ; wi(:,:,:) = wi_s(:,:,:)
+    if (.not. rank_zone) return
+    hz(ri0:ri1,rj0:rj1,:) = hz_np1(:,:,:)
     do ii=1,n_step
       itrc = itrc_step(ii)
-      t(:,:,:,:,itrc) = tsv(:,:,:,:,ii)
+      t(ri0:ri1,rj0:rj1,:,:,itrc) = tsv(:,:,:,:,ii)
       do k=1,nz
-        do j=-1,ny+2
-          do i=-1,nx+2
+        do j=rj0,rj1
+          do i=ri0,ri1
             if (zone(i,j) > 0.5_8) t(i,j,k,3,itrc) = 0.5_8*( tsv(i,j,k,nstp,ii) + tend(i,j,k,ii) )
           enddo
         enddo
@@ -364,15 +578,16 @@ contains
 
   !----------------------------------------------------------------------
   subroutine substep_inner(pre_stage, cor_stage)  ![
-    ! N sub-steps of the zone with dt/N: each is a predictor in first-step form
-    ! on Hz_m, then a corrector on Hz_{m+1} with nrhs = 3, nnew = 3 - nstp. Outside the zone, slot nstp keeps
+    ! N sub-steps of the zone with dt/N: each is a predictor in first-step form on Hz_m, then a corrector on
+    ! Hz_{m+1} with nrhs = 3, nnew = 3 - nstp, both over this rank's box. Outside the zone, slot nstp keeps
     ! T(n), the predictor's input, and slot 3 holds the step's own n+1/2 value, which the corrector's edge
     ! faces read. The zone's new values become slot nstp for the next sub-step. The edge faces sum their
-    ! flux in offline_sub_edge_flux. A no-op when the step has no zone.
+    ! flux in offline_sub_edge_flux. A no-op when the step has no zone; on a rank without zone cells, only
+    ! the two omega calls.
     use ocean_vars, only: hz, we, wi
     use omega_mod, only: omega
-    use scalars, only: dt, iic, forw_start, nrhs, nnew, nstp, diff_on
-    use tracers, only: t, itrc_step, n_step, exchange_tracers
+    use scalars, only: dt, iic, forw_start, nrhs, nnew, nstp
+    use tracers, only: t, itrc_step, n_step
     implicit none
     procedure(pre_stage_i) :: pre_stage
     procedure(cor_stage_i) :: cor_stage
@@ -387,83 +602,90 @@ contains
     dt = dt_s/nsub ; forw_start = iic
     nrhs = nstp
     call omega
-    we_p(:,:,:) = we(:,:,:) ; wi_p(:,:,:) = wi(:,:,:)
+    if (rank_zone) then
+      we_p(:,:,:) = we(ri0:ri1,rj0:rj1,:) ; wi_p(:,:,:) = wi(ri0:ri1,rj0:rj1,:)
+    endif
     nrhs = 3
     call omega
-    we_c(:,:,:) = we(:,:,:) ; wi_c(:,:,:) = wi(:,:,:)
+    if (rank_zone) then
+      we_c(:,:,:) = we(ri0:ri1,rj0:rj1,:) ; wi_c(:,:,:) = wi(ri0:ri1,rj0:rj1,:)
+    endif
 
     phase = PH_INNER
-    do m=1,nsub
-      f0 = real(m-1,8)/real(nsub,8)
-      f1 = real(m,8)/real(nsub,8)
+    if (rank_zone) then
+      do m=1,nsub
+        f0 = real(m-1,8)/real(nsub,8)
+        f1 = real(m,8)/real(nsub,8)
 
-      ! predictor: Hz_m, the predictor's split; the cells outside the zone hold the step's own n+1/2 value
-      ! (the outer corrector reads that at the edge faces)
-      hz(:,:,:) = hz_n(:,:,:) + f0*( hz_np1(:,:,:) - hz_n(:,:,:) )
-      we(:,:,:) = we_p(:,:,:) ; wi(:,:,:) = wi_p(:,:,:)
-      nrhs = nstp ; nnew = 3
-      call pre_stage(0)
-      do ii=1,n_step
-        itrc = itrc_step(ii)
-        do k=1,nz
-          do j=-1,ny+2
-            do i=-1,nx+2
-              if (zone(i,j) < 0.5_8) t(i,j,k,3,itrc) = tsv(i,j,k,3,ii)
+        ! predictor: Hz_m, the predictor's split; the cells outside the zone hold the step's own n+1/2 value
+        ! (the outer corrector reads that at the edge faces)
+        hz(ri0:ri1,rj0:rj1,:) = hz_n(ri0:ri1,rj0:rj1,:) + f0*( hz_np1(:,:,:) - hz_n(ri0:ri1,rj0:rj1,:) )
+        we(ri0:ri1,rj0:rj1,:) = we_p(:,:,:) ; wi(ri0:ri1,rj0:rj1,:) = wi_p(:,:,:)
+        nrhs = nstp ; nnew = 3
+        if (rank_box) call pre_stage(bi0, bi1, bj0, bj1)
+        do ii=1,n_step
+          itrc = itrc_step(ii)
+          do k=1,nz
+            do j=rj0,rj1
+              do i=ri0,ri1
+                if (zone(i,j) < 0.5_8) t(i,j,k,3,itrc) = tsv(i,j,k,3,ii)
+              enddo
+            enddo
+          enddo
+        enddo
+        call zone_exchange(3)
+
+        ! corrector: Hz_{m+1}, the corrector's split
+        hz(ri0:ri1,rj0:rj1,:) = hz_n(ri0:ri1,rj0:rj1,:) + f1*( hz_np1(:,:,:) - hz_n(ri0:ri1,rj0:rj1,:) )
+        we(ri0:ri1,rj0:rj1,:) = we_c(:,:,:) ; wi(ri0:ri1,rj0:rj1,:) = wi_c(:,:,:)
+        nrhs = 3 ; nnew = 3-nstp
+        if (rank_box) call cor_stage(bi0, bi1, bj0, bj1, iic)
+        call zone_exchange(nnew)
+
+        ! the zone's new values become slot nstp; the cells outside keep T(n) there
+        do ii=1,n_step
+          itrc = itrc_step(ii)
+          do k=1,nz
+            do j=rj0,rj1
+              do i=ri0,ri1
+                if (zone(i,j) > 0.5_8) t(i,j,k,nstp,itrc) = t(i,j,k,nnew,itrc)
+              enddo
             enddo
           enddo
         enddo
       enddo
-
-      ! corrector: Hz_{m+1}, the corrector's split
-      hz(:,:,:) = hz_n(:,:,:) + f1*( hz_np1(:,:,:) - hz_n(:,:,:) )
-      we(:,:,:) = we_c(:,:,:) ; wi(:,:,:) = wi_c(:,:,:)
-      nrhs = 3 ; nnew = 3-nstp
-      call cor_stage(0, iic)
-      if (diff_on) call exchange_tracers(nnew)    ! step3d_t leaves the exchange to t3dmix then
-
-      ! the zone's new values become slot nstp; the cells outside keep T(n) there
       do ii=1,n_step
-        itrc = itrc_step(ii)
-        do k=1,nz
-          do j=-1,ny+2
-            do i=-1,nx+2
-              if (zone(i,j) > 0.5_8) t(i,j,k,nstp,itrc) = t(i,j,k,nnew,itrc)
-            enddo
-          enddo
-        enddo
+        tend(:,:,:,ii) = t(ri0:ri1,rj0:rj1,:,nstp,itrc_step(ii))
       enddo
-    enddo
+    endif
     phase = PH_OUTER
-
-    do ii=1,n_step
-      tend(:,:,:,ii) = t(:,:,:,nstp,itrc_step(ii))
-    enddo
     call restore_state
   end subroutine substep_inner  !]
 
   !----------------------------------------------------------------------
   subroutine substep_outer_finish  ![
     ! After the ordinary step3d_t: the zone cells take the end value of the sub-steps. No exchange follows: the
-    ! loop covers the halo cells too (zone is exchanged), tend holds in them the neighbour's end value (the
-    ! corrector of every sub-step exchanged t(nnew), by itself without diff_on, by the exchange in substep_inner
-    ! with it), and the cells outside the zone got their halos from step3d_t (without diff_on) or get them from
-    ! t3dmix (with it).
+    ! loop covers the halo zone cells too, tend holds in them the neighbour's end value (every sub-step's
+    ! corrector was followed by the zone exchange), and the cells outside the zone got their halos from
+    ! step3d_t (without diff_on) or get them from t3dmix (with it).
     use scalars, only: nnew
     use tracers, only: t, itrc_step, n_step
     implicit none
     integer(kind=4) :: ii, itrc, k, i, j
 
     if (phase == PH_NONE) return
-    do ii=1,n_step
-      itrc = itrc_step(ii)
-      do k=1,nz
-        do j=-1,ny+2
-          do i=-1,nx+2
-            if (zone(i,j) > 0.5_8) t(i,j,k,nnew,itrc) = tend(i,j,k,ii)
+    if (rank_zone) then
+      do ii=1,n_step
+        itrc = itrc_step(ii)
+        do k=1,nz
+          do j=rj0,rj1
+            do i=ri0,ri1
+              if (zone(i,j) > 0.5_8) t(i,j,k,nnew,itrc) = tend(i,j,k,ii)
+            enddo
           enddo
         enddo
       enddo
-    enddo
+    endif
     phase = PH_NONE
   end subroutine substep_outer_finish  !]
 

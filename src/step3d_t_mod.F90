@@ -6,7 +6,7 @@ module step3d_t_mod
   implicit none
   private
 
-  public :: step3d_t
+  public :: step3d_t, step3d_t_box
 contains
 ! The corrector's horizontal tracer advection is third-order upstream
 ! (UPSTREAM_TS in compute_horiz_tracer_fluxes.h), or, with adv_isoneutral
@@ -37,6 +37,24 @@ contains
     &)
   end subroutine step3d_t
 
+  subroutine step3d_t_box(istr,iend,jstr,jend,tstep)
+    ! step3d_t on the box istr..iend, jstr..jend of this rank's interior, with step3d_t's scratch arrays: the
+    ! offline sub-steps (offline_substep_mod), whose box keeps the edge tests, which test the rank, off its
+    ! zone, and which exchange the halos themselves.
+    use private_scratch, only: a2d, a3d
+    implicit none
+    integer(kind=4), intent(in) :: istr,iend,jstr,jend
+    integer(kind=4), intent(in) :: tstep
+    call step3d_t_iso_tile( istr,iend,jstr,jend,&
+    &A2d(1,1), A2d(1,2), A2d(1,3), A2d(1,4),&
+    &A2d(1,1), A2d(1,2), A2d(1,3)&
+    &, A2d(1,4), A2d(1,6), A2d(1,8), A2d(1,10)&
+    &, A3d(1,1)&
+    &, A3d(1,2)&
+    &,   tstep&
+    &)
+  end subroutine step3d_t_box
+
   subroutine step3d_t_iso_tile( istr,iend,jstr,jend, WC,FC,CF,DC&
   &,  FX,FE, wrk1&
   &, FSC,dTdz,dTdx,dTde&
@@ -56,7 +74,7 @@ contains
   use surf_flux, only: stflx, srflx
   use tracers, only: t, itands, itrc_step, n_step, itrc_fac, wrt_t_dia, exchange_tracers
   use offline_settings_mod, only: offline_on, offline_substeps
-  use offline_substep_mod, only: offline_sub_edge_flux
+  use offline_substep_mod, only: offline_sub_edge_flux, in_inner_pass
   use offline_diag_mod, only: offline_acc_bry_flux, bry_flux_on
   use advection, only: t_vadv_pre, t_vadv_cor, t_vadv_reset_cache
   use tracer_adv_mod, only: split_flux, fx3, fe3, scheme, SCHEME_DEFAULT, SCHEME_HSIMT,&
@@ -695,6 +713,7 @@ contains
         icdr = cdr_icdr(cidx)
         i = cdr_iloc(cidx)
         j = cdr_jloc(cidx)
+        if (i < istr .or. i > iend .or. j < jstr .or. j > jend) cycle   ! the release cells of this tile
         if (icdr==0) then
           print *, "LOST AT LOCATION",mynode,i,j,cidx,cdr_nprf
         end if
@@ -984,7 +1003,7 @@ end if
   ! With horizontal diffusion (diff_on), t3dmix runs next: it reads only the
   ! t(nrhs) halo, updates the t(nnew) interior and exchanges t(nnew) itself,
   ! so an exchange here would be overwritten unused.
-  if (.not. diff_on) call exchange_tracers(nnew)
+  if (.not. diff_on .and. .not. in_inner_pass()) call exchange_tracers(nnew)   ! the offline sub-steps exchange their zone
 end subroutine step3d_t_iso_tile
 
 end module step3d_t_mod

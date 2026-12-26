@@ -1115,8 +1115,9 @@ contains
     use offline_diag_mod, only: bflx
     use boundary, only: set_bry_all
     use omega_mod, only: omega
-    use pre_step3d_mod, only: pre_step3d
-    use step3d_t_mod, only: step3d_t
+    use pre_step3d_mod, only: pre_step3d, pre_step3d_box
+    use step3d_t_mod, only: step3d_t, step3d_t_box
+    use timers, only: reg_tic, reg_toc, rg_pre_step3d, rg_step3d_t, rg_t3dmix
     use river_frc, only: river_source, set_river_frc
     use tracers, only: set_surf_tracer_flx, iTandS, t
     use param, only: itemp
@@ -1253,7 +1254,9 @@ contains
     call omega                       ! We,Wi at n
 
     call finish_skip_check           ! decided before the predictor reads the stepped tracers
+    call reg_tic(rg_pre_step3d)
     call pre_step3d(0)               ! -> t(:,:,:,3,:) at n+1/2
+    call reg_toc(rg_pre_step3d)
 
     !=== corrector ======================================================
     ! tracer lateral boundary values for the corrector -- see the header note.
@@ -1329,14 +1332,18 @@ contains
     endif
 
     call finish_skip_check           ! decided before the corrector reads the stepped tracers
+    call reg_tic(rg_step3d_t)        ! the sub-steps included
     if (offline_substeps) then       ! the zone of fast columns takes N sub-steps first (offline_substep_mod)
       call substep_zone
-      call substep_inner( pre_step3d, step3d_t )
+      call substep_inner( pre_step3d_box, step3d_t_box )
     endif
     call step3d_t(0, tstep=iic)      ! -> t at n+1, incl. vertical diffusion
     if (offline_substeps) call substep_outer_finish   ! the zone cells take the sub-steps' end value
+    call reg_toc(rg_step3d_t)
 
+    call reg_tic(rg_t3dmix)
     if (diff_on) call t3dmix         ! horizontal diffusion, incl. the open-boundary sponge
+    call reg_toc(rg_t3dmix)
 
     ! CDR-LiTE edge export, as in roms_step: after t3dmix, so the boundary rates hold this
     ! step's advective flux (step3d_t) plus its horizontal mixing flux (t3dmix), and before
