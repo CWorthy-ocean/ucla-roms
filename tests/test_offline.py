@@ -1955,7 +1955,6 @@ def test_substeps_with_tracers_that_start_later(offline_conf, input_dir, skip_in
     assert np.abs(a["CDR_OAE_ALK1"].values[-1]).max() > 0
 
 
-
 def test_substeps_count_a_release_outside_their_box_once(offline_conf, input_dir, skip_inputs, physics, tmp_path):
     """A forced box on the release's rank (2x2) whose box and saved region leave the release cell out: the inner pass
     must not add the release there (it would not be restored), so every CDR tracer's budget closes at roundoff. Without
@@ -1970,6 +1969,7 @@ def test_substeps_count_a_release_outside_their_box_once(offline_conf, input_dir
         assert len(rel[name]) >= NTIMES, f"OFF-INV lines of {name} missing"
         assert max(abs(v) for v in rel[name]) <= TOL, f"OFF-INV rel of {name}: {max(map(abs, rel[name]))}"
     assert np.abs(_history(skip_dir)["CDR_OAE_ALK1"].values[-1]).max() > 0
+
 
 FAST_LEFT_OUT = re.compile(r"OFFLINE substeps: step (\d+) (\d+) fast columns left out \(open-boundary band or river\), max Courant ([0-9.]+)")
 

@@ -103,7 +103,8 @@ module offline_substep_mod
   real(kind=8), allocatable :: hz_np1(:,:,:), we_p(:,:,:), wi_p(:,:,:), we_c(:,:,:), wi_c(:,:,:)
   ! over R: the three tracer slots of the stepped tracers at entry, and the zone's value at the end of the sub-steps
   real(kind=8), allocatable :: tsv(:,:,:,:,:), tend(:,:,:,:)
-  ! the bounds the R-sized arrays are allocated with: they only grow (to the union of the regions so far)
+  ! the bounds the R-sized arrays are allocated with: they only grow (to the union of the regions so far); set when
+  ! the arrays are first allocated, and read only while they are
   integer(kind=4) :: ai0, ai1, aj0, aj1
 
   ! run-scoped scalars of the step, swapped for the inner pass
