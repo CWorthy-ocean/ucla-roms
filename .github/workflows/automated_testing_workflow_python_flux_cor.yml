@@ -1,0 +1,26 @@
+name: Pytest on flux_cor changes
+on:
+  push:
+    paths:
+      - "Tools-Roms/flux_cor/**"
+  pull_request:
+    paths:
+      - "Tools-Roms/flux_cor/**"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Install Python dependencies
+      run: pip install pytest numpy scipy netCDF4 dask
+
+    - name: Run Tests
+      run: pytest Tools-Roms/flux_cor/tests -q -p no:cacheprovider
