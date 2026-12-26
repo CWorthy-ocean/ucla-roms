@@ -1131,6 +1131,7 @@ contains
     integer(kind=4) :: k, nstep
     logical :: first, do_log, reuse, carried
     real(kind=8), allocatable :: flxu_c(:,:,:), flxv_c(:,:,:)   ! the corrector's FlxU, FlxV, set aside for F(n+1)
+    real(kind=8), allocatable :: du_x(:,:), dv_x(:,:)           ! the barotropic flux of n+1 with the flux correction
 
     time  = start_time + dt*float(iic-ntstart)
     tdays = time*sec2day
@@ -1340,13 +1341,20 @@ contains
     if (offline_substeps) then       ! the zone of fast columns takes N sub-steps first (offline_substep_mod)
       call substep_zone
       if (substep_active() .and. .not. offline_read_step_fields) then
-        ! the transports at n+1 for the sub-steps: offline_flx on u(n+1) and Hz(n+1), the barotropic flux
-        ! du_p, dv_p of n+1 (set by offline_bar_flux; nothing changes it before this point, and
-        ! substep_set_flx_np1 removes the column sum anyway); FlxU, FlxV go back to the corrector's
+        ! the transports at n+1 for the sub-steps: offline_flx on u(n+1) and Hz(n+1), with the barotropic
+        ! flux du_p, dv_p of n+1 (offline_bar_flux; nothing changes it before this point) plus this step's
+        ! flux correction, which the transports at n and n+1/2 carry too; FlxU, FlxV go back to the corrector's
         allocate( flxu_c(GLOBAL_2D_ARRAY,nz), flxv_c(GLOBAL_2D_ARRAY,nz) )
         flxu_c(:,:,:) = FlxU(:,:,:) ; flxv_c(:,:,:) = FlxV(:,:,:)
         nrhs = knp1
-        call offline_flx( 0, du_p, dv_p )
+        if (offline_flux_cor) then
+          allocate( du_x(GLOBAL_2D_ARRAY), dv_x(GLOBAL_2D_ARRAY) )
+          du_x(:,:) = du_p(:,:) + du_cor(:,:) ; dv_x(:,:) = dv_p(:,:) + dv_cor(:,:)
+          call offline_flx( 0, du_x, dv_x )
+          deallocate( du_x, dv_x )
+        else
+          call offline_flx( 0, du_p, dv_p )
+        endif
         call substep_set_flx_np1
         FlxU(:,:,:) = flxu_c(:,:,:) ; FlxV(:,:,:) = flxv_c(:,:,:)
         nrhs = 3

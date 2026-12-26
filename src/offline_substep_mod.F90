@@ -6,14 +6,18 @@ module offline_substep_mod
   ! the zone hold; the faces between the zone and the outside carry the flux summed over the
   ! sub-steps, which the ordinary step then applies to the outside cells.
   !
-  ! Physics in time. The layer thickness moves linearly from Hz(n) to Hz(n+1). Unless
-  ! offline_read_step_fields is on, the transports and the vertical diffusivity move too:
+  ! Physics in time. Unless offline_read_step_fields is on, the transports, the layer thickness and the
+  ! vertical diffusivity move across the sub-steps, as a plain dt/N run sees them:
   !   FlxU, FlxV  the corrector's F_c plus an offset linear in time, (t - 1/2)*d, where t in 0..1 is the
   !               time in the step (sub-step m: predictor t = (m-1)/N, corrector t = (m-1/2)/N) and d
-  !               is F(n+1) - F(n) with its column sum removed (substep_set_flx_np1; F(n) is kept by
-  !               substep_save_flx_n, F(n+1) is offline_flx on Hz(n+1) and u(n+1)). The offset has no
-  !               column sum, so every sub-step keeps the step's barotropic transport, Hz stays linear
-  !               in time and a uniform tracer stays uniform.
+  !               is F(n+1) - F(n) (substep_set_flx_np1; F(n) is kept by substep_save_flx_n, F(n+1) is
+  !               offline_flx on Hz(n+1), u(n+1) and the barotropic flux of n+1). The corrector offsets
+  !               average to zero over the sub-steps, so the edge faces pass on the step's transport.
+  !   Hz          linear from Hz(n) to Hz(n+1), plus, in the zone, the surface the changing barotropic
+  !               transport adds: the column depth gains q t (1 - t), q = dt pm pn div(sum_k d) / 2,
+  !               spread over the layers in proportion to their thickness (as the s-coordinate does).
+  !               Each corrector stage's thickness change then equals its transport divergence, so a
+  !               uniform tracer stays uniform; the term is zero at both ends of the step.
   !   Akt (AKs)   linear from AKs at n (kept by substep_save_ak_n) to AKs at n+1, taken at the end
   !               of the sub-step, as a plain dt/N run uses AKs at the end of each of its steps.
   !   We, Wi      recomputed at each stage of each sub-step (omega_box, on the box) from that stage's
@@ -60,7 +64,7 @@ module offline_substep_mod
   ! sets them). Storage: full arrays hz_n, ak_n, flx_n_u, flx_n_v (from the first step on; the last
   ! three only when the physics varies), and over R only: the stepped tracers' three slots and their end
   ! values, hz_np1, the step's We, Wi, FlxU, FlxV and AKs (saved and restored), and the transport change
-  ! du_sub, dv_sub, grown when R leaves their bounds or the number of stepped tracers changes.
+  ! du_sub, dv_sub with qbt, grown when R leaves their bounds or the number of stepped tracers changes.
 
 #include "set_global_definitions.h"
 
@@ -117,9 +121,9 @@ module offline_substep_mod
   ! saved by the driver, full: thickness at n, AKs at n, the transports at n
   real(kind=8), allocatable :: hz_n(:,:,:), ak_n(:,:,:), flx_n_u(:,:,:), flx_n_v(:,:,:)
   ! over R: Hz(n+1); the step's own We, Wi, FlxU, FlxV (the corrector's) and AKs at n+1; the transport change
-  ! over the step with its column sum removed (du_sub, dv_sub)
+  ! over the step (du_sub, dv_sub) and, at zone cells, the depth term q of its barotropic part (qbt)
   real(kind=8), allocatable :: hz_np1(:,:,:), we_s(:,:,:), wi_s(:,:,:), fu_c(:,:,:), fv_c(:,:,:), ak_np1(:,:,:)
-  real(kind=8), allocatable :: du_sub(:,:,:), dv_sub(:,:,:)
+  real(kind=8), allocatable :: du_sub(:,:,:), dv_sub(:,:,:), qbt(:,:)
   logical :: flx_vary = .false.     ! this step's du_sub, dv_sub are set (substep_set_flx_np1 ran)
   ! over R: the three tracer slots of the stepped tracers at entry, and the zone's value at the end of the sub-steps
   real(kind=8), allocatable :: tsv(:,:,:,:,:), tend(:,:,:,:)
@@ -198,38 +202,26 @@ contains
   !----------------------------------------------------------------------
   subroutine substep_set_flx_np1  ![
     ! The driver has put F(n+1), the transports on Hz(n+1), in FlxU, FlxV (on a zone step, and not with
-    ! offline_read_step_fields). Store over R the change since n with its column sum removed, per face:
-    ! d(k) = F(n+1,k) - F(n,k); the face's sum s of d is taken out in proportion to the layer thickness
-    ! of Hz(n+1), so the offset adds no barotropic transport.
-    use ocean_vars, only: hz, flxu, flxv
+    ! offline_read_step_fields). Store over R the change since n, d = F(n+1) - F(n) per face and level,
+    ! and at each zone cell q = dt pm pn div(sum_k d) / 2, the depth the changing barotropic transport adds
+    ! at mid-step (see the header). River faces have d of no meaning (F(n+1) lacks the river data) but
+    ! border no zone cell (mark_river_cells keeps their cells out of the zone).
+    use scalars, only: dt
+    use grid, only: pm, pn
+    use ocean_vars, only: flxu, flxv
     implicit none
-    integer(kind=4) :: i, j, k
-    real(kind=8)    :: s, hs, dfu(nz), hf(nz)
+    integer(kind=4) :: i, j
 
     flx_vary = .true.
     if (phase == PH_NONE .or. .not. rank_zone) return
     call size_region_arrays
-    du_sub(ri0:ri1,rj0:rj1,:) = 0._8 ; dv_sub(ri0:ri1,rj0:rj1,:) = 0._8
-    do j=rj0,rj1
-      do i=ri0+1,ri1
-        s = 0._8 ; hs = 0._8
-        do k=1,nz
-          dfu(k) = flxu(i,j,k) - flx_n_u(i,j,k)
-          hf(k)  = 0.5_8*( hz(i-1,j,k) + hz(i,j,k) )
-          s = s + dfu(k) ; hs = hs + hf(k)
-        enddo
-        if (hs > 0._8) du_sub(i,j,:) = dfu(:) - s*hf(:)/hs
-      enddo
-    enddo
-    do j=rj0+1,rj1
-      do i=ri0,ri1
-        s = 0._8 ; hs = 0._8
-        do k=1,nz
-          dfu(k) = flxv(i,j,k) - flx_n_v(i,j,k)
-          hf(k)  = 0.5_8*( hz(i,j-1,k) + hz(i,j,k) )
-          s = s + dfu(k) ; hs = hs + hf(k)
-        enddo
-        if (hs > 0._8) dv_sub(i,j,:) = dfu(:) - s*hf(:)/hs
+    du_sub(ri0:ri1,rj0:rj1,:) = 0._8 ; dv_sub(ri0:ri1,rj0:rj1,:) = 0._8 ; qbt(ri0:ri1,rj0:rj1) = 0._8
+    du_sub(ri0+1:ri1,rj0:rj1,:) = flxu(ri0+1:ri1,rj0:rj1,:) - flx_n_u(ri0+1:ri1,rj0:rj1,:)
+    dv_sub(ri0:ri1,rj0+1:rj1,:) = flxv(ri0:ri1,rj0+1:rj1,:) - flx_n_v(ri0:ri1,rj0+1:rj1,:)
+    do j=rj0+1,rj1-1
+      do i=ri0+1,ri1-1
+        if (zone(i,j) > 0.5_8) qbt(i,j) = 0.5_8*dt*pm(i,j)*pn(i,j)*( sum(du_sub(i+1,j,:)) - sum(du_sub(i,j,:))&
+        &                                                          + sum(dv_sub(i,j+1,:)) - sum(dv_sub(i,j,:)) )
       enddo
     enddo
   end subroutine substep_set_flx_np1  !]
@@ -630,7 +622,7 @@ contains
     if (allocated(tsv)) then
       if (ri0 < ai0 .or. ri1 > ai1 .or. rj0 < aj0 .or. rj1 > aj1 .or. size(tsv,5) /= n_step) then
         ai0 = min(ai0,ri0) ; ai1 = max(ai1,ri1) ; aj0 = min(aj0,rj0) ; aj1 = max(aj1,rj1)
-        deallocate( tsv, tend, hz_np1, we_s, wi_s, fu_c, fv_c, ak_np1, du_sub, dv_sub )
+        deallocate( tsv, tend, hz_np1, we_s, wi_s, fu_c, fv_c, ak_np1, du_sub, dv_sub, qbt )
       endif
     else
       ai0 = ri0 ; ai1 = ri1 ; aj0 = rj0 ; aj1 = rj1
@@ -639,8 +631,8 @@ contains
       allocate( tsv(ai0:ai1,aj0:aj1,nz,3,n_step), tend(ai0:ai1,aj0:aj1,nz,n_step), hz_np1(ai0:ai1,aj0:aj1,nz) )
       allocate( we_s(ai0:ai1,aj0:aj1,0:nz), wi_s(ai0:ai1,aj0:aj1,0:nz), ak_np1(ai0:ai1,aj0:aj1,0:nz) )
       allocate( fu_c(ai0:ai1,aj0:aj1,nz), fv_c(ai0:ai1,aj0:aj1,nz) )
-      allocate( du_sub(ai0:ai1,aj0:aj1,nz), dv_sub(ai0:ai1,aj0:aj1,nz) )
-      du_sub = 0._8 ; dv_sub = 0._8
+      allocate( du_sub(ai0:ai1,aj0:aj1,nz), dv_sub(ai0:ai1,aj0:aj1,nz), qbt(ai0:ai1,aj0:aj1) )
+      du_sub = 0._8 ; dv_sub = 0._8 ; qbt = 0._8
     endif
   end subroutine size_region_arrays  !]
 
@@ -737,7 +729,7 @@ contains
 
         ! predictor: Hz_m, the transports at f0, AKs at f1, W of this stage; the cells outside the zone hold
         ! the step's own n+1/2 value (the outer corrector reads that at the edge faces)
-        hz(ri0:ri1,rj0:rj1,:) = hz_n(ri0:ri1,rj0:rj1,:) + f0*( hz_np1(ri0:ri1,rj0:rj1,:) - hz_n(ri0:ri1,rj0:rj1,:) )
+        call set_hz(f0)
         call set_physics(f0, f1)
         nrhs = nstp ; nnew = 3
         if (rank_box) then
@@ -757,7 +749,7 @@ contains
         call zone_exchange(3)
 
         ! corrector: Hz_{m+1}, the transports at the middle of the sub-step, AKs at f1, W of this stage
-        hz(ri0:ri1,rj0:rj1,:) = hz_n(ri0:ri1,rj0:rj1,:) + f1*( hz_np1(ri0:ri1,rj0:rj1,:) - hz_n(ri0:ri1,rj0:rj1,:) )
+        call set_hz(f1)
         call set_physics(fh, f1)
         nrhs = 3 ; nnew = 3-nstp
         if (rank_box) then
@@ -785,6 +777,22 @@ contains
     phase = PH_OUTER
     call restore_state
   contains
+    subroutine set_hz(f)
+      ! Hz over R at time fraction f of the step: linear from Hz(n) to Hz(n+1), and in the zone, when the
+      ! transports vary, the column scaled to gain q f (1 - f) (exactly Hz(n), Hz(n+1) at f = 0, 1)
+      real(kind=8), intent(in) :: f
+      integer(kind=4) :: i, j
+      real(kind=8)    :: g
+      hz(ri0:ri1,rj0:rj1,:) = hz_n(ri0:ri1,rj0:rj1,:) + f*( hz_np1(ri0:ri1,rj0:rj1,:) - hz_n(ri0:ri1,rj0:rj1,:) )
+      if (.not. flx_vary) return
+      g = f*(1._8-f)
+      do j=rj0,rj1
+        do i=ri0,ri1
+          if (qbt(i,j) /= 0._8) hz(i,j,:) = hz(i,j,:)*( 1._8 + qbt(i,j)*g/sum(hz(i,j,:)) )
+        enddo
+      enddo
+    end subroutine set_hz
+
     subroutine set_physics(ft, fa)
       ! FlxU, FlxV over R at time fraction ft of the step (the corrector's plus (ft - 1/2) times the change),
       ! AKs over R at fraction fa. Frozen physics leaves them at the step's values.
