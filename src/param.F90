@@ -86,7 +86,7 @@ contains
 !     `get_namelist_fname` from `namelist_open_mod.F90`.
 !-----------------------------------------------------------------------
 
-    use mpi_f08, only: MPI_BYTE, MPI_Bcast
+    use mpi_f08, only: MPI_BYTE, MPI_Bcast, MPI_Abort
     use, intrinsic :: iso_fortran_env, only: iostat_end
 !     Read the "FRC_OUTPUT_SETTINGS" section of the namelist file
     integer(kind=4) ::  namelist_unit, ios, is, ierr
@@ -110,7 +110,8 @@ contains
     if (ios/=0) then
       write(*,*) "ERROR [param.F]: could not open namelist file"
 #ifdef MPI
-      call MPI_Abort()
+      call MPI_Abort(ocean_grid_comm, 1)
+      call sleep(30) ! MPI_Abort can return: stop further output leaking through
 #else
       error stop
 #endif
@@ -129,7 +130,8 @@ contains
         &"PARAM_SETTINGS of namelist file: ", trim(msg)
       end if
 #ifdef MPI
-      call MPI_Abort()
+      call MPI_Abort(ocean_grid_comm, 1)
+      call sleep(30) ! MPI_Abort can return: stop further output leaking through
 #else
       error stop
 #endif
@@ -144,7 +146,8 @@ contains
       if (MMm == nml_unset_int) write(*,*) "ERROR [param.F]: PARAM_SETTINGS MMm is required (no default)"
       if (nz == nml_unset_int) write(*,*) "ERROR [param.F]: PARAM_SETTINGS nz is required (no default)"
 #ifdef MPI
-      call MPI_Abort()
+      call MPI_Abort(ocean_grid_comm, 1)
+      call sleep(30) ! MPI_Abort can return: stop further output leaking through
 #else
       error stop
 #endif

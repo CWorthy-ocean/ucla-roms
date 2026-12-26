@@ -35,6 +35,8 @@ from ._helpers import (
 AFTER_NAMELISTS = "Git hash:"
 # printed by main.F90 after the last step
 RUN_END = "MPI_run_time ="
+# a stop must abort, not crash (gfortran's and ifx's signal reports, and MPICH's exit string)
+CRASH = ["SIGSEGV", "Segmentation fault"]
 
 OPTIONAL_GROUPS = [
     "CDR_FRC_SETTINGS", "CDR_OUTPUT_SETTINGS", "CDR_GAS_EXCH_OUTPUT_SETTINGS",
@@ -151,6 +153,8 @@ STOPS = {
     "required_theta_b_missing": ("S_COORD", None, ["S_COORD theta_b is required (no default)"]),
     "required_llm_missing": ("PARAM_SETTINGS", None,
                              ["PARAM_SETTINGS LLm is required (no default)"]),
+    "param_misspelled": ("PARAM_SETTINGS", {"LLmm": 64},
+                         ["could not read section PARAM_SETTINGS of namelist file"]),
     "required_group_missing": ("BOTTOM_DRAG_SETTINGS", None,
                                ["the BOTTOM_DRAG_SETTINGS section is required in the namelist file"]),
     "restore_sss": ("SURFACE_RESTORING_SETTINGS", {"restore_sss": True},
@@ -250,7 +254,9 @@ REPLACED_GROUPS = {
 
 @pytest.mark.parametrize("case", STOPS)
 def test_switch_stops(physics_conf, input_dir, tmp_path, case):
-    """A switch this build cannot honour stops ROMS during the namelist read, naming it."""
+    """A switch this build cannot honour stops ROMS during the namelist read, naming it,
+    with MPI_Abort (an unknown or missing PARAM_SETTINGS key used to segfault after the
+    message)."""
     group, keys, messages = STOPS[case]
     nml = _namelist(input_dir)
     if case in RATE_LEFT_OUT:
@@ -275,7 +281,7 @@ def test_switch_stops(physics_conf, input_dir, tmp_path, case):
     else:
         nml[group].update(keys)
     assert_run_rejected(
-        physics_conf, nml, tmp_path, messages, label=case, absent=[AFTER_NAMELISTS]
+        physics_conf, nml, tmp_path, messages, label=case, absent=[AFTER_NAMELISTS, *CRASH]
     )
 
 
