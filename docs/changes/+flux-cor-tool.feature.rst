@@ -1,0 +1,1 @@
+``Tools-Roms/flux_cor/make_flux_cor.py`` writes the barotropic flux-correction file that ``offline_flux_cor = .true.`` reads, so that an offline run's free surface follows the saved one when the physics is saved hours apart.

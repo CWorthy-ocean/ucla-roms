@@ -81,6 +81,8 @@ Run it as any other case: `mpirun -n <np> ./roms namelist.nml`. Without PIO ROMS
 | `'carry'` | Each step starts from the surface the previous step diagnosed. The tracer inventory and the volume are both exact. The surface can drift from the saved one (OFF-VOL `zeta_dmax`); `offline_relax_zeta` (1/s) pulls it back at the cost of a small continuity residual. | For budgets and CDR accounting, and when you restart runs. This is what the test suite uses. |
 | `'read'` | The saved surface, without the budget. A uniform tracer does not stay uniform. | Only to compare with the other two. |
 
+With physics saved hours apart, `'carry'` drifts from the saved surface. A barotropic flux correction keeps it on the saved surface: `Tools-Roms/flux_cor/make_flux_cor.py` makes the correction file from the saved physics before the offline run, and `offline_flux_cor = .true.` reads it (its [README](https://github.com/CWorthy-ocean/ucla-roms/blob/main/Tools-Roms/flux_cor/README.md) gives the steps, the options and the limits).
+
 ## 4. Reading the budget lines
 
 Every `ninfo` steps (`TIME_STEPPING`) the log gets one `OFF-VOL` line and one `OFF-INV` line per tracer, unless `offline_diagnostics = .false.`:
@@ -137,7 +139,7 @@ With physics saved every few steps or less often, the offline fluxes are rebuilt
 
 **Offline.** List the `_offstep` files in `frcfiles`, next to the physics files, and set `offline_read_step_fields = .true.` with `offline_zeta_mode = 'carry'` (and no `offline_flux_cor`). Each step reads its record by the step's start time, with no interpolation: the predictor takes `FlxU`, `FlxV` and `AKs` from the `_pred` fields, the corrector from the `_corr` fields, and the barotropic flux that advances the free surface is the column sum of the corrector's flux. The physics files are still read (zeta, u, v, the surface fields and the boundary values), so they may be saved as rarely as you like. ROMS stops at start-up unless the six fields are in `frcfiles`, the files were written with this run's `dt`, and records exist at the start of the first and of the last step; a record missing in between stops the run at that step.
 
-On a fast tidal channel the replay was shown exact, to roundoff, with the physics saved every 20 min and every 1 h. The test suite replays a small box with the physics saved every third step, per rank and with PIO, to 1e-12 (with `obc_t = 'gradient'`, see the limit below).
+On a fast tidal channel (600 m cells, an M2 tide, 12 h, `dt = 120 s`), the replayed dye equals the online dye to 2e-9 ppm of its mass, rms over the cells (the largest difference is 1e-14), with the physics saved every 20 min, 1 h or 3 h. Without the per-step fields the dye mass differs by up to 2 %, 20 % and 52 %. The test suite replays a small box with the physics saved every third step, per rank and with PIO, to 1e-12 (with `obc_t = 'gradient'`, see the limit below). OFF-VOL `zeta_dmax` still compares the carried surface with the saved one interpolated between records, so with the read it shows that interpolation error, not a drift.
 
 **Cost.** A record is six 3-D double fields: about 1.8 GB per step at 962 x 642 x 60 points, 64 GB per model hour at `dt = 100 s`, and three more 3-D arrays per rank in the online run. This cost has not been verified at production scale, nor have the write time and the read time.
 
