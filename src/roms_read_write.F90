@@ -1340,6 +1340,8 @@ contains
     logical :: exact_rst                ! initial search of an exact restart (see frc_restart_exact)
     logical :: rst_pair                 ! the restart file holds this variable's pair
     real(kind=8)    :: rst_t2           ! and the time of its second record
+    real(kind=8)    :: vtime_found      ! time of the record the search found
+    character(len=16) :: t_need, t_first, t_model  ! times [days] for the messages
 
     allow_miss = .false.
     if (present(allow_missing)) allow_miss = allow_missing
@@ -1482,6 +1484,7 @@ contains
       &context=module_name//"/"//sr_name,&
       &info=error_info)
     endif
+    vtime_found = vtime
     if (first) then  ! Handle initital timestep. Need vtime < model_time. As per (A) above.
 
       ! find_new_rec_cycle deals internally with this
@@ -1494,10 +1497,26 @@ contains
       endif
     endif ! Handle initital timestep.
 
-    if (irec==0) then
-      write(error_info, *)&
-      &'First available forcing record is past current time for var: ',&
-      &vname
+    if (irec==0 .and. found_rec) then          ! no record before the one found
+      write(t_first, '(ES16.7)') vtime_found
+      if (rst_pair .and. vtime_found <= rst_t2) then
+        ! An exact restart takes the pair the restart file holds, which ends at rst_t2,
+        ! so it needs the record before rst_t2, also when the restart falls on a record.
+        ! (A first record after rst_t2 is also after the model time: the message below.)
+        write(t_need, '(ES16.7)') rst_t2
+        write(error_info, '(9A)')&
+        &'an exact restart needs the record of ', trim(vname), ' before ',&
+        &trim(adjustl(t_need)), ' days, the earlier record of the pair held in the',&
+        &' restart file, but the first record in the forcing files is at ',&
+        &trim(adjustl(t_first)), ' days: add that record, which the continuous',&
+        &' run used'
+      else
+        write(t_model, '(ES16.7)') time
+        write(error_info, '(7A)')&
+        &'First available forcing record is past current time for var: ', trim(vname),&
+        &' (first record at ', trim(adjustl(t_first)), ' days, model time ',&
+        &trim(adjustl(t_model)), ' days)'
+      endif
       call error_log%raise_from_rank(&
       &context=module_name//"/"//sr_name,&
       &info=error_info)

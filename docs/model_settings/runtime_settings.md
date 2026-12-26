@@ -512,6 +512,8 @@ Each record of the `_avg` files averages the model state at the end of every ste
 | `monthly_restarts` | Output restarts at the beginning of each calendar month if `.true.`. Like a periodic restart, the file holds two steps, here the last step of the month and the month start, and is named by the month start, where a run continued from it begins (default `.false.`) |
 | `output_period_rst` | Restart interval (s) (if not `monthly_restarts`). With restarts on, each output's `nrpf` times its period must divide it, so no file is cut short at a restart; with `monthly_restarts` this is not checked (default `100`) |
 
+A restart file also holds, for each forcing variable read from a file, the pair of records the run was using (`frc_slots`), and a run started from it takes the same pair, so it continues the run bit for bit. Its forcing files therefore need the earlier record of each pair too. A restart that falls on a record time holds the pair that ends there, so a forcing file that starts at the restart time lacks the record before it, and ROMS stops naming that record. Give the file the record before the restart time, which the continuous run used.
+
 ### `TS_OUTPUT_SETTINGS`
 (read by module `tracers.F90`)
 

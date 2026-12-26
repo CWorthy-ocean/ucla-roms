@@ -69,26 +69,29 @@ def box_cdr_file(tmp_path_factory):
     return _write_box_cdr_file(tmp_path_factory.mktemp("cdr_box_input"))
 
 
-def _write_box_cdr_file(directory, a_cell=A_CELL, volumes=(A_VOLUME, 300.0), n_tracers=2):
-    """The file of the two releases, with release A in the cell ``a_cell``. The
-    water is at 7 C and 35 psu, and carries none of any further tracer."""
+def _write_box_cdr_file(directory, a_cell=A_CELL, volumes=(A_VOLUME, 300.0), n_tracers=2,
+                        times=(-1.0, 1000.0)):
+    """The file of the two releases, with release A in the cell ``a_cell``, constant
+    at the record ``times`` [days]. The water is at 7 C and 35 psu, and carries none
+    of any further tracer."""
     path = directory / "cdr_box.nc"
     x = np.array([(a_cell[0] - 0.5) * DX, 16 * DX])
     y = np.array([(a_cell[1] - 0.5) * DX, 16 * DX])
     vol = np.array(volumes)
+    nrec = len(times)
     ds = xr.Dataset(
         {
-            "cdr_volume": (("cdr_time", "ncdr_parm"), np.tile(vol, (2, 1))),
+            "cdr_volume": (("cdr_time", "ncdr_parm"), np.tile(vol, (nrec, 1))),
             "cdr_tracer": (("cdr_time", "nt", "ncdr_parm"),
                            np.tile(np.array([7.0, 35.0] + [0.0] * (n_tracers - 2))[None, :, None],
-                                   (2, 1, 2))),
+                                   (nrec, 1, 2))),
             "cdr_lon": (("ncdr_prof",), x / (M_PER_DEG * np.cos(np.deg2rad(LAT0)))),
             "cdr_lat": (("ncdr_prof",), LAT0 + y / M_PER_DEG),
             "cdr_dep": (("ncdr_parm",), [A_DEPTH, 30.0]),
             "cdr_hsc": (("ncdr_parm",), [0.0, 700.0]),
             "cdr_vsc": (("ncdr_parm",), [A_VSC, 5.0]),
         },
-        coords={"cdr_time": ("cdr_time", [-1.0, 1000.0], {"units": "days"})},
+        coords={"cdr_time": ("cdr_time", list(times), {"units": "days"})},
     )
     ds.to_netcdf(path, format="NETCDF3_64BIT_DATA", engine="netcdf4")
     for rank in range(MAX_RANKS):
@@ -629,6 +632,65 @@ def test_dates_after_2038(monthly_runs):
     his = sorted({p.name.rsplit(".", 2)[0] for p in run_dir.glob("roms_his.*.0.nc")})
     assert his[-1] == f"roms_his.{stamp(TM + K * DT)}"
     assert _cdr_lite_avg_records(run_dir) == [(TM, TM - K * DT)]
+
+
+# --------------------------------------------------------------------------
+# Exact restart from a forcing file that starts at the restart time
+# --------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def restart_at_a_record(box_conf, input_dir, tmp_path_factory):
+    """The closed box run whole, with CDR records every 6 steps and restarts every
+    12, so the first restart falls on a record: its namelist, run directory, record
+    times [days] and restart file names."""
+    half = NSTEPS // 2
+    times = np.arange(-1, NSTEPS // 6 + 2) * (6 * DT) / 86400.0   # a record every 6 steps,
+    assert times[3] == half * DT / 86400.0                         # one at the restart
+    top = tmp_path_factory.mktemp("restart_at_a_record")
+    nml = box_namelist(input_dir, _write_box_cdr_file(_mkdir(top / "cdr_all"), times=times))
+    nml["BASIC_OUTPUT_SETTINGS"].update({
+        "wrt_file_rst": True, "output_period_rst": half * DT, "output_period_his": half * DT,
+    })
+    nml["SPONGE_TUNE_SETTINGS"].update({"output_period_sponge": half * DT, "nrpf_sponge": 1})
+    whole = _mkdir(top / "whole")
+    box_conf.run(nml, cwd=whole)
+    rst = sorted({p.name.rsplit(".", 2)[0] for p in whole.glob("roms_rst.*.0.nc")})
+    assert len(rst) == 2, rst
+    return nml, whole, times, rst
+
+
+@pytest.mark.parametrize("first, messages, absent", [
+    # the file starts at the restart: the earlier record of the restart's pair is missing
+    (3, ["an exact restart needs the record of cdr_volume before 8.3333333E-03 days",
+         "the first record in the forcing files is at 8.3333333E-03 days"],
+     ["First available forcing record is past current time"]),
+    # it starts after the restart: both records are missing, and the record is past the time
+    (4, ["First available forcing record is past current time for var: cdr_volume "
+         "(first record at 1.2500000E-02 days"],
+     ["an exact restart needs"]),
+], ids=["starts_at_restart", "starts_after_restart"])
+def test_exact_restart_names_the_missing_record(box_conf, restart_at_a_record, tmp_path,
+                                                first, messages, absent):
+    """An exact restart takes each forcing variable's record pair from the restart
+    file. A restart at a record time holds a pair that ends at that record, so with
+    a forcing file that starts there the record before it is missing: the run
+    stops and names that record and the file's first one. (It used to say that the
+    first record is past the current time, which it is not.) A file that starts
+    later still gets that older message, which is true there, now with the times."""
+    nml, whole, times, rst = restart_at_a_record
+    late = _write_box_cdr_file(_mkdir(tmp_path / "cdr_late"), times=times[first:])
+    nml2 = copy.deepcopy(nml)
+    nml2["FORCING_FILES"] = {"frcfiles": [str(late)]}
+    nml2["CDR_FRC_SETTINGS"]["cdr_file"] = str(late)
+    # no ana_initial: with it the forcing is first read before the restart file, at time 0
+    nml2["INITIAL_CONDITIONS"] = {"inifile": str(whole / f"{rst[0]}.nc"), "ana_initial": False}
+    nml2["TIME_STEPPING"]["ntimes"] = NSTEPS // 2
+    assert_run_rejected(box_conf, nml2, _mkdir(tmp_path / "restarted"), messages,
+                        label="restart pair", absent=absent)
+
+
+def _mkdir(path):
+    path.mkdir()
+    return path
 
 
 # --------------------------------------------------------------------------
