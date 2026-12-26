@@ -186,9 +186,10 @@
 !#define TANH dtanh
 #endif
 
-/* Select the double/single precision types for netCDF input (NF_FTYPE)
- and output (NF_FOUT) functions.  History and averages are written in
- single precision; the restart file keeps the precision of the code. */
+/* Legacy netCDF type names for input (NF_FTYPE) and output (NF_FOUT); no
+ code uses them. Each output file sets its variables' type where it creates
+ them: history, averages and restarts are written in double precision
+ (nf90_double in basic_output.F90). */
 
 #ifdef DBLEPREC
 # define NF_FTYPE nf90_double
