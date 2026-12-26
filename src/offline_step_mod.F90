@@ -281,6 +281,18 @@ module offline_step_mod
   ! boundaries change by the correction's boundary flux, which bry counts.
   !
   !
+  ! EXACT REPLAY (offline_read_step_fields)
+  ! ---------------------------------------
+  ! The step the saved physics gives is exact only if the physics is saved at every
+  ! step.  An online run with wrt_offline_step saves, at every step, the predictor's
+  ! FlxU, FlxV and AKs (before pre_step3d) and the corrector's (before step3d_t).
+  ! Read by the time of the step's start, they replace offline_flx and the read AKs at
+  ! both stages, and the column sums of the corrector's flux are the barotropic flux
+  ! of the free-surface budget (*), so any physics cadence replays the online tracers
+  ! (offline_zeta_mode = 'carry').  The physics reads stay (u, v, zeta, SST for the
+  ! surface fluxes and the boundary values).
+  !
+  !
   ! DIAGNOSTICS (offline_diagnostics)
   ! ---------------------------------
   ! Every ninfo steps (and at the last step) rank 0 prints
@@ -307,7 +319,8 @@ module offline_step_mod
   use open_boundary_mod, only: ew_periodic, ns_periodic   ! the edge tests of compute_auxiliary_bounds.h
   use offline_settings_mod, only: offline_zeta_mode, offline_relax_zeta, offline_bulk_frc,&
   &offline_read_swflx, offline_diagnostics, offline_flux_cor, offline_reuse_physics, offline_ubar_from_u,&
-  &offline_skip_zero_tracers
+  &offline_skip_zero_tracers, offline_read_step_fields
+  use ocean_vars, only: FlxU, FlxV
   implicit none
   private
 
@@ -365,7 +378,7 @@ contains
     ! The settings are already read and checked (read_namelists,
     ! check_offline_settings); this allocates the driver's buffers.  Called from
     ! roms_init, after the initial file is read and before any physics is read.
-    use offline_frc, only: init_offline_frc, init_offline_flux_cor
+    use offline_frc, only: init_offline_frc, init_offline_flux_cor, init_offline_step_fields
     use offline_diag_mod, only: init_offline_diag
     use dimensions, only: nx, ny
     use grid, only: pm, pn, rmask
@@ -403,6 +416,7 @@ contains
       allocate( dv_cor(GLOBAL_2D_ARRAY) ) ; dv_cor = 0._8
       call init_offline_flux_cor
     endif
+    if (offline_read_step_fields) call init_offline_step_fields
 
     ! Exact restart ('carry'): the interrupted run carried the surface of its
     ! last step, which the restart file holds (get_init put it in zeta(:,:,1),
@@ -1090,7 +1104,8 @@ contains
     &start_time, tdays, time, diff_on
     use roms_read_write, only: frc_time, frc_restart_exact
     use ocean_vars, only: zeta, u, v
-    use offline_frc, only: set_offline_frc, set_offline_swflx, read_temp, set_offline_flux_cor, sst_frc
+    use offline_frc, only: set_offline_frc, set_offline_swflx, read_temp, set_offline_flux_cor, sst_frc,&
+    &                      set_offline_step_pred, set_offline_step_corr
     use offline_diag_mod, only: bflx
     use boundary, only: set_bry_all
     use omega_mod, only: omega
@@ -1223,7 +1238,11 @@ contains
     endif
 
     !=== predictor: fluxes at n, geometry already Hz(n) ==================
-    call offline_flx( 0, du_n, dv_n ) ! FlxU,FlxV from u(nrhs=nstp), Hz(n)
+    if (offline_read_step_fields) then
+      call set_offline_step_pred     ! the online predictor's FlxU, FlxV and AKs (nothing below changes them)
+    else
+      call offline_flx( 0, du_n, dv_n ) ! FlxU,FlxV from u(nrhs=nstp), Hz(n)
+    endif
     call omega                       ! We,Wi at n
 
     call finish_skip_check           ! decided before the predictor reads the stepped tracers
@@ -1273,6 +1292,14 @@ contains
     ! reads follow the normal rule.  The step makes no forcing read after this.
     frc_restart_exact = .false.
 
+    if (offline_read_step_fields) then
+      ! the online corrector's FlxU, FlxV and AKs; their column sums are the barotropic flux
+      ! of the budget (*) (they hold the rivers, which replace the override above)
+      call set_offline_step_corr
+      du_h(:,:) = sum( FlxU(:,:,1:nz), dim=3 )
+      dv_h(:,:) = sum( FlxV(:,:,1:nz), dim=3 )
+    endif
+
     if (offline_zeta_mode == 'read') then
       zeta_dia(:,:) = zeta_read(:,:) ! 'read': geometry from file, (*) broken
     else
@@ -1283,7 +1310,9 @@ contains
     knew = knp1
     call offline_set_depth           ! Hz at n+1
 
-    call offline_flx( 0, du_h, dv_h ) ! FlxU,FlxV from the half-step velocity
+    if (.not. offline_read_step_fields) then
+      call offline_flx( 0, du_h, dv_h ) ! FlxU,FlxV from the half-step velocity
+    endif
     call omega                       ! We,Wi at n+1/2
 
     if (offline_diagnostics) then

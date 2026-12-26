@@ -42,6 +42,7 @@ contains
     use calc_pflx_mod, only: read_nml_pflx        !CALC_PFLX_SETTINGS
     use extract_data, only: read_nml_extract      !EXTRACT_DATA_SETTINGS
     use frc_output, only: read_nml_frc_output     !FRC_OUTPUT_SETTINGS
+    use offline_step_output, only: read_nml_offline_step_output  !OFFLINE_STEP_OUTPUT_SETTINGS
     use particles, only: read_nml_particles       !PARTICLES_SETTINGS
     use pipe_frc, only: read_nml_pipe             !PIPE_FRC_SETTINGS
     use random_output, only: read_nml_random      !RANDOM_OUTPUT_SETTINGS
@@ -92,6 +93,7 @@ contains
     call read_cdr_gas_exch_output_nml
     call read_nml_extract
     call read_nml_frc_output
+    call read_nml_offline_step_output
     call read_nml_particles
     call read_nml_pipe
     call read_nml_random
@@ -144,10 +146,12 @@ contains
     use scalars, only: ana_vmix_on, dt
     use surf_flux, only: bulk_frc_on
     use offline_settings_mod, only: offline_bulk_frc, offline_read_ts, offline_zeta_mode,&
-    &                               offline_flux_cor, offline_relax_zeta, offline_read_swflx
+    &                               offline_flux_cor, offline_relax_zeta, offline_read_swflx,&
+    &                               offline_read_step_fields
     use sponge_tune, only: apply_sponge_tune
     use diagnostics, only: diag_uv, diag_trc
     use numerics_settings_mod, only: adv_isoneutral
+    use offline_step_output, only: wrt_offline_step
     implicit none
     character(len=:), allocatable :: ctx
     character(len=96) :: rbuf
@@ -203,6 +207,16 @@ contains
     &trim(offline_zeta_mode)//"'")
     if (offline_flux_cor .and. offline_zeta_mode /= 'carry') call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. with offline_flux_cor = .true. needs offline_zeta_mode = 'carry'")
+    if (wrt_offline_step) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. does not work with wrt_offline_step = .true. "//&
+    &"(OFFLINE_STEP_OUTPUT_SETTINGS): an offline run has no online fluxes to save; "//&
+    &"set wrt_offline_step = .false. or offline = .false.")
+    if (offline_read_step_fields .and. offline_zeta_mode /= 'carry') call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. with offline_read_step_fields = .true. needs offline_zeta_mode = 'carry': "//&
+    &"the saved fluxes belong to the free surface the online run stepped, which only 'carry' follows")
+    if (offline_read_step_fields .and. offline_flux_cor) call error_log%raise_global(context=ctx,&
+    &info="OFFLINE_SETTINGS: offline = .true. with offline_read_step_fields = .true. does not work with "//&
+    &"offline_flux_cor = .true.: the saved fluxes already close the budget; set offline_flux_cor = .false.")
     if (offline_read_swflx .and. offline_bulk_frc) call error_log%raise_global(context=ctx,&
     &info="OFFLINE_SETTINGS: offline = .true. with offline_read_swflx = .true. needs offline_bulk_frc = .false.: "//&
     &"both would set rain and evaporation (P - E); set offline_bulk_frc = .false. or offline_read_swflx = .false.")

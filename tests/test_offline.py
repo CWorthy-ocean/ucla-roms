@@ -29,6 +29,10 @@ holding when later commits change the offline numerics at roundoff:
   the tracers of an online run, stepped offline on the physics that run saved every step, keep a mass-weighted skill
   of 99.999 % (same time step) at every record, 99.97 % with another offline time step; tracer 1 carries a boundary
   signal that changes during the run (``test_offline_reproduces_online``);
+- the exact replay (``offline_read_step_fields``): the tracers of an online run that wrote the per-step fluxes and
+  diffusivities (``wrt_offline_step``), stepped offline on physics thinned to every third step plus those files,
+  equal the online tracers to roundoff, per-rank and with PIO; without the read they do not (``test_exact_replay``),
+  and the run stops when the per-step file lacks the record of a step;
 - the CDR-LiTE edge export (``do_upscale``) is written and closes against the OFF-INV boundary
   term of the same tracer (``test_upscale_export_closes_boundary_budget``).
 
@@ -1411,3 +1415,205 @@ def test_skipping_is_exact_on_one_rank(offline_conf, input_dir, skip_inputs, phy
     for name in SKIP_TRACERS:
         assert np.array_equal(ha[name].values, hb[name].values), f"{name} differs"
     assert _skip_steps(logs["skip"]) == {"CDR_OAE_ALK1": 3, "CDR_OAE_DIC1": 3, "CDR_OAE_ALK3": 9, "CDR_OAE_DIC3": 9}
+
+
+# ---- exact replay of the online run (wrt_offline_step, offline_read_step_fields) ---------------------------
+# An online run with no surface forcing (so no P - E) saves, every step, the predictor's and the corrector's layer
+# fluxes and AKs (``roms_offstep``). Offline, on the history thinned to every REPLAY_EVERY steps (so that the physics is
+# interpolated in time) plus those files, the tracers must be the online ones. Per-rank and PIO builds.
+REPLAY_STEPS = 31       # online steps; the history has a record at each, from the start
+REPLAY_OFF_STEPS = 27   # offline steps: the thinned history (every REPLAY_EVERY) needs a record strictly after the end
+REPLAY_EVERY = 3
+REPLAY_NRPF = 12        # records per per-step file: three files of 12, 12 and 7 records
+# Largest |online - offline| of a tracer (values 0 to 2) allowed in the replay: the largest found was 9e-15 (gnu, -O0, 4
+# ranks, per rank and with PIO), so 1e-12 leaves a factor 100 for compilers and later changes at roundoff. The same run
+# without the read differs by 5e-3 or more; it must differ by REPLAY_MIN_WITHOUT, so that the read is what makes them equal.
+# obc_t = 'gradient': the tracer boundary values with 'orlanski' still use the half-step velocity of the interpolated
+# physics, which the replay does not give (the same test with 'orlanski': 5e-4 and 8e-5 with the read, 7e-3 and 5e-3 without).
+REPLAY_OBC_T = "gradient"
+REPLAY_TOL = 1e-12
+REPLAY_MIN_WITHOUT = 1e-8
+
+
+@pytest.fixture(scope="module", params=[False, True], ids=["per_rank", "parallel_io"])
+def step_conf(request, tmp_path_factory) -> ROMSConfiguration:
+    """The physics build, per-rank and with PIO."""
+    pio = request.param
+    conf = ROMSConfiguration(location=tmp_path_factory.mktemp("step_build_pio" if pio else "step_build"), pio=pio)
+    conf.compile()
+    return conf
+
+
+@pytest.fixture(scope="module")
+def step_grid_dir(step_conf, input_dir, tmp_path_factory) -> Path:
+    """The directory of the grid file: the suite's inputs, or for PIO a classic-format copy (it reads joined files)."""
+    if not step_conf.pio:
+        return input_dir
+    out = tmp_path_factory.mktemp("step_pio_grid")
+    with xr.open_dataset(input_dir / "example_input_grid.nc", decode_cf=False) as ds:
+        ds.load().to_netcdf(out / "example_input_grid.nc", format="NETCDF3_64BIT")
+    return out
+
+
+def _step_namelist(grid_dir: Path, skill_inputs: Path, ntimes: int) -> dict:
+    """The two tracers (``skill_inputs``) from the initial file, no surface forcing, history every step."""
+    nml = create_test_namelist_dict(grid_dir)
+    nml["TIME_STEPPING"].update(dt=ONLINE_DT, ntimes=ntimes)
+    nml["PARAM_SETTINGS"]["nt_passive"] = len(R5_TRACERS)
+    nml["INITIAL_CONDITIONS"]["inifile"] = str(skill_inputs / INPUTS[1])
+    nml["FORCING_FILES"]["frcfiles"] = [str(skill_inputs / INPUTS[0]), str(skill_inputs / SKILL_BRY)]
+    nml["SURF_FRC_SETTINGS"]["surf_frc_type"] = "none"
+    nml["BOUNDARY_SETTINGS"]["obc_t"] = REPLAY_OBC_T
+    nml["BASIC_OUTPUT_SETTINGS"].update(output_period_his=ONLINE_DT, nrpf_his=ntimes + 1)
+    nml["TS_OUTPUT_SETTINGS"].update(wrt_temp=True, wrt_salt=True)
+    return nml
+
+
+def _joined_outputs(conf: ROMSConfiguration, run_dir: Path, root: str) -> list:
+    """The files ``<root>.<date>`` of a run, in time order, each joined (one file per date with PIO, one per rank without)."""
+    if conf.pio:
+        return sorted(run_dir.glob(f"{root}.*.nc"))
+    prefixes = sorted(f.name[: -len(".0.nc")] for f in run_dir.glob(f"{root}.*.0.nc"))
+    return [join_output(run_dir, prefix) for prefix in prefixes]
+
+
+def _partition(conf: ROMSConfiguration, path: Path) -> Path:
+    """A file written whole, as the per-rank build reads it (``<name>.<rank>.nc`` beside it); PIO reads it as it is."""
+    if not conf.pio:
+        params = create_test_namelist_dict(path.parent)["PARAM_SETTINGS"]
+        subprocess.run(f"partit {params['np_xi']} {params['np_eta']} {path.name}", cwd=path.parent, shell=True, check=True)
+    return path
+
+
+def _step_online(conf, grid_dir, skill_inputs, tmp_path_factory, name: str, wrt: bool) -> dict:
+    nml = _step_namelist(grid_dir, skill_inputs, REPLAY_STEPS)
+    if wrt:
+        nml["OFFLINE_STEP_OUTPUT_SETTINGS"] = {"wrt_offline_step": True, "nrpf_offline_step": REPLAY_NRPF}
+    run_dir = tmp_path_factory.mktemp(name)
+    conf.run(nml, cwd=run_dir)
+    (history,) = _joined_outputs(conf, run_dir, "roms_his")
+    return {"dir": run_dir, "history": history, "steps": _joined_outputs(conf, run_dir, "roms_offstep")}
+
+
+@pytest.fixture(scope="module")
+def step_online(step_conf, step_grid_dir, skill_inputs, tmp_path_factory) -> dict:
+    """The online run that saves the per-step fields, and the same run without them."""
+    return {
+        "with": _step_online(step_conf, step_grid_dir, skill_inputs, tmp_path_factory, "step_online", True),
+        "without": _step_online(step_conf, step_grid_dir, skill_inputs, tmp_path_factory, "step_online_off", False),
+    }
+
+
+def _replay_namelist(conf, grid_dir, skill_inputs, thinned: Path, steps: list, read: bool) -> dict:
+    nml = _step_namelist(grid_dir, skill_inputs, REPLAY_OFF_STEPS)
+    nml["FORCING_FILES"]["frcfiles"] += [str(thinned)] + ([str(f) for f in steps] if read else [])
+    nml["BASIC_OUTPUT_SETTINGS"].update(wrt_Akt=False, wrt_avg_Akt=False)
+    nml["OFFLINE_SETTINGS"] = {
+        "offline": True, "offline_zeta_mode": "carry", "offline_bulk_frc": False, "offline_read_step_fields": read,
+    }
+    return nml
+
+
+@pytest.fixture(scope="module")
+def thinned_physics(step_conf, step_online, tmp_path_factory) -> Path:
+    """The online history at every REPLAY_EVERY-th step (the time variable and the attributes kept)."""
+    out = tmp_path_factory.mktemp("step_replay_physics") / "thinned_physics.nc"
+    with xr.open_dataset(step_online["with"]["history"], decode_cf=False) as ds:
+        ds.isel(time=slice(0, None, REPLAY_EVERY)).load().to_netcdf(out, format="NETCDF3_64BIT")
+    return _partition(step_conf, out)
+
+
+@pytest.fixture(scope="module")
+def step_replay(step_conf, step_grid_dir, skill_inputs, step_online, thinned_physics, tmp_path_factory) -> dict:
+    """Offline runs on the thinned physics, with the per-step files read (``read``) and without (``noread``)."""
+    runs = {}
+    for name, read in (("read", True), ("noread", False)):
+        nml = _replay_namelist(step_conf, step_grid_dir, skill_inputs, thinned_physics, step_online["with"]["steps"], read)
+        run_dir = tmp_path_factory.mktemp(f"step_replay_{name}")
+        log = step_conf.run(nml, cwd=run_dir, capture_output=True)
+        (history,) = _joined_outputs(step_conf, run_dir, "roms_his")
+        runs[name] = {"history": history, "log": log, "dir": run_dir}
+    return runs
+
+
+def _tracer_difference(online: Path, offline: Path) -> dict:
+    """``{tracer: (largest |online - offline| over the records of the offline run, largest change of the online tracer)}``."""
+    with xr.open_dataset(online) as on, xr.open_dataset(offline) as off:
+        n = off.sizes["time"]
+        np.testing.assert_array_equal(on["ocean_time"].values[:n], off["ocean_time"].values)
+        out = {}
+        for tracer in R5_TRACERS:
+            a, b = on[tracer].values[:n], off[tracer].values
+            out[tracer] = (float(np.abs(a - b).max()), float(np.abs(a[-1] - a[0]).max()))
+        return out
+
+
+def test_step_output_does_not_change_the_run(step_online):
+    """With wrt_offline_step the history of the online run is bit for bit the one without it."""
+    with xr.open_dataset(step_online["with"]["history"]) as a, xr.open_dataset(step_online["without"]["history"]) as b:
+        assert set(a.data_vars) == set(b.data_vars)
+        for name in a.data_vars:
+            assert np.array_equal(a[name].values, b[name].values, equal_nan=True), f"{name} differs"
+    assert not step_online["without"]["steps"], "a run without wrt_offline_step wrote a per-step file"
+
+
+def test_step_file_layout(step_online):
+    """One record per step, stamped with the start of the step, in files of REPLAY_NRPF records: the six fields on the
+    history's grids, the time variable with the units of ocean_time and the global attribute dt."""
+    files = step_online["with"]["steps"]
+    assert len(files) == -(-REPLAY_STEPS // REPLAY_NRPF)
+    times = []
+    with xr.open_dataset(step_online["with"]["history"], decode_cf=False) as his:
+        for path in files:
+            with xr.open_dataset(path, decode_cf=False) as ds:
+                assert ds.attrs["dt"] == ONLINE_DT
+                assert ds["offstep_time"].attrs["units"] == his["ocean_time"].attrs["units"]
+                assert ds["offstep_time"].attrs["long_name"] == his["ocean_time"].attrs["long_name"]
+                for kind in ("pred", "corr"):
+                    assert ds[f"FlxU_{kind}"].dims == ("time", "s_rho", "eta_rho", "xi_u")
+                    assert ds[f"FlxV_{kind}"].dims == ("time", "s_rho", "eta_v", "xi_rho")
+                    assert ds[f"AKs_{kind}"].dims == ("time", "s_w", "eta_rho", "xi_rho")
+                    assert ds[f"FlxU_{kind}"].attrs["units"] == "m3/s"
+                    assert ds[f"AKs_{kind}"].attrs["units"] == his["AKs"].attrs["units"]
+                    assert np.abs(ds[f"FlxU_{kind}"].values).max() > 0
+                times.append(ds["offstep_time"].values)
+        # the history has a record at every step, the first at the start: the step's start is the time of its record
+        np.testing.assert_array_equal(np.concatenate(times), his["ocean_time"].values[:REPLAY_STEPS])
+    assert [len(t) for t in times] == [REPLAY_NRPF, REPLAY_NRPF, REPLAY_STEPS - 2 * REPLAY_NRPF]
+
+
+def test_exact_replay(step_replay, step_online):
+    """The tracers stepped offline on the thinned physics and the per-step files equal the online tracers to roundoff; the
+    same run without the read does not, so the read is what makes them equal."""
+    read = _tracer_difference(step_online["with"]["history"], step_replay["read"]["history"])
+    noread = _tracer_difference(step_online["with"]["history"], step_replay["noread"]["history"])
+    print(f"replay |online - offline| (with read, without read, online change): "
+          f"{ {t: (read[t][0], noread[t][0], read[t][1]) for t in R5_TRACERS} }")
+    for tracer in R5_TRACERS:
+        assert read[tracer][1] > 1e-3, f"the online {tracer} did not move"
+        assert read[tracer][0] <= REPLAY_TOL, f"{tracer}: {read[tracer][0]} with the per-step read"
+        assert noread[tracer][0] >= REPLAY_MIN_WITHOUT, f"{tracer}: {noread[tracer][0]} without the read"
+
+
+def _stopped(conf, nml, run_dir, message: str, label: str):
+    assert_run_rejected(conf, nml, run_dir, [message], label=label, absent=["MPI_run_time ="])
+
+
+def test_replay_stops_without_the_record_of_a_step(step_conf, step_grid_dir, skill_inputs, step_online, thinned_physics,
+                                                   tmp_path):
+    """The per-step file must hold a record at the start of every step: ROMS stops at start-up when the first or the last is
+    missing, and at the step when one in between is."""
+    steps = step_online["with"]["steps"]
+    with xr.open_mfdataset(steps, decode_cf=False, combine="nested", concat_dim="time") as ds:
+        full = ds.load()
+    for label, drop, message in (
+        ("starts later", [0, 1], "no per-step record at the start of the first step"),
+        ("ends early", [REPLAY_OFF_STEPS - 1], "no per-step record at the start of the last step"),
+        ("gap", [10], "no record at the start of the step, t ="),
+    ):
+        keep = [i for i in range(full.sizes["time"]) if i not in drop]
+        broken = tmp_path / f"broken_{label.replace(' ', '_')}.nc"
+        full.isel(time=keep).to_netcdf(broken, format="NETCDF3_64BIT")
+        _partition(step_conf, broken)
+        nml = _replay_namelist(step_conf, step_grid_dir, skill_inputs, thinned_physics, [broken], True)
+        _stopped(step_conf, nml, tmp_path, message, label)

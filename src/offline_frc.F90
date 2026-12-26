@@ -39,6 +39,9 @@ module offline_frc
   !   arrays (FlxU/FlxV/We).  Those are not written by any ROMS output path, and
   !   depending on them would tie the offline tool to a bespoke output format.
   !   Reading exported fields only keeps it usable on output from other models.
+  !   The exception is offline_read_step_fields: the online run's per-step FlxU, FlxV and
+  !   AKs of both stages (wrt_offline_step, offline_step_output.F90), read by the time of the
+  !   step's start with no interpolation (set_frc_step_record), for an exact replay.
   ! * Mass fluxes and Hz are therefore RECONSTRUCTED in-model by the offline
   !   driver (set_depth -> set_HUV -> omega), using the same discretisation the
   !   online run used.  Do NOT read a saved omega: an omega from a different
@@ -71,8 +74,8 @@ module offline_frc
 #include "set_global_definitions.h"
 
   use param, only: nz, isalt, lm, mm, cdr_lite_on   ! lm,mm: GLOBAL_2D_ARRAY bounds
-  use roms_read_write, only: ncforce, ncforce3d, set_frc_data
-  use ocean_vars, only: zeta, ubar, vbar, u, v
+  use roms_read_write, only: ncforce, ncforce3d, set_frc_data, set_frc_step_record
+  use ocean_vars, only: zeta, ubar, vbar, u, v, FlxU, FlxV
   use surf_flux, only: swflx
   use mixing, only: akt
   use tracers, only: t, iTandS
@@ -91,6 +94,7 @@ module offline_frc
 
   public :: init_offline_frc, set_offline_frc, set_offline_swflx, read_temp, sst_frc
   public :: init_offline_flux_cor, set_offline_flux_cor
+  public :: init_offline_step_fields, set_offline_step_pred, set_offline_step_corr
 
   ! ---- settings (offline_settings_mod) --------------------------------------
   ! offline_read_ts   : also read the saved 3-D salt each step, into t, so the
@@ -149,6 +153,24 @@ module offline_frc
   &                 time_interpolation=.false., convert_time_units=.true.)
   real(kind=8), allocatable :: cu0(:,:), cu1(:,:), cu2(:,:)
   real(kind=8), allocatable :: cv0(:,:), cv1(:,:), cv2(:,:)
+
+  ! ---- the online run's per-step fields (offline_read_step_fields) -----------
+  ! The predictor's and the corrector's layer fluxes and AKs, written by the online
+  ! run (offline_step_output.F90) with the time of the step's start. One record per step,
+  ! read by its time with no interpolation (set_frc_step_record), so vdata has one slot.
+  character(len=12), parameter :: step_tname = 'offstep_time'
+  type (ncforce3d) :: nc_fu_p = ncforce3d(vname='FlxU_pred', tname=step_tname,&
+  &                  time_interpolation=.false., convert_time_units=.true.)
+  type (ncforce3d) :: nc_fv_p = ncforce3d(vname='FlxV_pred', tname=step_tname,&
+  &                  time_interpolation=.false., convert_time_units=.true.)
+  type (ncforce3d) :: nc_ak_p = ncforce3d(vname='AKs_pred',  tname=step_tname,&
+  &                  time_interpolation=.false., convert_time_units=.true.)
+  type (ncforce3d) :: nc_fu_c = ncforce3d(vname='FlxU_corr', tname=step_tname,&
+  &                  time_interpolation=.false., convert_time_units=.true.)
+  type (ncforce3d) :: nc_fv_c = ncforce3d(vname='FlxV_corr', tname=step_tname,&
+  &                  time_interpolation=.false., convert_time_units=.true.)
+  type (ncforce3d) :: nc_ak_c = ncforce3d(vname='AKs_corr',  tname=step_tname,&
+  &                  time_interpolation=.false., convert_time_units=.true.)
 
 contains
 
@@ -649,5 +671,169 @@ contains
     dv_cor = cv0 + s*(cv1 + s*cv2)
 
   end subroutine set_offline_flux_cor  !]
+
+!----------------------------------------------------------------------
+  subroutine init_offline_step_fields  ![
+
+    ! Allocate the one-record buffers of the per-step fields and check the files
+    ! against the run, so that it does not fail hours in: the six variables and their
+    ! time variable must be in frcfiles, the file written with the run's dt (global
+    ! attribute dt), and records at the start of the first and of the last step.
+    ! Looks at every file in frcfiles holding FlxU_pred; reads on rank 0.
+
+    use netcdf, only: nf90_noerr, nf90_nowrite, nf90_open, nf90_close,&
+    &nf90_inq_varid, nf90_inquire_variable, nf90_inquire_dimension, nf90_get_var,&
+    &nf90_get_att, nf90_global
+    use roms_read_write, only: frcfiles, max_frc, time_scale_to_days
+    use scalars, only: start_time, dt, ntimes
+    use param, only: mynode, ocean_grid_comm
+    use mpi_f08, only: mpi_bcast, mpi_double_precision, mpi_integer, mpi_character
+    implicit none
+    character(len=24)  :: sr_name = "init_offline_step_fields"
+    character(len=9)   :: vn(6) = [character(len=9) :: 'FlxU_pred','FlxV_pred','AKs_pred','FlxU_corr','FlxV_corr','AKs_corr']
+    integer(kind=4)    :: ifile, ncid, vid, tid, ierr, k, nrec
+    integer(kind=4)    :: nvar(6)              ! files holding each variable
+    integer(kind=4)    :: flag(2)              ! files without the time variable, with another dt
+    integer(kind=4)    :: found(2)             ! a record at the first, at the last step's start
+    integer(kind=4), dimension(1) :: dimids
+    real(kind=8), allocatable :: tvals(:)
+    real(kind=8)       :: tscale, dt_file, t_first, t_last, tol
+    character(len=1024) :: msg, fname
+
+    nvar = 0 ; flag = 0 ; found = 0 ; dt_file = -1._8 ; fname = ''
+    t_first = start_time
+    t_last  = start_time + dt*dble(ntimes-1)
+    tol = 0.25_8*dt
+
+    if (mynode == 0) then
+      do ifile=1,max_frc
+        ierr = nf90_open(frcfiles(ifile), nf90_nowrite, ncid)
+        if (ierr /= nf90_noerr) cycle
+        do k=1,6
+          if (nf90_inq_varid(ncid, trim(vn(k)), vid) == nf90_noerr) nvar(k) = nvar(k) + 1
+        enddo
+        if (nf90_inq_varid(ncid, trim(vn(1)), vid) == nf90_noerr) then
+          if (fname == '') fname = frcfiles(ifile)
+          if (nf90_get_att(ncid, nf90_global, 'dt', dt_file) /= nf90_noerr) dt_file = -1._8
+          if (abs(dt_file - dt) > 1.e-6_8) flag(2) = flag(2) + 1
+          if (nf90_inq_varid(ncid, step_tname, tid) /= nf90_noerr) then
+            flag(1) = flag(1) + 1
+          else
+            ierr = nf90_inquire_variable(ncid, tid, dimids=dimids)
+            ierr = nf90_inquire_dimension(ncid, dimids(1), len=nrec)
+            if (nrec > 0) then
+              allocate(tvals(nrec))
+              ierr = nf90_get_var(ncid, tid, tvals)
+              tscale = time_scale_to_days(ncid, tid, step_tname, frcfiles(ifile))*86400._8
+              tvals = tvals*tscale
+              if (any(abs(tvals - t_first) <= tol)) found(1) = 1
+              if (any(abs(tvals - t_last)  <= tol)) found(2) = 1
+              deallocate(tvals)
+            endif
+          endif
+        endif
+        ierr = nf90_close(ncid)
+      enddo
+    endif
+    call MPI_Bcast(nvar,6,MPI_INTEGER,0,ocean_grid_comm,ierr)
+    call MPI_Bcast(flag,2,MPI_INTEGER,0,ocean_grid_comm,ierr)
+    call MPI_Bcast(found,2,MPI_INTEGER,0,ocean_grid_comm,ierr)
+    call MPI_Bcast(dt_file,1,MPI_DOUBLE_PRECISION,0,ocean_grid_comm,ierr)
+    call MPI_Bcast(fname,len(fname),MPI_CHARACTER,0,ocean_grid_comm,ierr)
+
+    do k=1,6
+      if (nvar(k) == 0) then
+        write(msg,'(A)') 'no file in frcfiles holds '''//trim(vn(k))//''': offline_read_step_fields needs the six '//&
+        &'fields of the online run''s wrt_offline_step (OFFLINE_STEP_OUTPUT_SETTINGS)'
+        call error_log%raise_global(context='offline_frc/'//sr_name, info=trim(msg))
+      endif
+    enddo
+    if (nvar(1) > 0) then
+      if (flag(1) > 0) then
+        write(msg,'(A)') 'a file in frcfiles holding FlxU_pred has no time variable '''//step_tname//''''
+        call error_log%raise_global(context='offline_frc/'//sr_name, info=trim(msg))
+      elseif (flag(2) > 0) then
+        write(msg,'(A,F12.3,A,F12.3,A)') 'a per-step file in frcfiles was written with dt =', dt_file,&
+        &' s (global attribute dt, -1 if absent) but the run has dt =', dt, ' s'
+        call error_log%raise_global(context='offline_frc/'//sr_name, info=trim(msg))
+      else
+        if (found(1) == 0) then
+          write(msg,'(A,F14.1,A)') 'no per-step record at the start of the first step, t =', t_first,&
+          &' s (offstep_time): the files must hold a record for every step start of the run'
+          call error_log%raise_global(context='offline_frc/'//sr_name, info=trim(msg))
+        endif
+        if (found(2) == 0) then
+          write(msg,'(A,F14.1,A)') 'no per-step record at the start of the last step, t =', t_last,&
+          &' s (offstep_time): the files must hold a record for every step start of the run'
+          call error_log%raise_global(context='offline_frc/'//sr_name, info=trim(msg))
+        endif
+      endif
+    endif
+    call error_log%abort_check()
+    if (mynode == 0) write(*,'(/7x,A,F10.3,A)') 'offline_read_step_fields: '//trim(fname)//', dt =', dt_file, ' s'
+
+    allocate( nc_fu_p%vdata(GLOBAL_2D_ARRAY,nz,1),   nc_fu_c%vdata(GLOBAL_2D_ARRAY,nz,1) )
+    allocate( nc_fv_p%vdata(GLOBAL_2D_ARRAY,nz,1),   nc_fv_c%vdata(GLOBAL_2D_ARRAY,nz,1) )
+    allocate( nc_ak_p%vdata(GLOBAL_2D_ARRAY,nz+1,1), nc_ak_c%vdata(GLOBAL_2D_ARRAY,nz+1,1) )
+    nc_fu_p%vdata = 0._8 ; nc_fu_c%vdata = 0._8
+    nc_fv_p%vdata = 0._8 ; nc_fv_c%vdata = 0._8
+    nc_ak_p%vdata = 0._8 ; nc_ak_c%vdata = 0._8
+
+  end subroutine init_offline_step_fields  !]
+
+!----------------------------------------------------------------------
+  subroutine set_offline_step_pred  ![
+
+    ! The predictor's FlxU, FlxV and AKs (Akt(:,:,:,iTandS)) of the step that starts at tdays,
+    ! in place of offline_flx and the read AKs for pre_step3d. Called before omega.
+
+    implicit none
+
+    call read_step_fields( nc_fu_p, nc_fv_p, nc_ak_p )
+
+  end subroutine set_offline_step_pred  !]
+
+!----------------------------------------------------------------------
+  subroutine set_offline_step_corr  ![
+
+    ! The corrector's FlxU, FlxV and AKs of the step that starts at tdays, in place of
+    ! offline_flx (at the half-step velocity) and the read AKs for step3d_t.
+
+    implicit none
+
+    call read_step_fields( nc_fu_c, nc_fv_c, nc_ak_c )
+
+  end subroutine set_offline_step_corr  !]
+
+!----------------------------------------------------------------------
+  subroutine read_step_fields( nc_fu, nc_fv, nc_ak )  ![
+
+    ! Read the step's record of three fields into FlxU, FlxV and Akt(:,:,:,iTandS),
+    ! then exchange the halos (set_frc_step_record does not).
+
+    implicit none
+    type (ncforce3d), intent(inout) :: nc_fu, nc_fv, nc_ak
+
+#ifdef PARALLEL_IO
+    pio_file_is_open = 0
+#endif
+    pio_gtype = '3Dur'
+    call set_frc_step_record( nc_fu, FlxU, 'u' )
+    pio_gtype = '3Dvr'
+    call set_frc_step_record( nc_fv, FlxV, 'v' )
+    pio_gtype = '3Dwr'
+    call set_frc_step_record( nc_ak, akt(:,:,:,iTandS) )
+
+    call exchange_xxx( FlxU, FlxV )
+    call exchange_xxx( akt(:,:,:,iTandS) )
+
+#ifdef PARALLEL_IO
+    if (pio_file_is_open == 1) then
+      call PIO_closefile(pio_FileDesc)
+    endif
+    pio_file_is_open = 0
+#endif
+
+  end subroutine read_step_fields  !]
 
 end module offline_frc

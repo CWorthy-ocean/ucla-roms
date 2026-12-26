@@ -537,6 +537,16 @@ With `MARBL`, naming `temp` or `salt` in `marbl_tracers_to_write` also adds it t
 | `output_period_frc` | Forcing output interval (s) (default `0`) |
 | `nrpf_frc` | Records per forcing file (default `0`) |
 
+### `OFFLINE_STEP_OUTPUT_SETTINGS`
+(read by module `offline_step_output.F90`; optional, an absent group means `wrt_offline_step = .false.`)
+
+Online run: writes, every step, the layer fluxes and the salinity diffusivity the tracer step uses, for an exact [offline replay](offline_tracers.md#8-exact-replay-at-any-physics-cadence) (`offline_read_step_fields` in [`OFFLINE_SETTINGS`](#offline_settings)). Off, nothing is allocated, copied or written, and the run and its other output files are unchanged.
+
+| Setting | Description |
+|--------|-------------|
+| `wrt_offline_step` | Write one record per step, in files `<root>_offstep.<date>[.<rank>].nc`, with `FlxU_pred`, `FlxV_pred`, `AKs_pred` (before `pre_step3d`) and `FlxU_corr`, `FlxV_corr`, `AKs_corr` (before `step3d_t`), stamped with the start of the step (`offstep_time`, seconds), if `.true.` (default `.false.`). Costs three 3-D arrays per rank. ROMS stops at start-up if `offline = .true.` as well |
+| `nrpf_offline_step` | Records per file, at least `1` (default `10`: about 18 GB a file at 962 x 642 x 60 points). A restarted run starts a new file |
+
 ### `SURF_FLX_OUTPUT_SETTINGS`
 (read by module `surf_flux.F90`)
 
@@ -711,6 +721,7 @@ Offline tracer mode: ROMS advances only the passive and CDR_LITE tracers (temper
 | `offline_diagnostics` | Print the OFF-VOL and OFF-INV budgets every `ninfo` steps if `.true.` (default). OFF-VOL: `colres_max` (column volume residual, at roundoff in `'diagnose'` and `'carry'`), `vol` and `vol_resid` (domain volume against the net inflow through the open boundaries and rivers and the rain minus evaporation volume: at roundoff in `'carry'`; in `'diagnose'` the reset to the saved surface each step leaks by design, in `'read'` it measures how far the saved surface is from the transports and P - E), `zeta_dmax` and `zeta_drms` (diagnosed minus saved surface) and `pe_vol`, the cumulative rain minus evaporation volume (m3, positive for rain). OFF-INV: one line per tracer |
 | `offline_flux_cor` | Add the barotropic flux correction `du_cor0` read from `frcfiles` if `.true.` (default `.false.`); needs `offline_zeta_mode = 'carry'` and `offline_bulk_frc = .false.`: the correction is made for the rain and evaporation the driver uses, the saved one (`offline_read_swflx = .true.`) or none, never the bulk recomputation. The correction file's global attribute `swflx_source` must be `none` (made for no P - E) with `offline_read_swflx = .false.`, or `saved:NAME` with `.true.`; any other value stops the run, and a file without the attribute is not checked |
 | `offline_reuse_physics` | Take the physics at `n` from the previous step's `n+1` instead of reading it again if `.true.` (default; the same result, bit for bit) |
+| `offline_read_step_fields` | Read the online run's per-step fluxes and `AKs` (`wrt_offline_step` in [`OFFLINE_STEP_OUTPUT_SETTINGS`](#offline_step_output_settings)) from `frcfiles`, one record per step by its time with no interpolation, in place of the fluxes and `AKs` rebuilt from the saved physics, if `.true.` (default `.false.`): the replay is exact at any physics cadence. Needs `offline_zeta_mode = 'carry'`; not with `offline_flux_cor`. The files must hold the six fields, have been written with this run's `dt` (global attribute `dt`) and hold a record at the start of the first and of the last step, else the run stops at start-up; a missing record in between stops it at that step. See [Offline tracers](offline_tracers.md#8-exact-replay-at-any-physics-cadence) |
 | `offline_read_ts` | Also read the saved salt each step, which the output files then carry, if `.true.` (default `.false.`) |
 | `offline_time_name` | Time variable of the saved physics, in seconds or days (default `'ocean_time'`) |
 | `offline_ubar_from_u` | The physics files hold no ubar, vbar: the barotropic flux is the vertical integral of u, v if `.true.` (default `.false.`) |
@@ -729,6 +740,7 @@ With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SE
 - `offline_read_ts = .true.` without `salinity = .true.` (`PARAM_SETTINGS`): salt would go to a passive tracer slot.
 - `passive_horizontal = 'mpdata'` or `passive_posdef_limit = .true.` (`TRACER_ADVECTION_SETTINGS`): their fluxes bypass the budget the offline run reads.
 - no passive or CDR_LITE tracer (`nt_passive`, `nt_cdr_oae`, `nt_cdr_dor` all zero).
+- `offline_read_step_fields = .true.` without `offline_zeta_mode = 'carry'` or with `offline_flux_cor = .true.`, and `wrt_offline_step = .true.` (`OFFLINE_STEP_OUTPUT_SETTINGS`): an offline run has no online fluxes to save.
 - `offline_zeta_mode` not one of the three choices, `offline_flux_cor` without `'carry'` or with `offline_bulk_frc = .true.` (the correction is made for the saved rain and evaporation or none, not for the bulk recomputation), or an `offline_relax_zeta` that is negative or has `dt*offline_relax_zeta >= 1`.
 
 `ndtfast` (`TIME_STEPPING`) is not required offline, since the barotropic mode is not stepped.

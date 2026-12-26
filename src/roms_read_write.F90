@@ -308,6 +308,7 @@ module roms_read_write
   public :: insert_nodes
   public :: findstr,append_date_node
   public :: set_frc_data
+  public :: set_frc_step_record
   public :: init_output_indices
   public :: find_new_record
   public :: time_scale_to_days
@@ -1244,6 +1245,50 @@ contains
     endif
   end subroutine set_frc_data_3d  !]
 ! ----------------------------------------------------------------------
+  subroutine set_frc_step_record(nc,var3d,gtype)  ![
+    ! The one record of a 3-D variable that is stamped with the start of the
+    ! current step (tdays), with no time interpolation: the offline replay of
+    ! the per-step fields (offline_read_step_fields). nc%vdata has one time slot.
+    ! set_frc_data would need a record after the target time (the last step has
+    ! none), so the search asks for the first record after tdays minus a quarter
+    ! step and then requires that record to be at tdays within a quarter step.
+    ! The search goes on from the record read last, across the files of frcfiles.
+    ! The caller has set pio_gtype and opens/closes the PIO file around the reads.
+    implicit none
+    character(len=19) :: sr_name = "set_frc_step_record"
+    type(ncforce3d),            intent(inout) :: nc
+    real(kind=8),dimension(:,:,:),intent(out) :: var3d
+    character(len=1), optional, intent(in)    :: gtype ! horizontal grid of the field: 'r' (default), 'u' or 'v'
+    real(kind=8)     :: modtime, tol
+    character(len=1) :: gt
+    character(len=512) :: msg
+
+    gt = 'r'
+    if (present(gtype)) gt = gtype
+    tol = 0.25_8*dt*sec2day
+    modtime = tdays - tol
+
+    ! find_new_record's first-search branch wants a record before the target:
+    ! start at the first file, before its first record
+    if (nc%ifile == 0) then
+      nc%ifile = 1
+      nc%irec  = 0
+    endif
+
+    call fill_frc_slice_aux3d(nc,modtime,1,1,gtype=gt)   ! bry = 1: no log line per read
+
+    if (abs(nc%times(1) - tdays) > tol) then
+      write(msg,'(A,F16.6,A,F16.6,A)') "'"//trim(nc%vname)//"': no record at the start of the step, t =",&
+      &tdays*86400._8, ' s; the first record after it is at t =', nc%times(1)*86400._8,&
+      &' s (the per-step file must hold a record for every step start of the run)'
+      call error_log%raise_global(context=module_name//"/"//sr_name, info=trim(msg))
+    endif
+    call error_log%abort_check()
+
+    var3d = nc%vdata(:,:,:,1)
+
+  end subroutine set_frc_step_record  !]
+
   subroutine set_frc_data_surf(nc,var2d,gtype)  ![
     implicit none
     ! Specifically for 2-dimensional surface forcing data

@@ -21,7 +21,7 @@ Write a history file (or an averages file) that holds, on the same grid as the o
 
 All of these are on by default except that you must switch on the file itself (`wrt_file_his`). Only `temp` is used as a surface field, for the gas transfer velocity of CDR-LiTE tracers and for evaporation. Without `ubar` and `vbar` set `offline_ubar_from_u = .true.`; the barotropic flux is then taken from `u` and `v`, and the diagnosed free surface differs a little more from the saved one.
 
-How often to save is the choice that matters most. Offline ROMS interpolates the saved fields linearly in time between records and rebuilds the barotropic flux from them. The saved free surface and the flux then agree only when the records are close together. With records hours or days apart, `'diagnose'` leaks tracer at every step and `'carry'` drifts away from the saved surface (section 3). Save every step of the online run if you can, or at least every few steps. The offline `dt` need not equal the online one.
+How often to save is the choice that matters most. Offline ROMS interpolates the saved fields linearly in time between records and rebuilds the barotropic flux from them. The saved free surface and the flux then agree only when the records are close together. With records hours or days apart, `'diagnose'` leaks tracer at every step and `'carry'` drifts away from the saved surface (section 3). Save every step of the online run if you can, or at least every few steps. The offline `dt` need not equal the online one. For an exact replay at any cadence, see section 8.
 
 Two more points:
 
@@ -129,3 +129,16 @@ With `offline_skip_zero_tracers = .true.` (default) the step leaves out each pas
 - At several ranks, the `OFF-INV` inventory of a tracer whose per-rank sums nearly cancel can differ in its last digits from that of a run stepping every tracer, because the ranks' sums are added in another order. The fields are the same.
 - Rank 0 logs `OFFLINE skip:` lines: at start-up how many tracers are zero, before the first predictor how many are skipped (`tracers skipped from the first step on`), and `tracer stepped from now on` with the step number and the tracer name as each one starts.
 
+## 8. Exact replay at any physics cadence
+
+With physics saved every few steps or less often, the offline fluxes are rebuilt from interpolated fields and the tracers differ from the online ones, most on fast tidal flow. The online run can instead save, at every step, the fluxes and vertical diffusivities its tracer step used, and the offline run can read them.
+
+**Online.** Set `wrt_offline_step = .true.` in [`OFFLINE_STEP_OUTPUT_SETTINGS`](runtime_settings.md#offline_step_output_settings). Each step the run writes one record, stamped with the start of the step, of six fields: `FlxU_pred`, `FlxV_pred` and `AKs_pred`, as they are just before the predictor (`pre_step3d`), and `FlxU_corr`, `FlxV_corr` and `AKs_corr`, as they are just before the corrector (`step3d_t`). The files are `<root>_offstep.<date>.nc` (per rank without PIO), a new one every `nrpf_offline_step` records and at each restart. The online results and its other output files are unchanged.
+
+**Offline.** List the `_offstep` files in `frcfiles`, next to the physics files, and set `offline_read_step_fields = .true.` with `offline_zeta_mode = 'carry'` (and no `offline_flux_cor`). Each step reads its record by the step's start time, with no interpolation: the predictor takes `FlxU`, `FlxV` and `AKs` from the `_pred` fields, the corrector from the `_corr` fields, and the barotropic flux that advances the free surface is the column sum of the corrector's flux. The physics files are still read (zeta, u, v, the surface fields and the boundary values), so they may be saved as rarely as you like. ROMS stops at start-up unless the six fields are in `frcfiles`, the files were written with this run's `dt`, and records exist at the start of the first and of the last step; a record missing in between stops the run at that step.
+
+On a fast tidal channel the replay was shown exact, to roundoff, with the physics saved every 20 min and every 1 h. The test suite replays a small box with the physics saved every third step, per rank and with PIO, to 1e-12 (with `obc_t = 'gradient'`, see the limit below).
+
+**Cost.** A record is six 3-D double fields: about 1.8 GB per step at 962 x 642 x 60 points, 64 GB per model hour at `dt = 100 s`, and three more 3-D arrays per rank in the online run. This cost has not been verified at production scale, nor have the write time and the read time.
+
+**Limit.** Tracer boundary values with radiation conditions (`obc_t = 'orlanski'`) still use the half-step velocity of the interpolated physics, not the online one, so a run with them is not exact at the open boundaries; in the small test box the replay then differs from the online tracers by 5e-4 where the same run without the read differs by 7e-3.

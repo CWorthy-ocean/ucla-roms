@@ -280,6 +280,22 @@ STOPS = {
     "offline_relax_zeta_rate_too_large": ("OFFLINE_SETTINGS", {"offline_relax_zeta": 1.0},
                                           ["OFFLINE_SETTINGS: offline = .true. needs dt*offline_relax_zeta < 1 "
                                            "(the rate is in 1/s): offline_relax_zeta ="]),
+    "offline_read_step_fields_without_carry": ("OFFLINE_SETTINGS", {"offline_read_step_fields": True},
+                                               ["OFFLINE_SETTINGS: offline = .true. with offline_read_step_fields = "
+                                                ".true. needs offline_zeta_mode = 'carry'"]),
+    "offline_read_step_fields_with_flux_cor": ("OFFLINE_SETTINGS", {"offline_read_step_fields": True,
+                                                                    "offline_zeta_mode": "carry",
+                                                                    "offline_flux_cor": True},
+                                               ["OFFLINE_SETTINGS: offline = .true. with offline_read_step_fields = "
+                                                ".true. does not work with offline_flux_cor = .true."]),
+    "offline_with_wrt_offline_step": ("OFFLINE_STEP_OUTPUT_SETTINGS", {"wrt_offline_step": True},
+                                      ["OFFLINE_SETTINGS: offline = .true. does not work with wrt_offline_step = "
+                                       ".true. (OFFLINE_STEP_OUTPUT_SETTINGS): an offline run has no online fluxes "
+                                       "to save"]),
+    "step_output_nrpf_zero": ("OFFLINE_STEP_OUTPUT_SETTINGS", {"wrt_offline_step": True,
+                                                                       "nrpf_offline_step": 0},
+                                      ["OFFLINE_STEP_OUTPUT_SETTINGS: wrt_offline_step = .true. needs "
+                                       "nrpf_offline_step >= 1"]),
 }
 # the switch in `keys` is on and its rate is left out
 RATE_LEFT_OUT = {

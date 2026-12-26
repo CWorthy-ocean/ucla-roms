@@ -277,6 +277,7 @@ contains
     use cdr_gas_exch_output, only: init_cdr_gas_exch_output, do_cdr_gas_exch_output
 #endif
     use frc_output, only: init_frc_output, wrt_frc
+    use offline_step_output, only: init_offline_step_output, wrt_offline_step
     use analytical, only: ana_init, ana_vmix
     use get_init_mod, only: get_init
     use grid_stiffness_mod, only: grid_stiffness
@@ -482,6 +483,7 @@ contains
       call init_upscale
     endif
     if (wrt_frc) call init_frc_output
+    if (wrt_offline_step) call init_offline_step_output
 
     mpi_master_only write(*,'(/1x,A/)')&
     &'main :: initialization complete, started time-stepping.'
@@ -524,6 +526,7 @@ contains
     use scalars, only: lmd_mixing
     use step2d_mod, only: step2d
     use step3d_t_mod, only: step3d_t
+    use offline_step_output, only: wrt_offline_step, save_offline_step_pred, wrt_offline_step_output
     use tracer_adv_mod, only: report_posdef_limit
     use step3d_uv_mod, only: step3d_uv1, step3d_uv2
     use visc3d_mod, only: visc3d => visc3d_s
@@ -603,6 +606,9 @@ contains
     call reg_tic(rg_prsgrd)
     call prsgrd
     call reg_toc(rg_prsgrd)
+
+    ! the predictor's fluxes and AKs, for the offline replay (OFFLINE_STEP_OUTPUT_SETTINGS)
+    if (wrt_offline_step) call save_offline_step_pred
 
     call reg_tic(rg_pre_step3d)
     call pre_step3d(0)  ! u is m/s here
@@ -710,6 +716,9 @@ contains
 
     call omega
     call reg_toc(rg_uv2_omega)
+
+    ! with the corrector's: one record stamped with the start of the step (time is still at n)
+    if (wrt_offline_step) call wrt_offline_step_output
 
     call reg_tic(rg_step3d_t)
     call step3d_t(0, tstep=iic)

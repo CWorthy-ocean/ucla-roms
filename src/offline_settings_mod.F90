@@ -42,6 +42,10 @@ module offline_settings_mod
   !                      in frcfiles holding du_cor0 (needs 'carry'). It is made
   !                      for the P - E the driver uses: the saved one
   !                      (offline_read_swflx) or none, never offline_bulk_frc.
+  ! offline_read_step_fields: replay the online run's per-step fluxes and vertical
+  !                      diffusivities (OFFLINE_STEP_OUTPUT_SETTINGS, offline_step_output.F90)
+  !                      in place of those rebuilt from the saved physics; exact at
+  !                      any physics cadence. Needs 'carry'; not with offline_flux_cor.
   ! offline_reuse_physics: take the physics at n of a step from the previous
   !                      step's n+1 instead of reading it again (the same
   !                      result, bit for bit).
@@ -65,6 +69,7 @@ module offline_settings_mod
   logical,           public, protected :: offline_diagnostics   = .true.
   logical,           public, protected :: offline_flux_cor      = .false.
   logical,           public, protected :: offline_reuse_physics = .true.
+  logical,           public, protected :: offline_read_step_fields = .false.
   logical,           public, protected :: offline_read_ts       = .false.
   logical,           public, protected :: offline_skip_zero_tracers = .true.
   character(len=64), public, protected :: offline_time_name     = 'ocean_time'
@@ -91,7 +96,7 @@ contains
     namelist /OFFLINE_SETTINGS/ offline, offline_zeta_mode, offline_relax_zeta,&
     &                           offline_bulk_frc, offline_read_swflx, offline_diagnostics,&
     &                           offline_flux_cor, offline_reuse_physics,&
-    &                           offline_read_ts, offline_time_name,&
+    &                           offline_read_step_fields, offline_read_ts, offline_time_name,&
     &                           offline_ubar_from_u, offline_skip_zero_tracers
 
     offline = .false.
