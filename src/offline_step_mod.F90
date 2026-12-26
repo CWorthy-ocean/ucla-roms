@@ -326,7 +326,8 @@ module offline_step_mod
   &offline_read_swflx, offline_diagnostics, offline_flux_cor, offline_reuse_physics, offline_ubar_from_u,&
   &offline_skip_zero_tracers, offline_read_step_fields, offline_substeps
   use ocean_vars, only: FlxU, FlxV
-  use offline_substep_mod, only: substep_zone, substep_inner, substep_outer_finish, substep_save_hz_n
+  use offline_substep_mod, only: substep_zone, substep_inner, substep_outer_finish, substep_save_hz_n,&
+  &                              substep_save_ak_n, substep_save_flx_n, substep_set_flx_np1, substep_active
   implicit none
   private
 
@@ -1129,6 +1130,7 @@ contains
     implicit none
     integer(kind=4) :: k, nstep
     logical :: first, do_log, reuse, carried
+    real(kind=8), allocatable :: flxu_c(:,:,:), flxv_c(:,:,:)   ! the corrector's FlxU, FlxV, set aside for F(n+1)
 
     time  = start_time + dt*float(iic-ntstart)
     tdays = time*sec2day
@@ -1184,6 +1186,7 @@ contains
     ! (offline_reuse_physics) is bit for bit what a restarted run reads there
     tdays = (start_time + dt*float(iic+1-ntstart))*sec2day
     frc_time = 'current'
+    if (offline_substeps) call substep_save_ak_n   ! AKs at n, which the sub-steps interpolate from
     call set_offline_frc( knp1, .true. ) ! zeta(knp1), ubar/vbar(knp1), u/v(3-nstp), AKs, T
     tdays = time*sec2day
 
@@ -1251,6 +1254,7 @@ contains
     else
       call offline_flx( 0, du_n, dv_n ) ! FlxU,FlxV from u(nrhs=nstp), Hz(n)
     endif
+    if (offline_substeps) call substep_save_flx_n    ! FlxU, FlxV at n, which the sub-steps interpolate from
     call omega                       ! We,Wi at n
 
     call finish_skip_check           ! decided before the predictor reads the stepped tracers
@@ -1335,6 +1339,19 @@ contains
     call reg_tic(rg_step3d_t)        ! the sub-steps included
     if (offline_substeps) then       ! the zone of fast columns takes N sub-steps first (offline_substep_mod)
       call substep_zone
+      if (substep_active() .and. .not. offline_read_step_fields) then
+        ! the transports at n+1 for the sub-steps: offline_flx on u(n+1) and Hz(n+1), the barotropic flux
+        ! du_p, dv_p of n+1 (set by offline_bar_flux; nothing changes it before this point, and
+        ! substep_set_flx_np1 removes the column sum anyway); FlxU, FlxV go back to the corrector's
+        allocate( flxu_c(GLOBAL_2D_ARRAY,nz), flxv_c(GLOBAL_2D_ARRAY,nz) )
+        flxu_c(:,:,:) = FlxU(:,:,:) ; flxv_c(:,:,:) = FlxV(:,:,:)
+        nrhs = knp1
+        call offline_flx( 0, du_p, dv_p )
+        call substep_set_flx_np1
+        FlxU(:,:,:) = flxu_c(:,:,:) ; FlxV(:,:,:) = flxv_c(:,:,:)
+        nrhs = 3
+        deallocate( flxu_c, flxv_c )
+      endif
       call substep_inner( pre_step3d_box, step3d_t_box )
     endif
     call step3d_t(0, tstep=iic)      ! -> t at n+1, incl. vertical diffusion

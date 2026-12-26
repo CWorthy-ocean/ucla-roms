@@ -4,19 +4,34 @@ module offline_substep_mod
   !
   ! In a zone of fast columns the tracers advance N times with dt/N while the cells outside
   ! the zone hold; the faces between the zone and the outside carry the flux summed over the
-  ! sub-steps, which the ordinary step then applies to the outside cells. The transports (FlxU,
-  ! FlxV, total W) are the corrector's and stay fixed; the layer thickness moves linearly from
-  ! Hz(n) to Hz(n+1), so each sub-step is 1/N of the step's own volume budget and a uniform
-  ! tracer stays uniform.
+  ! sub-steps, which the ordinary step then applies to the outside cells.
+  !
+  ! Physics in time. The layer thickness moves linearly from Hz(n) to Hz(n+1). Unless
+  ! offline_read_step_fields is on, the transports and the vertical diffusivity move too:
+  !   FlxU, FlxV  the corrector's F_c plus an offset linear in time, (t - 1/2)*d, where t in 0..1 is the
+  !               time in the step (sub-step m: predictor t = (m-1)/N, corrector t = (m-1/2)/N) and d
+  !               is F(n+1) - F(n) with its column sum removed (substep_set_flx_np1; F(n) is kept by
+  !               substep_save_flx_n, F(n+1) is offline_flx on Hz(n+1) and u(n+1)). The offset has no
+  !               column sum, so every sub-step keeps the step's barotropic transport, Hz stays linear
+  !               in time and a uniform tracer stays uniform.
+  !   Akt (AKs)   linear from AKs at n (kept by substep_save_ak_n) to AKs at n+1, taken at the end
+  !               of the sub-step, as a plain dt/N run uses AKs at the end of each of its steps.
+  !   We, Wi      recomputed at each stage of each sub-step (omega_box, on the box) from that stage's
+  !               FlxU, FlxV and Hz, with the stage's dt/N.
+  ! With offline_read_step_fields the saved per-step fields have no n+1 value, so the transports and
+  ! AKs stay frozen at the step's (the corrector's FlxU, FlxV and AKs at n+1); W is still recomputed
+  ! per stage on the current Hz. Hz alone moves.
   !
   ! The inner pass runs on each rank's box around the zone only: the ordinary predictor and
   ! corrector (pre_step3d_box, step3d_t_box) over the box, the state saved, set and restored
   ! over a region around it, and halo exchanges only between ranks whose shared edge the zone
-  ! crosses. A rank without zone cells does no sub-step work. Per zone step every rank still
-  ! makes the two omega calls of the dt/N split (omega exchanges We, Wi) and copies We, Wi.
+  ! crosses. A rank without zone cells does no sub-step work (and no collective call).
   !
-  ! Per step, from roms_step_offline (offline_step_mod), after the corrector's omega:
+  ! Per step, from roms_step_offline (offline_step_mod):
+  !   substep_save_hz_n, substep_save_ak_n, substep_save_flx_n   the step's n values, before they change
+  !   (after the corrector's omega:)
   !   substep_zone         the zone, its edge faces, N and this rank's box and region, once
+  !   substep_set_flx_np1  zone steps: the transport change over the step (the driver put F(n+1) in FlxU, FlxV)
   !   substep_inner        N sub-steps; the step's own state is saved before and restored after
   !   (the ordinary step3d_t, which calls offline_sub_edge_flux on the edge faces)
   !   substep_outer_finish the zone cells take the end value of the sub-steps
@@ -42,9 +57,10 @@ module offline_substep_mod
   ! offline_substep_nmax (offline_settings_mod).
   !
   ! The edge-face list and the box assume one tile per rank (NSUB_X = NSUB_E = 1, as the build
-  ! sets them). Storage: hz_n (full, from the first step on), we_s, wi_s (full, from the first
-  ! zone step on), and over R only: the stepped tracers' three slots and their end values,
-  ! hz_np1 and four W splits, grown when R leaves their bounds or the number of stepped tracers changes.
+  ! sets them). Storage: full arrays hz_n, ak_n, flx_n_u, flx_n_v (from the first step on; the last
+  ! three only when the physics varies), and over R only: the stepped tracers' three slots and their end
+  ! values, hz_np1, the step's We, Wi, FlxU, FlxV and AKs (saved and restored), and the transport change
+  ! du_sub, dv_sub, grown when R leaves their bounds or the number of stepped tracers changes.
 
 #include "set_global_definitions.h"
 
@@ -55,6 +71,7 @@ module offline_substep_mod
   private
 
   public :: substep_zone, substep_inner, substep_outer_finish, offline_sub_edge_flux, substep_save_hz_n
+  public :: substep_save_ak_n, substep_save_flx_n, substep_set_flx_np1, substep_active
   public :: in_inner_pass
 
   real(kind=8),    parameter :: c_fast = 0.9_8     ! a column is fast above this Courant number
@@ -97,10 +114,13 @@ module offline_substep_mod
   end type buffer_t
   type(buffer_t) :: sbuf(4), rbuf(4)
 
-  ! thickness at n (saved by the driver, full), the step's own We, Wi (full); over R: Hz(n+1) and the two
-  ! splits for dt/N
-  real(kind=8), allocatable :: hz_n(:,:,:), we_s(:,:,:), wi_s(:,:,:)
-  real(kind=8), allocatable :: hz_np1(:,:,:), we_p(:,:,:), wi_p(:,:,:), we_c(:,:,:), wi_c(:,:,:)
+  ! saved by the driver, full: thickness at n, AKs at n, the transports at n
+  real(kind=8), allocatable :: hz_n(:,:,:), ak_n(:,:,:), flx_n_u(:,:,:), flx_n_v(:,:,:)
+  ! over R: Hz(n+1); the step's own We, Wi, FlxU, FlxV (the corrector's) and AKs at n+1; the transport change
+  ! over the step with its column sum removed (du_sub, dv_sub)
+  real(kind=8), allocatable :: hz_np1(:,:,:), we_s(:,:,:), wi_s(:,:,:), fu_c(:,:,:), fv_c(:,:,:), ak_np1(:,:,:)
+  real(kind=8), allocatable :: du_sub(:,:,:), dv_sub(:,:,:)
+  logical :: flx_vary = .false.     ! this step's du_sub, dv_sub are set (substep_set_flx_np1 ran)
   ! over R: the three tracer slots of the stepped tracers at entry, and the zone's value at the end of the sub-steps
   real(kind=8), allocatable :: tsv(:,:,:,:,:), tend(:,:,:,:)
   ! the bounds the R-sized arrays are allocated with: they only grow (to the union of the regions so far); set when
@@ -144,6 +164,77 @@ contains
   end subroutine substep_save_hz_n  !]
 
   !----------------------------------------------------------------------
+  subroutine substep_save_ak_n  ![
+    ! Keep AKs at n (Akt(:,:,:,iTandS) as it is before the driver reads AKs at n+1 into it), which the
+    ! sub-steps interpolate from. Not needed with offline_read_step_fields (the physics stays frozen).
+    use mixing, only: akt
+    use tracers, only: iTandS
+    use offline_settings_mod, only: offline_read_step_fields
+    implicit none
+
+    if (offline_read_step_fields) return
+    if (.not. allocated(ak_n)) allocate( ak_n(GLOBAL_2D_ARRAY,0:nz) )
+    ak_n(:,:,:) = akt(:,:,:,iTandS)
+  end subroutine substep_save_ak_n  !]
+
+  !----------------------------------------------------------------------
+  subroutine substep_save_flx_n  ![
+    ! Keep the transports at n (the predictor's FlxU, FlxV), which the sub-steps interpolate from.
+    use ocean_vars, only: flxu, flxv
+    use offline_settings_mod, only: offline_read_step_fields
+    implicit none
+
+    if (offline_read_step_fields) return
+    if (.not. allocated(flx_n_u)) allocate( flx_n_u(GLOBAL_2D_ARRAY,nz), flx_n_v(GLOBAL_2D_ARRAY,nz) )
+    flx_n_u(:,:,:) = flxu(:,:,:) ; flx_n_v(:,:,:) = flxv(:,:,:)
+  end subroutine substep_save_flx_n  !]
+
+  !----------------------------------------------------------------------
+  logical function substep_active()  ![
+    ! This step has a zone (after substep_zone).
+    substep_active = (phase /= PH_NONE)
+  end function substep_active  !]
+
+  !----------------------------------------------------------------------
+  subroutine substep_set_flx_np1  ![
+    ! The driver has put F(n+1), the transports on Hz(n+1), in FlxU, FlxV (on a zone step, and not with
+    ! offline_read_step_fields). Store over R the change since n with its column sum removed, per face:
+    ! d(k) = F(n+1,k) - F(n,k); the face's sum s of d is taken out in proportion to the layer thickness
+    ! of Hz(n+1), so the offset adds no barotropic transport.
+    use ocean_vars, only: hz, flxu, flxv
+    implicit none
+    integer(kind=4) :: i, j, k
+    real(kind=8)    :: s, hs, dfu(nz), hf(nz)
+
+    flx_vary = .true.
+    if (phase == PH_NONE .or. .not. rank_zone) return
+    call size_region_arrays
+    du_sub(ri0:ri1,rj0:rj1,:) = 0._8 ; dv_sub(ri0:ri1,rj0:rj1,:) = 0._8
+    do j=rj0,rj1
+      do i=ri0+1,ri1
+        s = 0._8 ; hs = 0._8
+        do k=1,nz
+          dfu(k) = flxu(i,j,k) - flx_n_u(i,j,k)
+          hf(k)  = 0.5_8*( hz(i-1,j,k) + hz(i,j,k) )
+          s = s + dfu(k) ; hs = hs + hf(k)
+        enddo
+        if (hs > 0._8) du_sub(i,j,:) = dfu(:) - s*hf(:)/hs
+      enddo
+    enddo
+    do j=rj0+1,rj1
+      do i=ri0,ri1
+        s = 0._8 ; hs = 0._8
+        do k=1,nz
+          dfu(k) = flxv(i,j,k) - flx_n_v(i,j,k)
+          hf(k)  = 0.5_8*( hz(i,j-1,k) + hz(i,j,k) )
+          s = s + dfu(k) ; hs = hs + hf(k)
+        enddo
+        if (hs > 0._8) dv_sub(i,j,:) = dfu(:) - s*hf(:)/hs
+      enddo
+    enddo
+  end subroutine substep_set_flx_np1  !]
+
+  !----------------------------------------------------------------------
   logical function near_open(i, j)  ![
     ! Within 2 cells of an open boundary, at the physical edges of the domain only.
     implicit none
@@ -172,8 +263,8 @@ contains
     real(kind=8)    :: c, cc, cmax
     logical         :: in_box, grown
     integer(kind=4) :: nfast, counts(2), ng
-    logical         :: log_step
-    real(kind=8)    :: cfast, cmaxes(2)
+    logical         :: log_step, any_zone, need_counts
+    real(kind=8)    :: cfast, cmaxes(3)
     character(len=16) :: ctext, ntext
 
     if (.not. allocated(zone)) then
@@ -223,7 +314,8 @@ contains
     enddo
     call exchange_xxx(zone)
 
-    ! global column count and the largest Courant number in the zone
+    ! the largest Courant number in the zone and whether any rank has a zone column: one reduction per
+    ! step (a max over cmax, cfast and the zone flag); the column counts only where they are printed
     nzone = 0 ; cmax = 0._8
     do j=1,ny
       do i=1,nx
@@ -233,19 +325,26 @@ contains
         endif
       enddo
     enddo
-    counts = (/ nzone, nfast /) ; cmaxes = (/ cmax, cfast /)
-    call mpi_allreduce(mpi_in_place, counts, 2, mpi_integer, mpi_sum, ocean_grid_comm, ierr)
-    call mpi_allreduce(mpi_in_place, cmaxes, 2, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
-    nzone = counts(1) ; nfast = counts(2) ; cmax = cmaxes(1) ; cfast = cmaxes(2)
+    cmaxes = (/ cmax, cfast, merge(1._8, 0._8, nzone > 0) /)
+    call mpi_allreduce(mpi_in_place, cmaxes, 3, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
+    cmax = cmaxes(1) ; cfast = cmaxes(2) ; any_zone = cmaxes(3) > 0.5_8
     ng = iic - ntstart + 1
     log_step = mod(ng,max(ninfo,1)) == 0 .or. ng == ntimes
+    ! cfast > 0 on some rank is the same as nfast > 0 in total (a fast column left out has c > c_fast)
+    need_counts = log_step .or. (cfast > 0._8 .and. .not. fast_logged)
+    if (need_counts) then       ! every rank has the same log_step, cfast and fast_logged
+      counts = (/ nzone, nfast /)
+      call mpi_allreduce(mpi_in_place, counts, 2, mpi_integer, mpi_sum, ocean_grid_comm, ierr)
+      nzone = counts(1) ; nfast = counts(2)
+    endif
     ! the fast columns left out: on the zone line's cadence, and the first time it happens
-    if (nfast > 0 .and. mynode == 0 .and. (log_step .or. .not. fast_logged)) &
+    if (cfast > 0._8 .and. mynode == 0 .and. (log_step .or. .not. fast_logged)) &
     &  write(*,'(1x,A,I0,1x,I0,A,F0.3)') 'OFFLINE substeps: step ', iic, nfast,&
     &  ' fast columns left out (open-boundary band or river), max Courant ', cfast
-    if (nfast > 0) fast_logged = .true.
+    if (cfast > 0._8) fast_logged = .true.
 
-    if (nzone > 0) then
+    flx_vary = .false.
+    if (any_zone) then
       if (offline_substep_n > 0) then
         nsub = offline_substep_n
       elseif (cmax/c_sub <= real(offline_substep_nmax,8)) then
@@ -266,7 +365,7 @@ contains
       &  ' zone max Courant ', cmax
     endif
 
-    if (nzone == 0) return
+    if (.not. any_zone) return
     phase = PH_OUTER     ! set to PH_INNER by substep_inner; the edge sums exist from here
     call build_edge_faces
     if (allocated(esum_u)) deallocate(esum_u)
@@ -520,38 +619,50 @@ contains
   end subroutine zone_exchange  !]
 
   !----------------------------------------------------------------------
-  subroutine save_state  ![
-    ! The run-scoped state the inner pass swaps: dt, forw_start, nrhs, nnew, We and Wi (every rank: the two
-    ! omega calls change them over the whole tile), and over R Hz and the tracer slots. restore_state puts it
-    ! back.
-    use ocean_vars, only: hz, we, wi
-    use scalars, only: dt, forw_start, nrhs, nnew
-    use tracers, only: t, itrc_step, n_step
+  subroutine size_region_arrays  ![
+    ! The R-sized arrays, allocated over R and n_step, which grows when update_skipped_tracers starts a tracer.
+    ! They are kept when R moves inside them, and grow to the union of the old bounds and R when it does not,
+    ! so a zone that drifts does not reallocate them every step. Only R's part of them is used. Call it
+    ! before the first use in a step, and not between two uses: growing loses the contents.
+    use tracers, only: n_step
     implicit none
-    integer(kind=4) :: ii
 
-    dt_s = dt ; fws_s = forw_start ; nrhs_s = nrhs ; nnew_s = nnew
-    if (.not. allocated(we_s)) allocate( we_s(GLOBAL_2D_ARRAY,0:nz), wi_s(GLOBAL_2D_ARRAY,0:nz) )
-    we_s(:,:,:) = we(:,:,:) ; wi_s(:,:,:) = wi(:,:,:)
-    if (.not. rank_zone) return
-
-    ! Allocated over R and n_step, which grows when update_skipped_tracers starts a tracer. The arrays are kept
-    ! when R moves inside them, and grow to the union of the old bounds and R when it does not, so a zone that
-    ! drifts does not reallocate them every step. Only R's part of them is used.
     if (allocated(tsv)) then
       if (ri0 < ai0 .or. ri1 > ai1 .or. rj0 < aj0 .or. rj1 > aj1 .or. size(tsv,5) /= n_step) then
         ai0 = min(ai0,ri0) ; ai1 = max(ai1,ri1) ; aj0 = min(aj0,rj0) ; aj1 = max(aj1,rj1)
-        deallocate( tsv, tend, hz_np1, we_p, wi_p, we_c, wi_c )
+        deallocate( tsv, tend, hz_np1, we_s, wi_s, fu_c, fv_c, ak_np1, du_sub, dv_sub )
       endif
     else
       ai0 = ri0 ; ai1 = ri1 ; aj0 = rj0 ; aj1 = rj1
     endif
     if (.not. allocated(tsv)) then
       allocate( tsv(ai0:ai1,aj0:aj1,nz,3,n_step), tend(ai0:ai1,aj0:aj1,nz,n_step), hz_np1(ai0:ai1,aj0:aj1,nz) )
-      allocate( we_p(ai0:ai1,aj0:aj1,0:nz), wi_p(ai0:ai1,aj0:aj1,0:nz) )
-      allocate( we_c(ai0:ai1,aj0:aj1,0:nz), wi_c(ai0:ai1,aj0:aj1,0:nz) )
+      allocate( we_s(ai0:ai1,aj0:aj1,0:nz), wi_s(ai0:ai1,aj0:aj1,0:nz), ak_np1(ai0:ai1,aj0:aj1,0:nz) )
+      allocate( fu_c(ai0:ai1,aj0:aj1,nz), fv_c(ai0:ai1,aj0:aj1,nz) )
+      allocate( du_sub(ai0:ai1,aj0:aj1,nz), dv_sub(ai0:ai1,aj0:aj1,nz) )
+      du_sub = 0._8 ; dv_sub = 0._8
     endif
+  end subroutine size_region_arrays  !]
+
+  !----------------------------------------------------------------------
+  subroutine save_state  ![
+    ! The run-scoped state the inner pass swaps: dt, forw_start, nrhs, nnew (every rank), and over R Hz, the
+    ! tracer slots, We, Wi, FlxU, FlxV and AKs (the sub-steps change them). restore_state puts it back.
+    use ocean_vars, only: hz, we, wi, flxu, flxv
+    use mixing, only: akt
+    use scalars, only: dt, forw_start, nrhs, nnew
+    use tracers, only: t, itrc_step, n_step, iTandS
+    implicit none
+    integer(kind=4) :: ii
+
+    dt_s = dt ; fws_s = forw_start ; nrhs_s = nrhs ; nnew_s = nnew
+    if (.not. rank_zone) return
+
+    call size_region_arrays
     hz_np1(ri0:ri1,rj0:rj1,:) = hz(ri0:ri1,rj0:rj1,:)
+    we_s(ri0:ri1,rj0:rj1,:) = we(ri0:ri1,rj0:rj1,:) ; wi_s(ri0:ri1,rj0:rj1,:) = wi(ri0:ri1,rj0:rj1,:)
+    fu_c(ri0:ri1,rj0:rj1,:) = flxu(ri0:ri1,rj0:rj1,:) ; fv_c(ri0:ri1,rj0:rj1,:) = flxv(ri0:ri1,rj0:rj1,:)
+    ak_np1(ri0:ri1,rj0:rj1,:) = akt(ri0:ri1,rj0:rj1,:,iTandS)
     do ii=1,n_step
       tsv(ri0:ri1,rj0:rj1,:,:,ii) = t(ri0:ri1,rj0:rj1,:,:,itrc_step(ii))
     enddo
@@ -562,16 +673,19 @@ contains
     ! Put back the state of save_state, and set the zone cells of slot 3 (the predictor's value at n+1/2 that
     ! the ordinary corrector reads) to the mean of T(n) and the end value of the sub-steps. Outside R the inner
     ! pass wrote nothing.
-    use ocean_vars, only: hz, we, wi
+    use ocean_vars, only: hz, we, wi, flxu, flxv
+    use mixing, only: akt
     use scalars, only: dt, forw_start, nrhs, nnew, nstp
-    use tracers, only: t, itrc_step, n_step
+    use tracers, only: t, itrc_step, n_step, iTandS
     implicit none
     integer(kind=4) :: ii, itrc, k, i, j
 
     dt = dt_s ; forw_start = fws_s ; nrhs = nrhs_s ; nnew = nnew_s
-    we(:,:,:) = we_s(:,:,:) ; wi(:,:,:) = wi_s(:,:,:)
     if (.not. rank_zone) return
     hz(ri0:ri1,rj0:rj1,:) = hz_np1(ri0:ri1,rj0:rj1,:)
+    we(ri0:ri1,rj0:rj1,:) = we_s(ri0:ri1,rj0:rj1,:) ; wi(ri0:ri1,rj0:rj1,:) = wi_s(ri0:ri1,rj0:rj1,:)
+    flxu(ri0:ri1,rj0:rj1,:) = fu_c(ri0:ri1,rj0:rj1,:) ; flxv(ri0:ri1,rj0:rj1,:) = fv_c(ri0:ri1,rj0:rj1,:)
+    akt(ri0:ri1,rj0:rj1,:,iTandS) = ak_np1(ri0:ri1,rj0:rj1,:)
     do ii=1,n_step
       itrc = itrc_step(ii)
       t(ri0:ri1,rj0:rj1,:,:,itrc) = tsv(ri0:ri1,rj0:rj1,:,:,ii)
@@ -587,51 +701,49 @@ contains
 
   !----------------------------------------------------------------------
   subroutine substep_inner(pre_stage, cor_stage)  ![
-    ! N sub-steps of the zone with dt/N: each is a predictor in first-step form on Hz_m, then a corrector on
-    ! Hz_{m+1} with nrhs = 3, nnew = 3 - nstp, both over this rank's box. Outside the zone, slot nstp keeps
-    ! T(n), the predictor's input, and slot 3 holds the step's own n+1/2 value, which the corrector's edge
-    ! faces read. The zone's new values become slot nstp for the next sub-step. The edge faces sum their
-    ! flux in offline_sub_edge_flux. A no-op when the step has no zone; on a rank without zone cells, only
-    ! the two omega calls.
-    use ocean_vars, only: hz, we, wi
-    use omega_mod, only: omega
+    ! N sub-steps of the zone with dt/N: each is a predictor in first-step form on Hz at the start of the
+    ! sub-step, then a corrector on Hz at its end with nrhs = 3, nnew = 3 - nstp, both over this rank's box,
+    ! each with its own W (omega_box) and, unless the physics is frozen, its own transports and AKs (see the
+    ! header). Outside the zone, slot nstp keeps T(n), the predictor's input, and slot 3 holds the step's own
+    ! n+1/2 value, which the corrector's edge faces read. The zone's new values become slot nstp for the next
+    ! sub-step. The edge faces sum their flux in offline_sub_edge_flux. A no-op when the step has no zone, and
+    ! on a rank without zone cells.
+    use ocean_vars, only: hz, flxu, flxv
+    use mixing, only: akt
+    use omega_mod, only: omega_box
     use scalars, only: dt, iic, forw_start, nrhs, nnew, nstp
-    use tracers, only: t, itrc_step, n_step
+    use tracers, only: t, itrc_step, n_step, iTandS
+    use offline_settings_mod, only: offline_read_step_fields
     implicit none
     procedure(pre_stage_i) :: pre_stage
     procedure(cor_stage_i) :: cor_stage
     integer(kind=4) :: m, ii, itrc, k, i, j
-    real(kind=8)    :: f0, f1
+    real(kind=8)    :: f0, fh, f1
+    logical         :: ak_vary
 
     if (phase == PH_NONE) return
     call save_state
 
-    ! the explicit/implicit vertical split for dt/N, for the predictor (first-step form) and the
-    ! corrector, on the corrector's transports and Hz(n+1): the total W is the step's, only the split changes
     dt = dt_s/nsub ; forw_start = iic
-    nrhs = nstp
-    call omega
-    if (rank_zone) then
-      we_p(ri0:ri1,rj0:rj1,:) = we(ri0:ri1,rj0:rj1,:) ; wi_p(ri0:ri1,rj0:rj1,:) = wi(ri0:ri1,rj0:rj1,:)
-    endif
-    nrhs = 3
-    call omega
-    if (rank_zone) then
-      we_c(ri0:ri1,rj0:rj1,:) = we(ri0:ri1,rj0:rj1,:) ; wi_c(ri0:ri1,rj0:rj1,:) = wi(ri0:ri1,rj0:rj1,:)
-    endif
+    ak_vary = .false.
+    if (.not. offline_read_step_fields) ak_vary = allocated(ak_n)
 
     phase = PH_INNER
     if (rank_zone) then
       do m=1,nsub
         f0 = real(m-1,8)/real(nsub,8)
+        fh = (real(m,8)-0.5_8)/real(nsub,8)
         f1 = real(m,8)/real(nsub,8)
 
-        ! predictor: Hz_m, the predictor's split; the cells outside the zone hold the step's own n+1/2 value
-        ! (the outer corrector reads that at the edge faces)
+        ! predictor: Hz_m, the transports at f0, AKs at f1, W of this stage; the cells outside the zone hold
+        ! the step's own n+1/2 value (the outer corrector reads that at the edge faces)
         hz(ri0:ri1,rj0:rj1,:) = hz_n(ri0:ri1,rj0:rj1,:) + f0*( hz_np1(ri0:ri1,rj0:rj1,:) - hz_n(ri0:ri1,rj0:rj1,:) )
-        we(ri0:ri1,rj0:rj1,:) = we_p(ri0:ri1,rj0:rj1,:) ; wi(ri0:ri1,rj0:rj1,:) = wi_p(ri0:ri1,rj0:rj1,:)
+        call set_physics(f0, f1)
         nrhs = nstp ; nnew = 3
-        if (rank_box) call pre_stage(bi0, bi1, bj0, bj1)
+        if (rank_box) then
+          call omega_box(bi0, bi1, bj0, bj1)
+          call pre_stage(bi0, bi1, bj0, bj1)
+        endif
         do ii=1,n_step
           itrc = itrc_step(ii)
           do k=1,nz
@@ -644,11 +756,14 @@ contains
         enddo
         call zone_exchange(3)
 
-        ! corrector: Hz_{m+1}, the corrector's split
+        ! corrector: Hz_{m+1}, the transports at the middle of the sub-step, AKs at f1, W of this stage
         hz(ri0:ri1,rj0:rj1,:) = hz_n(ri0:ri1,rj0:rj1,:) + f1*( hz_np1(ri0:ri1,rj0:rj1,:) - hz_n(ri0:ri1,rj0:rj1,:) )
-        we(ri0:ri1,rj0:rj1,:) = we_c(ri0:ri1,rj0:rj1,:) ; wi(ri0:ri1,rj0:rj1,:) = wi_c(ri0:ri1,rj0:rj1,:)
+        call set_physics(fh, f1)
         nrhs = 3 ; nnew = 3-nstp
-        if (rank_box) call cor_stage(bi0, bi1, bj0, bj1, iic)
+        if (rank_box) then
+          call omega_box(bi0, bi1, bj0, bj1)
+          call cor_stage(bi0, bi1, bj0, bj1, iic)
+        endif
         call zone_exchange(nnew)
 
         ! the zone's new values become slot nstp; the cells outside keep T(n) there
@@ -669,6 +784,19 @@ contains
     endif
     phase = PH_OUTER
     call restore_state
+  contains
+    subroutine set_physics(ft, fa)
+      ! FlxU, FlxV over R at time fraction ft of the step (the corrector's plus (ft - 1/2) times the change),
+      ! AKs over R at fraction fa. Frozen physics leaves them at the step's values.
+      real(kind=8), intent(in) :: ft, fa
+      if (flx_vary) then
+        flxu(ri0:ri1,rj0:rj1,:) = fu_c(ri0:ri1,rj0:rj1,:) + (ft-0.5_8)*du_sub(ri0:ri1,rj0:rj1,:)
+        flxv(ri0:ri1,rj0:rj1,:) = fv_c(ri0:ri1,rj0:rj1,:) + (ft-0.5_8)*dv_sub(ri0:ri1,rj0:rj1,:)
+      endif
+      if (ak_vary) then
+        akt(ri0:ri1,rj0:rj1,:,iTandS) = ak_n(ri0:ri1,rj0:rj1,:) + fa*( ak_np1(ri0:ri1,rj0:rj1,:) - ak_n(ri0:ri1,rj0:rj1,:) )
+      endif
+    end subroutine set_physics
   end subroutine substep_inner  !]
 
   !----------------------------------------------------------------------

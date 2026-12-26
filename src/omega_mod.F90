@@ -4,7 +4,7 @@ module omega_mod
   implicit none
   private
 
-  public :: omega
+  public :: omega, omega_box
 
 contains
 
@@ -21,7 +21,19 @@ contains
     call omega_tile (istr,iend,jstr,jend, A2d(1,1),A2d(1,2))
   end subroutine omega
 
-  subroutine omega_tile (istr,iend,jstr,jend, CX,wrk)
+  subroutine omega_box(istr, iend, jstr, jend)
+
+    ! We, Wi of the columns istr..iend x jstr..jend only: the per-column arithmetic of omega, without
+    ! the physical-edge ghost cells and without the halo exchange (the caller needs neither: the
+    ! sub-steps of offline_substep_mod use W on their box).
+    use private_scratch, only: a2d
+    implicit none
+    integer(kind=4), intent(in) :: istr, iend, jstr, jend
+
+    call omega_tile(istr,iend,jstr,jend, A2d(1,1),A2d(1,2), box=.true.)
+  end subroutine omega_box
+
+  subroutine omega_tile (istr,iend,jstr,jend, CX,wrk, box)
 
 ! Compute S-coordinate vertical velocity, w=[Hz/(m*n)]*omega [m^3/s],
 ! which has the meaning of FINITE_VOLUME FLUX across MOVING grid-box
@@ -60,6 +72,8 @@ contains
     use instant_output, only: wrt_instant
     implicit none
     integer(kind=4) istr,iend,jstr,jend, i,j,k, icdr, cidx
+    logical, optional, intent(in) :: box     ! columns istr..iend x jstr..jend only: no edge ghosts, no exchange
+    logical :: on_box
     real(kind=8) CX(PRIVATE_1D_SCRATCH_ARRAY,0:nz),  dtau, c2d,dh, cw, cff,&
     &wrk(PRIVATE_1D_SCRATCH_ARRAY),      cw_min,cw_max,cw_max2
     real(kind=8), parameter :: cu_min=0.6D0, cu_max=1.0D0,&
@@ -67,6 +81,11 @@ contains
     &r4cmx=0.25D0/(1.D0-cmnx_ratio)
 
 # include "compute_auxiliary_bounds.h"
+
+    on_box = .false.
+    if (present(box)) then
+      on_box = box
+    endif
 
     ! dtau: the step that the stage taking this W advances by
     if (CORR_STAGE) then
@@ -77,7 +96,7 @@ contains
       dtau=(1._8-AM3_crv)*dt     ! predictor (pre_step3d)
     endif
 
-    Wi(1:nx,1:ny,0)=0._8
+    Wi(istr:iend,jstr:jend,0)=0._8
 
     do j=jstr,jend
 
@@ -111,16 +130,18 @@ contains
           if (cdr_jloc(cidx)==j) then
             icdr = cdr_icdr(cidx)
             i = cdr_iloc(cidx)
-            cff = 0._8
-            do k=1,nz
-              cff = cff + cdr_vol(icdr)*cdr_prf(cidx,itemp,k)
-              Wi(i,j,k) = Wi(i,j,k) + cff
-            enddo
+            if (.not.on_box .or. (i >= istr .and. i <= iend)) then   ! on a box, only its own columns
+              cff = 0._8
+              do k=1,nz
+                cff = cff + cdr_vol(icdr)*cdr_prf(cidx,itemp,k)
+                Wi(i,j,k) = Wi(i,j,k) + cff
+              enddo
+            endif
           endif
         enddo
       endif
       ! rain water
-      do i=1,nx
+      do i=istr,iend
         Wi(i,j,nz) = Wi(i,j,nz) + swflx(i,j)*dm_r(i,j)*dn_r(i,j)
       enddo
       do i=istr,iend
@@ -176,6 +197,8 @@ contains
         enddo
       enddo
     enddo
+
+    if (on_box) return                           ! the box has no edge ghosts and no exchange
 
     if (WESTERN_EDGE) then                       ! Set lateral
       do k=0,nz                                   ! boundary
