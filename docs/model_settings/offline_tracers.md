@@ -73,7 +73,7 @@ Run it as any other case: `mpirun -n <np> ./roms namelist.nml`. Without PIO ROMS
 
 ## 3. Which free surface the tracers carry
 
-`offline_zeta_mode` sets the free surface that the layer thicknesses are built on. In every mode the barotropic flux is rebuilt from the saved `ubar`, `vbar` and `zeta`. In `'diagnose'` and `'carry'` the new free surface is then computed from its divergence, so a uniform tracer stays uniform (to roundoff); `'read'` uses the saved surface instead.
+`offline_zeta_mode` sets the free surface that the layer thicknesses are built on. In every mode the barotropic flux is rebuilt from the saved `ubar`, `vbar` and `zeta`. In `'diagnose'` and `'carry'` the new free surface is then computed from its divergence, so a uniform tracer stays uniform (to roundoff).
 
 | Mode | What it does | Use it |
 |---|---|---|
@@ -81,7 +81,7 @@ Run it as any other case: `mpirun -n <np> ./roms namelist.nml`. Without PIO ROMS
 | `'carry'` | Each step starts from the surface the previous step diagnosed. The tracer inventory and the volume are both exact. The surface can drift from the saved one (OFF-VOL `zeta_dmax`); `offline_relax_zeta` (1/s) pulls it back at the cost of a small continuity residual. | For budgets and CDR accounting, and when you restart runs. This is what the test suite uses. |
 | `'read'` | The saved surface, without the budget. A uniform tracer does not stay uniform. | Only to compare with the other two. |
 
-With physics saved hours apart, `'carry'` drifts from the saved surface. Watch OFF-VOL `zeta_dmax`: if the drift lowers the surface below the bottom of a shallow column, the run need not stop and the budget lines still close, but from then on the tracers in and around that column, and wherever the flow carries them, are wrong. A barotropic flux correction keeps it on the saved surface: `Tools-Roms/flux_cor/make_flux_cor.py` makes the correction file from the saved physics before the offline run, and `offline_flux_cor = .true.` reads it (its [README](https://github.com/CWorthy-ocean/ucla-roms/blob/main/Tools-Roms/flux_cor/README.md) gives the steps, the options and the limits).
+With physics saved hours apart, `'carry'` drifts from the saved surface (OFF-VOL `zeta_dmax`). If the drift empties a shallow column, the run need not stop and the budget lines still close, but the tracers there and wherever the flow carries them are wrong. A barotropic flux correction keeps the carried surface on the saved one: `Tools-Roms/flux_cor/make_flux_cor.py` makes the correction file from the saved physics before the offline run, and `offline_flux_cor = .true.` reads it (its [README](https://github.com/CWorthy-ocean/ucla-roms/blob/main/Tools-Roms/flux_cor/README.md) gives the steps, the options and the limits).
 
 ## 4. Reading the budget lines
 
