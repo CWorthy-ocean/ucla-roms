@@ -1859,7 +1859,7 @@ def test_substeps_keep_the_open_boundary_band_out_of_the_zone(offline_conf, inpu
 
 SCALED_COURANT = re.compile(r"zone max Courant ([0-9.]+)")
 FAST_CENTRE = (20.0, 9.5)   # (xi, eta) of the fast gyre, in ROMS interior indices
-FAST_RADIUS = 5.0           # cells; the gyre is zero beyond, so it stays clear of the open boundaries and the land
+FAST_RADIUS = 5.0           # cells; the gyre and its pump are zero beyond, clear of the open boundaries (land: _fast_physics)
 
 
 def _fast_physics(physics, input_dir, out, courant, centre=FAST_CENTRE, radius=FAST_RADIUS, weights=None, pump=0.0):
@@ -1869,9 +1869,12 @@ def _fast_physics(physics, input_dir, out, courant, centre=FAST_CENTRE, radius=F
     stays what it was set to) and the same velocity serves every level and the barotropic mode. With ``weights`` (one per record of the
     physics) the gyre's amplitude at each record is that many times the one set by the Courant number (default 1). With
     ``pump`` the unit field also has a divergent part, a source at the gyre's centre of ``pump`` times the gyre's size, so
-    the carried surface moves with the transports."""
+    the carried surface moves with the transports. No transport crosses a land face, as in the files ROMS writes: the
+    pump's source reaches the last wet row north of the gyre, and a flow from there into the land would mix the land
+    cells' zero into the coastal cells' tracer (a uniform tracer there then drifts by up to 7e-2, in any
+    offline_zeta_mode)."""
     with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
-        pm, pn, h = (grid[v].values.astype(float) for v in ("pm", "pn", "h"))
+        pm, pn, h, wet = (grid[v].values.astype(float) for v in ("pm", "pn", "h", "mask_rho"))
     ny, nx = h.shape[0] - 2, h.shape[1] - 2
     with xr.open_dataset(physics, decode_cf=False) as ds:
         ds = ds.load()
@@ -1893,6 +1896,8 @@ def _fast_physics(physics, input_dir, out, courant, centre=FAST_CENTRE, radius=F
         phi = np.where(q2 < 1.0, (1.0 - q2) ** 2, 0.0)
         flux_u[1:-1, :] += pump * (phi[1:-1, :-1] - phi[1:-1, 1:])
         flux_v[:, 1:-1] += pump * (phi[:-1, 1:-1] - phi[1:, 1:-1])
+    flux_u *= wet[:, :-1] * wet[:, 1:]    # closed land faces
+    flux_v *= wet[:-1] * wet[1:]
     gyre_u, gyre_v = flux_u / (depth_u * dn_u), flux_v / (depth_v * dm_v)     # velocities (m/s) per unit amplitude
 
     def column_courant(amplitude):
@@ -2105,8 +2110,8 @@ def test_substeps_follow_the_transports_in_time(offline_conf, input_dir, tracer_
     Courant number is TRANSPORT_COURANT at DT. In a box over the whole interior the sub-steps at TRANSPORT_K*DT stay at most
     ``TRANSPORT_RATIO`` of the plain run's error against the plain run at DT on passive_tracer1: transports held at the
     step's value (zero for a full reversal) or the old removal of the barotropic offset give 0.975, and with the correction
-    below, transports at n+1 without their barotropic flux 0.557. passive_tracer2 (uniform
-    but, with the divergent part, not uniform in a plain run either) must be no worse than the plain run at K*DT.
+    below, transports at n+1 without their barotropic flux 0.557. passive_tracer2, uniform, stays uniform: the three runs
+    agree on it to TOL while the pump moves the carried surface.
     With offline_flux_cor (every run, a zero correction) the transports at n+1 come from the correction's branch and
     must pass the same bounds. Leaving the correction itself out of them is not caught: it only moves transport within
     the step (on a steady and on this gyre, with a steady correction of half the gyre's size, the result changed by
@@ -2121,7 +2126,31 @@ def test_substeps_follow_the_transports_in_time(offline_conf, input_dir, tracer_
     d_sub, d_big = errors["passive_tracer1"]
     assert d_big > 0 and d_sub <= TRANSPORT_RATIO * d_big, (d_sub, d_big)
     d_sub, d_big = errors["passive_tracer2"]
-    assert d_sub <= d_big, (d_sub, d_big)
+    assert max(d_sub, d_big) <= TOL, (d_sub, d_big)
+
+
+SURFACE_MOVES = 0.5   # m: the steady pump moves the surface at least this far (OFF-VOL zeta_dmax; 9.2 m carried, 0.76 m a step)
+
+
+@pytest.mark.parametrize("mode", ["carry", "diagnose"])
+def test_offline_keeps_a_uniform_tracer_while_the_surface_moves(
+    offline_conf, input_dir, tracer_inputs, physics, tmp_path, mode
+):
+    """Constancy with a fast surface, plain steps: the steady gyre of TRANSPORT_COURANT with its pump (TRANSPORT_PUMP), whose
+    divergence moves the surface by metres (at least SURFACE_MOVES from the saved one, OFF-VOL zeta_dmax), at DT. In both
+    modes that impose the column budget it closes and a uniform tracer stays uniform to TOL ('read' imposes none). A
+    fixture with flow through the land faces (_fast_physics) fails it."""
+    phys = _fast_physics(physics, input_dir, tmp_path, TRANSPORT_COURANT, pump=TRANSPORT_PUMP)
+    nml = _offline_namelist(input_dir, tracer_inputs, phys, bulk=False, offline_zeta_mode=mode)
+    (tmp_path / "run").mkdir()
+    log = offline_conf.run(nml, cwd=tmp_path / "run", capture_output=True)
+    if mode == "carry":
+        _assert_budget_closes(log, bulk=False)
+    else:   # 'diagnose' restarts each step from the saved surface: the column budget closes, the inventory need not
+        assert max(_budget(log)["colres_max"]) <= TOL
+    moved = [_number(m) for m in re.findall(r"OFF-VOL .*?zeta_dmax=\s*([-+0-9.EeD]+)", log)]
+    assert len(moved) == NTIMES and max(moved) >= SURFACE_MOVES, moved
+    assert np.abs(_wet_values(input_dir, _history(tmp_path / "run")) - 1.0).max() <= TOL
 
 
 def test_substeps_approach_plain_dt_over_n(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
