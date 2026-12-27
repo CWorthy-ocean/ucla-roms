@@ -1,3 +1,3 @@
 Offline runs can advance a zone of fast columns (outflow Courant number above ``offline_substep_courant``) with ``N`` sub-steps of ``dt/N`` (``offline_substeps`` in ``OFFLINE_SETTINGS``, prototype, off by default); a run without fast columns is unchanged.
-- A prototype; the sub-steps run only on a box around each rank's zone; it needs ``passive_horizontal = 'u3'`` and ``do_upscale = .false.``, and the zone avoids open boundaries and river faces.
+- A prototype; the sub-steps run only on a box around each rank's zone; it needs ``passive_horizontal = 'u3'``, ``do_upscale = .false.`` and ``offline_read_step_fields = .false.``, and the zone avoids open boundaries and river faces.
 - ``offline_substep_courant`` (default 0.3) sets the Courant number above which a column is sub-stepped: a lower value is closer to a plain ``dt/N`` run and costs more.
