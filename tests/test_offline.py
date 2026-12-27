@@ -432,6 +432,30 @@ def test_uniform_tracer_stays_uniform(offline_runs, input_dir):
     assert moved[wet[-1]].max() > 1e-4
 
 
+SURFACE_MOVES = 0.5   # m: the steady pump moves the surface at least this far (OFF-VOL zeta_dmax: 10.7 m carried, 0.76 m a step)
+
+
+@pytest.mark.parametrize("mode", ["carry", "diagnose"])
+def test_uniform_tracer_stays_uniform_while_the_surface_moves(
+    offline_conf, input_dir, tracer_inputs, physics, tmp_path, mode
+):
+    """Constancy with a fast surface, plain steps: the steady gyre of TRANSPORT_COURANT with its pump (TRANSPORT_PUMP), whose
+    divergence moves the surface by metres (at least SURFACE_MOVES from the saved one, OFF-VOL zeta_dmax), at DT. In both
+    modes that impose the column budget it closes and a uniform tracer stays uniform to TOL ('read' imposes none). A
+    fixture with flow through the land faces (_fast_physics) fails it."""
+    phys = _fast_physics(physics, input_dir, tmp_path, TRANSPORT_COURANT, pump=TRANSPORT_PUMP)
+    nml = _offline_namelist(input_dir, tracer_inputs, phys, bulk=False, offline_zeta_mode=mode)
+    (tmp_path / "run").mkdir()
+    log = offline_conf.run(nml, cwd=tmp_path / "run", capture_output=True)
+    if mode == "carry":
+        _assert_budget_closes(log, bulk=False)
+    else:   # 'diagnose' restarts each step from the saved surface: the column budget closes, the inventory need not
+        assert max(_budget(log)["colres_max"]) <= TOL
+    moved = [_number(m) for m in re.findall(r"OFF-VOL .*?zeta_dmax=\s*([-+0-9.EeD]+)", log)]
+    assert len(moved) == NTIMES and max(moved) >= SURFACE_MOVES, moved
+    assert np.abs(_wet_values(input_dir, _history(tmp_path / "run")) - 1.0).max() <= TOL
+
+
 def test_restart_read_time_rounds_apart(input_dir):
     """The restart test can only tell the n+1 read time from the next step's n time if they differ as
     doubles at the restart step, for the start time of this run. If the inputs change so that they no
@@ -2114,8 +2138,7 @@ def test_substeps_follow_the_transports_in_time(offline_conf, input_dir, tracer_
     the three runs agree on it to TOL while the pump moves the carried surface. With offline_flux_cor (every run, a zero
     correction) the transports at n+1 come from the correction's branch and must pass the same bounds. Leaving the
     correction itself out of them is not caught: it only moves transport within the step (with a steady correction of
-    half the gyre's size the result changed by 0.6 % on a steady gyre, and by 22 %, towards the plain run at DT, on this
-    gyre in the version whose pump still crossed the coast)."""
+    half the gyre's size the result changed by 0.6 % on a steady gyre)."""
     n = xr.open_dataset(physics, decode_cf=False).sizes["time"]
     phys = _fast_physics(physics, input_dir, tmp_path, TRANSPORT_COURANT, weights=[(-1) ** (r + 1) for r in range(n)],
                          pump=TRANSPORT_PUMP)
@@ -2127,30 +2150,6 @@ def test_substeps_follow_the_transports_in_time(offline_conf, input_dir, tracer_
     assert d_big > 0 and d_sub <= TRANSPORT_RATIO * d_big, (d_sub, d_big)
     d_sub, d_big = errors["passive_tracer2"]
     assert max(d_sub, d_big) <= TOL, (d_sub, d_big)
-
-
-SURFACE_MOVES = 0.5   # m: the steady pump moves the surface at least this far (OFF-VOL zeta_dmax: 10.7 m carried, 0.76 m a step)
-
-
-@pytest.mark.parametrize("mode", ["carry", "diagnose"])
-def test_offline_keeps_a_uniform_tracer_while_the_surface_moves(
-    offline_conf, input_dir, tracer_inputs, physics, tmp_path, mode
-):
-    """Constancy with a fast surface, plain steps: the steady gyre of TRANSPORT_COURANT with its pump (TRANSPORT_PUMP), whose
-    divergence moves the surface by metres (at least SURFACE_MOVES from the saved one, OFF-VOL zeta_dmax), at DT. In both
-    modes that impose the column budget it closes and a uniform tracer stays uniform to TOL ('read' imposes none). A
-    fixture with flow through the land faces (_fast_physics) fails it."""
-    phys = _fast_physics(physics, input_dir, tmp_path, TRANSPORT_COURANT, pump=TRANSPORT_PUMP)
-    nml = _offline_namelist(input_dir, tracer_inputs, phys, bulk=False, offline_zeta_mode=mode)
-    (tmp_path / "run").mkdir()
-    log = offline_conf.run(nml, cwd=tmp_path / "run", capture_output=True)
-    if mode == "carry":
-        _assert_budget_closes(log, bulk=False)
-    else:   # 'diagnose' restarts each step from the saved surface: the column budget closes, the inventory need not
-        assert max(_budget(log)["colres_max"]) <= TOL
-    moved = [_number(m) for m in re.findall(r"OFF-VOL .*?zeta_dmax=\s*([-+0-9.EeD]+)", log)]
-    assert len(moved) == NTIMES and max(moved) >= SURFACE_MOVES, moved
-    assert np.abs(_wet_values(input_dir, _history(tmp_path / "run")) - 1.0).max() <= TOL
 
 
 def test_substeps_approach_plain_dt_over_n(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
