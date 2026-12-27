@@ -326,7 +326,7 @@ module offline_step_mod
   &offline_read_swflx, offline_diagnostics, offline_flux_cor, offline_reuse_physics, offline_ubar_from_u,&
   &offline_skip_zero_tracers, offline_read_step_fields, offline_substeps
   use ocean_vars, only: FlxU, FlxV
-  use offline_substep_mod, only: substep_zone, substep_inner, substep_outer_finish, substep_save_hz_n,&
+  use offline_substep_mod, only: substep_zone_start, substep_zone, substep_inner, substep_outer_finish, substep_save_hz_n,&
   &                              substep_save_ak_n, substep_save_flx_n, substep_set_flx_np1, substep_active
   implicit none
   private
@@ -716,16 +716,23 @@ contains
   end subroutine offline_set_depth  !]
 
 !----------------------------------------------------------------------
-  subroutine offline_flx( tile, du, dv )  ![
+  subroutine offline_flx( tile, du, dv, fu, fv )  ![
+    ! FlxU, FlxV (or fu, fv when given: both or neither) from the velocity in slot nrhs
     use param, only: ieast, iwest, jnorth, jsouth, nsub_e, nsub_x
+    use ocean_vars, only: flxu, flxv
     implicit none
     integer(kind=4) :: tile
     real(kind=8)    :: du(GLOBAL_2D_ARRAY), dv(GLOBAL_2D_ARRAY)
+    real(kind=8), optional :: fu(GLOBAL_2D_ARRAY,nz), fv(GLOBAL_2D_ARRAY,nz)
 # include "compute_tile_bounds.h"
-    call offline_flx_tile( istr,iend,jstr,jend, du, dv )
+    if (present(fu)) then
+      call offline_flx_tile( istr,iend,jstr,jend, du, dv, fu, fv )
+    else
+      call offline_flx_tile( istr,iend,jstr,jend, du, dv, flxu, flxv )
+    endif
   end subroutine offline_flx  !]
 
-  subroutine offline_flx_tile( istr,iend,jstr,jend, du, dv )  ![
+  subroutine offline_flx_tile( istr,iend,jstr,jend, du, dv, FlxU, FlxV )  ![
 
     ! The layer mass fluxes of this stage: FlxU,FlxV from the velocity in slot
     ! nrhs on the current Hz (what set_HUV computes), then the barotropic/
@@ -739,12 +746,13 @@ contains
     use param, only: ieast, iwest, jnorth, jsouth, np_xi, np_eta
     use dimensions, only: inode, jnode
     use grid, only: dn_u, dm_v
-    use ocean_vars, only: hz, flxu, flxv, u, v
+    use ocean_vars, only: hz, u, v
     use scalars, only: nrhs
     use roms_mpi, only: exchange_xxx
     implicit none
     integer(kind=4) :: istr,iend,jstr,jend, i,j,k
     real(kind=8)    :: du(GLOBAL_2D_ARRAY), dv(GLOBAL_2D_ARRAY)
+    real(kind=8)    :: FlxU(GLOBAL_2D_ARRAY,nz), FlxV(GLOBAL_2D_ARRAY,nz)   ! the module's, or other targets
     real(kind=8)    :: hsum, fsum, corr
 # include "compute_auxiliary_bounds.h"
 
@@ -1130,8 +1138,6 @@ contains
     implicit none
     integer(kind=4) :: k, nstep
     logical :: first, do_log, reuse, carried
-    real(kind=8), allocatable :: flxu_c(:,:,:), flxv_c(:,:,:)   ! the corrector's FlxU, FlxV, set aside for F(n+1)
-    real(kind=8), allocatable :: du_x(:,:), dv_x(:,:)           ! the barotropic flux of n+1 with the flux correction
 
     time  = start_time + dt*float(iic-ntstart)
     tdays = time*sec2day
@@ -1328,6 +1334,7 @@ contains
     if (.not. offline_read_step_fields) then
       call offline_flx( 0, du_h, dv_h ) ! FlxU,FlxV from the half-step velocity
     endif
+    if (offline_substeps) call substep_zone_start   ! the zone search's reduction overlaps omega
     call omega                       ! We,Wi at n+1/2
 
     if (offline_diagnostics) then
@@ -1341,24 +1348,7 @@ contains
     if (offline_substeps) then       ! the zone of fast columns takes N sub-steps first (offline_substep_mod)
       call substep_zone
       if (substep_active() .and. .not. offline_read_step_fields) then
-        ! the transports at n+1 for the sub-steps: offline_flx on u(n+1) and Hz(n+1), with the barotropic
-        ! flux du_p, dv_p of n+1 (offline_bar_flux; nothing changes it before this point) plus this step's
-        ! flux correction, which the transports at n and n+1/2 carry too; FlxU, FlxV go back to the corrector's
-        allocate( flxu_c(GLOBAL_2D_ARRAY,nz), flxv_c(GLOBAL_2D_ARRAY,nz) )
-        flxu_c(:,:,:) = FlxU(:,:,:) ; flxv_c(:,:,:) = FlxV(:,:,:)
-        nrhs = knp1
-        if (offline_flux_cor) then
-          allocate( du_x(GLOBAL_2D_ARRAY), dv_x(GLOBAL_2D_ARRAY) )
-          du_x(:,:) = du_p(:,:) + du_cor(:,:) ; dv_x(:,:) = dv_p(:,:) + dv_cor(:,:)
-          call offline_flx( 0, du_x, dv_x )
-          deallocate( du_x, dv_x )
-        else
-          call offline_flx( 0, du_p, dv_p )
-        endif
-        call substep_set_flx_np1
-        FlxU(:,:,:) = flxu_c(:,:,:) ; FlxV(:,:,:) = flxv_c(:,:,:)
-        nrhs = 3
-        deallocate( flxu_c, flxv_c )
+        call substep_set_flx_np1( flx_np1 )   ! the transports at n+1 for the sub-steps (see flx_np1)
       endif
       call substep_inner( pre_step3d_box, step3d_t_box )
     endif
@@ -1384,6 +1374,23 @@ contains
     time  = start_time + dt*float(iic-ntstart) + dt
     tdays = time*sec2day
 
+  contains
+    subroutine flx_np1( fu, fv )
+      ! F(n+1) into fu, fv: offline_flx on u(n+1) and Hz(n+1), with the barotropic flux du_p, dv_p of n+1
+      ! (offline_bar_flux; nothing changes it before the corrector) plus this step's flux correction,
+      ! which the transports at n and n+1/2 carry too
+      real(kind=8) :: fu(GLOBAL_2D_ARRAY,nz), fv(GLOBAL_2D_ARRAY,nz)
+      real(kind=8), allocatable :: du_x(:,:), dv_x(:,:)
+      nrhs = knp1
+      if (offline_flux_cor) then
+        allocate( du_x(GLOBAL_2D_ARRAY), dv_x(GLOBAL_2D_ARRAY) )
+        du_x(:,:) = du_p(:,:) + du_cor(:,:) ; dv_x(:,:) = dv_p(:,:) + dv_cor(:,:)
+        call offline_flx( 0, du_x, dv_x, fu, fv )
+      else
+        call offline_flx( 0, du_p, dv_p, fu, fv )
+      endif
+      nrhs = 3
+    end subroutine flx_np1
   end subroutine roms_step_offline  !]
 
 

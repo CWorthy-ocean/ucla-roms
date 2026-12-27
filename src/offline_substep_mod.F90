@@ -71,10 +71,11 @@ module offline_substep_mod
   use param, only: nz, lm, mm, nt, mynode, ocean_grid_comm, np_xi, np_eta, iSW_corn, jSW_corn
   use dimensions, only: nx, ny, inode, jnode
   use open_boundary_mod, only: ew_periodic, ns_periodic, obc_west, obc_east, obc_south, obc_north
+  use mpi_f08, only: MPI_Request
   implicit none
   private
 
-  public :: substep_zone, substep_inner, substep_outer_finish, offline_sub_edge_flux, substep_save_hz_n
+  public :: substep_zone_start, substep_zone, substep_inner, substep_outer_finish, offline_sub_edge_flux, substep_save_hz_n
   public :: substep_save_ak_n, substep_save_flx_n, substep_set_flx_np1, substep_active
   public :: in_inner_pass
 
@@ -116,6 +117,13 @@ module offline_substep_mod
     real(kind=8), allocatable :: a(:)
   end type buffer_t
   type(buffer_t) :: sbuf(4), rbuf(4)
+  ! the zone search's one global reduction per step, started by substep_zone_start and completed by
+  ! substep_zone: a max over (the largest Courant number of the fast and forced columns, that of the
+  ! fast columns left out, a zone flag); and this rank's count of fast columns left out
+  type(MPI_Request)          :: zone_req
+  real(kind=8), asynchronous :: zone_red(3)   ! the buffer of a non-blocking call (MPI-3)
+  logical                    :: zone_started = .false.
+  integer(kind=4)            :: nfast_loc = 0
 
   ! saved by the driver, full: thickness at n, AKs at n, the transports at n
   real(kind=8), allocatable :: hz_n(:,:,:), ak_n(:,:,:), flx_n_u(:,:,:), flx_n_v(:,:,:)
@@ -135,6 +143,10 @@ module offline_substep_mod
   integer(kind=4) :: fws_s, nrhs_s, nnew_s
 
   abstract interface
+    subroutine flx_i(fu, fv)       ! fills fu, fv with the transports at n+1 (and exchanges them)
+      import :: nz, lm, mm
+      real(kind=8) :: fu(GLOBAL_2D_ARRAY,nz), fv(GLOBAL_2D_ARRAY,nz)
+    end subroutine flx_i
     subroutine pre_stage_i(istr, iend, jstr, jend)
       integer(kind=4), intent(in) :: istr, iend, jstr, jend
     end subroutine pre_stage_i
@@ -199,24 +211,31 @@ contains
   end function substep_active  !]
 
   !----------------------------------------------------------------------
-  subroutine substep_set_flx_np1  ![
-    ! The driver has put F(n+1), the transports on Hz(n+1), in FlxU, FlxV (on a zone step, and not with
-    ! offline_read_step_fields). Store over R the change since n, d = F(n+1) - F(n) per face and level,
-    ! and at each zone cell q = dt pm pn div(sum_k d) / 2, the depth the changing barotropic transport adds
-    ! at mid-step (see the header). River faces have d of no meaning (F(n+1) lacks the river data) but
-    ! border no zone cell (mark_river_cells keeps their cells out of the zone).
+  subroutine substep_set_flx_np1( flx_np1 )  ![
+    ! On a zone step (not with offline_read_step_fields): store over R the change of the transports over
+    ! the step, d = F(n+1) - F(n) per face and level, and at each zone cell q = dt pm pn div(sum_k d) / 2,
+    ! the depth the changing barotropic transport adds at mid-step (see the header). flx_np1 (the driver's)
+    ! puts F(n+1), on Hz(n+1), into the full arrays that held F(n), once R's part of F(n) is kept. River
+    ! faces have d of no meaning (F(n+1) lacks the river data) but border no zone cell (mark_river_cells
+    ! keeps their cells out of the zone).
     use scalars, only: dt
     use grid, only: pm, pn
-    use ocean_vars, only: flxu, flxv
     implicit none
+    procedure(flx_i) :: flx_np1
     integer(kind=4) :: i, j
 
     flx_vary = .true.
-    if (phase == PH_NONE .or. .not. rank_zone) return
-    call size_region_arrays
-    du_sub(ri0:ri1,rj0:rj1,:) = 0._8 ; dv_sub(ri0:ri1,rj0:rj1,:) = 0._8 ; qbt(ri0:ri1,rj0:rj1) = 0._8
-    du_sub(ri0+1:ri1,rj0:rj1,:) = flxu(ri0+1:ri1,rj0:rj1,:) - flx_n_u(ri0+1:ri1,rj0:rj1,:)
-    dv_sub(ri0:ri1,rj0+1:rj1,:) = flxv(ri0:ri1,rj0+1:rj1,:) - flx_n_v(ri0:ri1,rj0+1:rj1,:)
+    if (phase == PH_NONE) return
+    if (rank_zone) then
+      call size_region_arrays
+      du_sub(ri0:ri1,rj0:rj1,:) = 0._8 ; dv_sub(ri0:ri1,rj0:rj1,:) = 0._8 ; qbt(ri0:ri1,rj0:rj1) = 0._8
+      du_sub(ri0+1:ri1,rj0:rj1,:) = flx_n_u(ri0+1:ri1,rj0:rj1,:)
+      dv_sub(ri0:ri1,rj0+1:rj1,:) = flx_n_v(ri0:ri1,rj0+1:rj1,:)
+    endif
+    call flx_np1( flx_n_u, flx_n_v )      ! on every rank: it ends with a halo exchange
+    if (.not. rank_zone) return
+    du_sub(ri0+1:ri1,rj0:rj1,:) = flx_n_u(ri0+1:ri1,rj0:rj1,:) - du_sub(ri0+1:ri1,rj0:rj1,:)
+    dv_sub(ri0:ri1,rj0+1:rj1,:) = flx_n_v(ri0:ri1,rj0+1:rj1,:) - dv_sub(ri0:ri1,rj0+1:rj1,:)
     do j=rj0+1,rj1-1
       do i=ri0+1,ri1-1
         if (zone(i,j) > 0.5_8) qbt(i,j) = 0.5_8*dt*pm(i,j)*pn(i,j)*( sum(du_sub(i+1,j,:)) - sum(du_sub(i,j,:))&
@@ -238,33 +257,30 @@ contains
   end function near_open  !]
 
   !----------------------------------------------------------------------
-  subroutine substep_zone  ![
-    ! The zone of fast columns, its edge faces and N, from the transports and thickness of the
-    ! corrector (Hz = Hz(n+1), FlxU, FlxV as offline_flx left them). Sets phase = PH_NONE when
-    ! no rank has a zone column, which leaves the ordinary step untouched.
-    use mpi_f08, only: mpi_allreduce, mpi_in_place, mpi_sum, mpi_max, mpi_integer, mpi_double_precision
-    use error_handling_mod, only: error_log
+  subroutine substep_zone_start  ![
+    ! The first part of the zone search, which the driver calls as soon as the corrector's FlxU, FlxV and
+    ! Hz(n+1) are final (before omega): the Courant scan (the fast and forced columns, zraw) and the start of
+    ! the step's one global reduction, completed by substep_zone, so that waiting for the other ranks
+    ! overlaps omega and the diagnostics. The reduction needs only the scan: a zone exists where a fast
+    ! or forced column does, and the zone's largest Courant number is that of its fast columns (the cells
+    ! the growth adds are not fast); with a forced box, whose cells may be slow, the grown cells' bound,
+    ! offline_substep_courant, enters it too (N is unchanged unless that is above 2*c_sub).
+    use mpi_f08, only: MPI_Iallreduce, MPI_IN_PLACE, MPI_MAX, MPI_DOUBLE_PRECISION
     use grid, only: pm, pn, rmask
     use ocean_vars, only: hz, flxu, flxv
-    use roms_mpi, only: exchange_xxx
-    use scalars, only: dt, iic, ntstart, ntimes, ninfo
-    use offline_settings_mod, only: offline_substep_n, offline_substep_box, offline_substep_nmax, offline_substep_courant
+    use scalars, only: dt
+    use offline_settings_mod, only: offline_substep_box, offline_substep_courant
     implicit none
-    integer(kind=4) :: i, j, k, ii, jj, ierr, nzone
-    real(kind=8)    :: c, cc, cmax
-    logical         :: in_box, grown
-    integer(kind=4) :: nfast, counts(2), ng
-    logical         :: log_step, any_zone, need_counts
-    real(kind=8)    :: cfast, cmaxes(3)
-    character(len=16) :: ctext, ntext
+    integer(kind=4) :: i, j, k, nfast, ierr
+    real(kind=8)    :: c, cc, cfast, cfz
+    logical         :: in_box
 
     if (.not. allocated(zone)) then
       allocate( zone(GLOBAL_2D_ARRAY), zraw(GLOBAL_2D_ARRAY), ccol(GLOBAL_2D_ARRAY), rexcl(GLOBAL_2D_ARRAY) )
       call mark_river_cells
     endif
     zone = 0._8 ; zraw = 0._8 ; ccol = 0._8
-    nfast = 0 ; cfast = 0._8
-    phase = PH_NONE ; nsub = 0
+    nfast = 0 ; cfast = 0._8 ; cfz = 0._8
 
     ! fast columns: the largest outflow Courant number over the levels, at dt
     do j=1,ny
@@ -285,9 +301,43 @@ contains
         if (c > offline_substep_courant .and. (near_open(i,j) .or. rexcl(i,j) > 0.5_8)) then   ! fast, but never in the zone
           nfast = nfast + 1 ; cfast = max(cfast, c)
         endif
-        if ((c > offline_substep_courant .or. in_box) .and. .not. near_open(i,j) .and. rexcl(i,j) < 0.5_8) zraw(i,j) = 1._8
+        if ((c > offline_substep_courant .or. in_box) .and. .not. near_open(i,j) .and. rexcl(i,j) < 0.5_8) then
+          zraw(i,j) = 1._8 ; cfz = max(cfz, c)
+          if (in_box) cfz = max(cfz, offline_substep_courant)
+        endif
       enddo
     enddo
+    nfast_loc = nfast
+    zone_red = (/ cfz, cfast, merge(1._8, 0._8, any(zraw(1:nx,1:ny) > 0.5_8)) /)
+    call MPI_Iallreduce(MPI_IN_PLACE, zone_red, 3, MPI_DOUBLE_PRECISION, MPI_MAX, ocean_grid_comm, zone_req, ierr)
+    zone_started = .true.
+  end subroutine substep_zone_start  !]
+
+  !----------------------------------------------------------------------
+  subroutine substep_zone  ![
+    ! The zone of fast columns, its edge faces and N, from the transports and thickness of the
+    ! corrector (Hz = Hz(n+1), FlxU, FlxV as offline_flx left them). Sets phase = PH_NONE when
+    ! no rank has a zone column, which leaves the ordinary step untouched.
+    use mpi_f08, only: mpi_allreduce, mpi_wait, mpi_in_place, mpi_sum, mpi_max, mpi_integer, mpi_double_precision,&
+    &                  mpi_status_ignore
+    use error_handling_mod, only: error_log
+    use grid, only: rmask
+    use roms_mpi, only: exchange_xxx
+    use scalars, only: iic, ntstart, ntimes, ninfo
+    use offline_settings_mod, only: offline_substep_n, offline_substep_nmax
+    implicit none
+    integer(kind=4) :: i, j, ii, jj, ierr, nzone
+    real(kind=8)    :: cmax
+    logical         :: grown
+    integer(kind=4) :: nfast, counts(2), ng
+    logical         :: log_step, any_zone, need_counts
+    real(kind=8)    :: cfast, cnext
+    character(len=16) :: ctext, ntext
+
+    if (.not. zone_started) call substep_zone_start   ! a caller that did not start it early
+    zone_started = .false.
+    phase = PH_NONE ; nsub = 0
+    nfast = nfast_loc
     call exchange_xxx(zraw)
 
     ! grow by ngrow cells (8-neighbour, repeated: the square of side 2*ngrow+1), same exclusions
@@ -305,8 +355,9 @@ contains
     enddo
     call exchange_xxx(zone)
 
-    ! the largest Courant number in the zone and whether any rank has a zone column: one reduction per
-    ! step (a max over cmax, cfast and the zone flag); the column counts only where they are printed
+    ! this rank's zone columns and their largest Courant number; then the reduction substep_zone_start
+    ! began (whether any rank has a zone, the largest Courant number for N, that of the columns left out);
+    ! the column counts and the zone's exact largest Courant number only where they are printed
     nzone = 0 ; cmax = 0._8
     do j=1,ny
       do i=1,nx
@@ -316,9 +367,8 @@ contains
         endif
       enddo
     enddo
-    cmaxes = (/ cmax, cfast, merge(1._8, 0._8, nzone > 0) /)
-    call mpi_allreduce(mpi_in_place, cmaxes, 3, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
-    cmax = cmaxes(1) ; cfast = cmaxes(2) ; any_zone = cmaxes(3) > 0.5_8
+    call mpi_wait(zone_req, mpi_status_ignore, ierr)
+    cnext = zone_red(1) ; cfast = zone_red(2) ; any_zone = zone_red(3) > 0.5_8
     ng = iic - ntstart + 1
     log_step = mod(ng,max(ninfo,1)) == 0 .or. ng == ntimes
     ! cfast > 0 on some rank is the same as nfast > 0 in total (a fast column left out has c > offline_substep_courant)
@@ -327,6 +377,7 @@ contains
       counts = (/ nzone, nfast /)
       call mpi_allreduce(mpi_in_place, counts, 2, mpi_integer, mpi_sum, ocean_grid_comm, ierr)
       nzone = counts(1) ; nfast = counts(2)
+      call mpi_allreduce(mpi_in_place, cmax, 1, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
     endif
     ! the fast columns left out: on the zone line's cadence, and the first time it happens
     if (cfast > 0._8 .and. mynode == 0 .and. (log_step .or. .not. fast_logged)) &
@@ -338,16 +389,16 @@ contains
     if (any_zone) then
       if (offline_substep_n > 0) then
         nsub = offline_substep_n
-      elseif (cmax/c_sub <= real(offline_substep_nmax,8)) then
-        nsub = max(2, ceiling(cmax/c_sub))
+      elseif (cnext/c_sub <= real(offline_substep_nmax,8)) then
+        nsub = max(2, ceiling(cnext/c_sub))
       else   ! also a NaN or huge Courant number, whose ceiling would overflow the integer
         nsub = offline_substep_nmax + 1    ! not read: abort_check below stops the run
-        write(ctext,'(ES10.3)') cmax ; write(ntext,'(I0)') offline_substep_nmax
+        write(ctext,'(ES10.3)') cnext ; write(ntext,'(I0)') offline_substep_nmax
         call error_log%raise_global(context=trim(module_name)//"/substep_zone",&
         &info="offline_substeps: the fastest column (outflow Courant number "//trim(adjustl(ctext))//&
         &") needs more than "//trim(ntext)//" sub-steps: lower dt")
+        call error_log%abort_check()   ! every rank is here: cnext is the reduced value
       endif
-      call error_log%abort_check()
     endif
 
     if (mynode == 0) then
