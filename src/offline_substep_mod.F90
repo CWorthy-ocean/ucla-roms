@@ -6,8 +6,9 @@ module offline_substep_mod
   ! the zone hold; the faces between the zone and the outside carry the flux summed over the
   ! sub-steps, which the ordinary step then applies to the outside cells.
   !
-  ! Physics in time. Unless offline_read_step_fields is on, the transports, the layer thickness and the
-  ! vertical diffusivity move across the sub-steps, as a plain dt/N run sees them:
+  ! Physics in time. The transports, the layer thickness and the vertical diffusivity move across the
+  ! sub-steps, as a plain dt/N run sees them (offline_read_step_fields, which has no n+1 value, stops
+  ! the run with the sub-steps on):
   !   FlxU, FlxV  the corrector's F_c plus an offset linear in time, (t - 1/2)*d, where t in 0..1 is the
   !               time in the step (sub-step m: predictor t = (m-1)/N, corrector t = (m-1/2)/N) and d
   !               is F(n+1) - F(n) (substep_set_flx_np1; F(n) is kept by substep_save_flx_n, F(n+1) is
@@ -22,20 +23,17 @@ module offline_substep_mod
   !               of the sub-step, as a plain dt/N run uses AKs at the end of each of its steps.
   !   We, Wi      recomputed at each stage of each sub-step (omega_box, on the box) from that stage's
   !               FlxU, FlxV and Hz, with the stage's dt/N.
-  ! With offline_read_step_fields the saved per-step fields have no n+1 value, so the transports and
-  ! AKs stay frozen at the step's (the corrector's FlxU, FlxV and AKs at n+1); W is still recomputed
-  ! per stage on the current Hz. Hz alone moves.
-  !
   ! The inner pass runs on each rank's box around the zone only: the ordinary predictor and
   ! corrector (pre_step3d_box, step3d_t_box) over the box, the state saved, set and restored
   ! over a region around it, and halo exchanges only between ranks whose shared edge the zone
-  ! crosses. A rank without zone cells does no sub-step work (and no collective call).
+  ! crosses. On a zone step every rank computes the transports at n+1 (offline_flx, with its halo
+  ! exchange); a rank without zone cells does nothing else of the sub-steps.
   !
   ! Per step, from roms_step_offline (offline_step_mod):
   !   substep_save_hz_n, substep_save_ak_n, substep_save_flx_n   the step's n values, before they change
   !   (after the corrector's omega:)
   !   substep_zone         the zone, its edge faces, N and this rank's box and region, once
-  !   substep_set_flx_np1  zone steps: the transport change over the step (the driver put F(n+1) in FlxU, FlxV)
+  !   substep_set_flx_np1  zone steps: the transport change over the step (F(n+1) from the driver's flx_np1)
   !   substep_inner        N sub-steps; the step's own state is saved before and restored after
   !   (the ordinary step3d_t, which calls offline_sub_edge_flux on the edge faces)
   !   substep_outer_finish the zone cells take the end value of the sub-steps
@@ -61,10 +59,10 @@ module offline_substep_mod
   ! N = ceil(cmax/0.8), at least 2 and at most offline_substep_nmax (offline_settings_mod).
   !
   ! The edge-face list and the box assume one tile per rank (NSUB_X = NSUB_E = 1, as the build
-  ! sets them). Storage: full arrays hz_n, ak_n, flx_n_u, flx_n_v (from the first step on; the last
-  ! three only when the physics varies), and over R only: the stepped tracers' three slots and their end
-  ! values, hz_np1, the step's We, Wi, FlxU, FlxV and AKs (saved and restored), and the transport change
-  ! du_sub, dv_sub with qbt, grown when R leaves their bounds or the number of stepped tracers changes.
+  ! sets them). Storage: full arrays hz_n, ak_n, flx_n_u, flx_n_v (from the first step on), and over
+  ! R only: the stepped tracers' three slots and their end values, hz_np1, the step's We, Wi, FlxU,
+  ! FlxV and AKs (saved and restored), and the transport change du_sub, dv_sub with qbt, grown when R
+  ! leaves their bounds or the number of stepped tracers changes.
 
 #include "set_global_definitions.h"
 
@@ -131,7 +129,6 @@ module offline_substep_mod
   ! over the step (du_sub, dv_sub) and, at zone cells, the depth term q of its barotropic part (qbt)
   real(kind=8), allocatable :: hz_np1(:,:,:), we_s(:,:,:), wi_s(:,:,:), fu_c(:,:,:), fv_c(:,:,:), ak_np1(:,:,:)
   real(kind=8), allocatable :: du_sub(:,:,:), dv_sub(:,:,:), qbt(:,:)
-  logical :: flx_vary = .false.     ! this step's du_sub, dv_sub are set (substep_set_flx_np1 ran)
   ! over R: the three tracer slots of the stepped tracers at entry, and the zone's value at the end of the sub-steps
   real(kind=8), allocatable :: tsv(:,:,:,:,:), tend(:,:,:,:)
   ! the bounds the R-sized arrays are allocated with: they only grow (to the union of the regions so far); set when
@@ -181,13 +178,11 @@ contains
   !----------------------------------------------------------------------
   subroutine substep_save_ak_n  ![
     ! Keep AKs at n (Akt(:,:,:,iTandS) as it is before the driver reads AKs at n+1 into it), which the
-    ! sub-steps interpolate from. Not needed with offline_read_step_fields (the physics stays frozen).
+    ! sub-steps interpolate from.
     use mixing, only: akt
     use tracers, only: iTandS
-    use offline_settings_mod, only: offline_read_step_fields
     implicit none
 
-    if (offline_read_step_fields) return
     if (.not. allocated(ak_n)) allocate( ak_n(GLOBAL_2D_ARRAY,0:nz) )
     ak_n(:,:,:) = akt(:,:,:,iTandS)
   end subroutine substep_save_ak_n  !]
@@ -196,10 +191,8 @@ contains
   subroutine substep_save_flx_n  ![
     ! Keep the transports at n (the predictor's FlxU, FlxV), which the sub-steps interpolate from.
     use ocean_vars, only: flxu, flxv
-    use offline_settings_mod, only: offline_read_step_fields
     implicit none
 
-    if (offline_read_step_fields) return
     if (.not. allocated(flx_n_u)) allocate( flx_n_u(GLOBAL_2D_ARRAY,nz), flx_n_v(GLOBAL_2D_ARRAY,nz) )
     flx_n_u(:,:,:) = flxu(:,:,:) ; flx_n_v(:,:,:) = flxv(:,:,:)
   end subroutine substep_save_flx_n  !]
@@ -212,7 +205,7 @@ contains
 
   !----------------------------------------------------------------------
   subroutine substep_set_flx_np1( flx_np1 )  ![
-    ! On a zone step (not with offline_read_step_fields): store over R the change of the transports over
+    ! On a zone step: store over R the change of the transports over
     ! the step, d = F(n+1) - F(n) per face and level, and at each zone cell q = dt pm pn div(sum_k d) / 2,
     ! the depth the changing barotropic transport adds at mid-step (see the header). flx_np1 (the driver's)
     ! puts F(n+1), on Hz(n+1), into the full arrays that held F(n), once R's part of F(n) is kept. River
@@ -224,7 +217,6 @@ contains
     procedure(flx_i) :: flx_np1
     integer(kind=4) :: i, j
 
-    flx_vary = .true.
     if (phase == PH_NONE) return
     if (rank_zone) then
       call size_region_arrays
@@ -271,9 +263,9 @@ contains
     use scalars, only: dt
     use offline_settings_mod, only: offline_substep_box, offline_substep_courant
     implicit none
-    integer(kind=4) :: i, j, k, nfast, ierr
+    integer(kind=4) :: i, j, k, nfast, ierr, ig, jg
     real(kind=8)    :: c, cc, cfast, cfz
-    logical         :: in_box
+    logical         :: in_box, near_box, eligible
 
     if (.not. allocated(zone)) then
       allocate( zone(GLOBAL_2D_ARRAY), zraw(GLOBAL_2D_ARRAY), ccol(GLOBAL_2D_ARRAY), rexcl(GLOBAL_2D_ARRAY) )
@@ -293,18 +285,22 @@ contains
           c = max(c, cc)
         enddo
         ccol(i,j) = c
-        in_box = .false.
-        if (any(offline_substep_box /= 0)) then
-          in_box = iSW_corn+i >= offline_substep_box(1) .and. iSW_corn+i <= offline_substep_box(2) .and.&
-          &        jSW_corn+j >= offline_substep_box(3) .and. jSW_corn+j <= offline_substep_box(4)
+        in_box = .false. ; near_box = .false.
+        if (any(offline_substep_box /= 0)) then   ! the forced box, and the box grown by ngrow (the zone's reach from it)
+          ig = iSW_corn+i ; jg = jSW_corn+j
+          in_box = ig >= offline_substep_box(1) .and. ig <= offline_substep_box(2) .and.&
+          &        jg >= offline_substep_box(3) .and. jg <= offline_substep_box(4)
+          near_box = ig >= offline_substep_box(1)-ngrow .and. ig <= offline_substep_box(2)+ngrow .and.&
+          &          jg >= offline_substep_box(3)-ngrow .and. jg <= offline_substep_box(4)+ngrow
         endif
-        if (c > offline_substep_courant .and. (near_open(i,j) .or. rexcl(i,j) > 0.5_8)) then   ! fast, but never in the zone
+        eligible = .not. near_open(i,j) .and. rexcl(i,j) < 0.5_8
+        if (c > offline_substep_courant .and. .not. eligible) then   ! fast, but never in the zone
           nfast = nfast + 1 ; cfast = max(cfast, c)
         endif
-        if ((c > offline_substep_courant .or. in_box) .and. .not. near_open(i,j) .and. rexcl(i,j) < 0.5_8) then
-          zraw(i,j) = 1._8 ; cfz = max(cfz, c)
-          if (in_box) cfz = max(cfz, offline_substep_courant)
-        endif
+        if ((c > offline_substep_courant .or. in_box) .and. eligible) zraw(i,j) = 1._8
+        ! the zone's largest Courant number, before the growth: the fast columns, and with a box the columns it
+        ! can grow into (the columns a fast column grows into are at most offline_substep_courant, below its own)
+        if ((c > offline_substep_courant .or. near_box) .and. eligible) cfz = max(cfz, c)
       enddo
     enddo
     nfast_loc = nfast
@@ -385,7 +381,6 @@ contains
     &  ' fast columns left out (open-boundary band or river), max Courant ', cfast
     if (cfast > 0._8) fast_logged = .true.
 
-    flx_vary = .false.
     if (any_zone) then
       if (offline_substep_n > 0) then
         nsub = offline_substep_n
@@ -745,7 +740,7 @@ contains
   subroutine substep_inner(pre_stage, cor_stage)  ![
     ! N sub-steps of the zone with dt/N: each is a predictor in first-step form on Hz at the start of the
     ! sub-step, then a corrector on Hz at its end with nrhs = 3, nnew = 3 - nstp, both over this rank's box,
-    ! each with its own W (omega_box) and, unless the physics is frozen, its own transports and AKs (see the
+    ! each with its own W (omega_box) and its own transports and AKs (see the
     ! header). Outside the zone, slot nstp keeps T(n), the predictor's input, and slot 3 holds the step's own
     ! n+1/2 value, which the corrector's edge faces read. The zone's new values become slot nstp for the next
     ! sub-step. The edge faces sum their flux in offline_sub_edge_flux. A no-op when the step has no zone, and
@@ -755,20 +750,16 @@ contains
     use omega_mod, only: omega_box
     use scalars, only: dt, iic, forw_start, nrhs, nnew, nstp
     use tracers, only: t, itrc_step, n_step, iTandS
-    use offline_settings_mod, only: offline_read_step_fields
     implicit none
     procedure(pre_stage_i) :: pre_stage
     procedure(cor_stage_i) :: cor_stage
     integer(kind=4) :: m, ii, itrc, k, i, j
     real(kind=8)    :: f0, fh, f1
-    logical         :: ak_vary
 
     if (phase == PH_NONE) return
     call save_state
 
     dt = dt_s/nsub ; forw_start = iic
-    ak_vary = .false.
-    if (.not. offline_read_step_fields) ak_vary = allocated(ak_n)
 
     phase = PH_INNER
     if (rank_zone) then
@@ -834,7 +825,6 @@ contains
       integer(kind=4) :: i, j
       real(kind=8)    :: g
       hz(ri0:ri1,rj0:rj1,:) = hz_n(ri0:ri1,rj0:rj1,:) + f*( hz_np1(ri0:ri1,rj0:rj1,:) - hz_n(ri0:ri1,rj0:rj1,:) )
-      if (.not. flx_vary) return
       g = f*(1._8-f)
       do j=rj0,rj1
         do i=ri0,ri1
@@ -845,15 +835,11 @@ contains
 
     subroutine set_physics(ft, fa)
       ! FlxU, FlxV over R at time fraction ft of the step (the corrector's plus (ft - 1/2) times the change),
-      ! AKs over R at fraction fa. Frozen physics leaves them at the step's values.
+      ! AKs over R at fraction fa.
       real(kind=8), intent(in) :: ft, fa
-      if (flx_vary) then
-        flxu(ri0:ri1,rj0:rj1,:) = fu_c(ri0:ri1,rj0:rj1,:) + (ft-0.5_8)*du_sub(ri0:ri1,rj0:rj1,:)
-        flxv(ri0:ri1,rj0:rj1,:) = fv_c(ri0:ri1,rj0:rj1,:) + (ft-0.5_8)*dv_sub(ri0:ri1,rj0:rj1,:)
-      endif
-      if (ak_vary) then
-        akt(ri0:ri1,rj0:rj1,:,iTandS) = ak_n(ri0:ri1,rj0:rj1,:) + fa*( ak_np1(ri0:ri1,rj0:rj1,:) - ak_n(ri0:ri1,rj0:rj1,:) )
-      endif
+      flxu(ri0:ri1,rj0:rj1,:) = fu_c(ri0:ri1,rj0:rj1,:) + (ft-0.5_8)*du_sub(ri0:ri1,rj0:rj1,:)
+      flxv(ri0:ri1,rj0:rj1,:) = fv_c(ri0:ri1,rj0:rj1,:) + (ft-0.5_8)*dv_sub(ri0:ri1,rj0:rj1,:)
+      akt(ri0:ri1,rj0:rj1,:,iTandS) = ak_n(ri0:ri1,rj0:rj1,:) + fa*( ak_np1(ri0:ri1,rj0:rj1,:) - ak_n(ri0:ri1,rj0:rj1,:) )
     end subroutine set_physics
   end subroutine substep_inner  !]
 

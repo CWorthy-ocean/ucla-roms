@@ -639,11 +639,12 @@ COR_FILE = "flux_cor.nc"
 COR_EVERY = 4        # steps per correction interval (4 * DT = 120 s, the physics record spacing)
 
 
-def _write_zero_flux_cor(out: Path, physics: Path, input_dir: Path, source: str | None, name: str = COR_FILE) -> Path:
+def _write_zero_flux_cor(out: Path, physics: Path, input_dir: Path, source: str | None, name: str = COR_FILE,
+                         dt: float = DT) -> Path:
     """A flux correction file in the format ``init_offline_flux_cor`` and ``set_offline_flux_cor`` read, with zero
     correction: ``du_cor0/1/2`` on the u faces, ``dv_cor0/1/2`` on the v faces, ``cor_time`` in seconds (one record
-    at the start of each interval of COR_EVERY steps and a closing one after the run), global attribute ``dt`` and,
-    unless ``source`` is None, ``swflx_source``; partitioned as the suite runs."""
+    at the start of each interval of COR_EVERY*DT seconds and a closing one after the run), global attribute ``dt``
+    (the run's ``dt``) and, unless ``source`` is None, ``swflx_source``; partitioned as the suite runs."""
     with xr.open_dataset(physics, decode_cf=False) as ds:
         nu, nv = ds["ubar"].shape[1:], ds["vbar"].shape[1:]
         attrs = dict(ds["ocean_time"].attrs)
@@ -651,7 +652,7 @@ def _write_zero_flux_cor(out: Path, physics: Path, input_dir: Path, source: str 
         start = float(np.ravel(ini["ocean_time"].values)[0])
     nint = -(-NTIMES // COR_EVERY)
     seconds = start + COR_EVERY * DT * np.arange(nint + 1)
-    ds = xr.Dataset(attrs={"dt": float(DT)} | ({} if source is None else {"swflx_source": source}))
+    ds = xr.Dataset(attrs={"dt": float(dt)} | ({} if source is None else {"swflx_source": source}))
     ds["cor_time"] = ("cor_time", seconds, attrs)
     for stem, shape, dims in (("du_cor", nu, ("eta_rho", "xi_u")), ("dv_cor", nv, ("eta_v", "xi_rho"))):
         for k in range(3):
@@ -1788,24 +1789,33 @@ EDGE_RATIO = 0.8   # the sub-steps' error in the zone against the plain run at 2
 TRACERS = ("passive_tracer1", "passive_tracer2")
 
 
-def _substep_errors(offline_conf, input_dir, tracer_inputs, phys, tmp_path, k, box=None, reach=None):
-    """Runs on the physics ``phys``: "small" plain at DT, "big" plain at ``k``*DT, and "sub" at ``k``*DT with the sub-steps,
-    ``offline_substep_n = k`` and the forced ``box`` (``[i0, i1, j0, j1]``, default the whole interior). Returns
+def _substep_errors(offline_conf, input_dir, tracer_inputs, phys, tmp_path, k, box=None, reach=None, n=None, flux_cor=False):
+    """Runs on the physics ``phys``: "small" plain at ``k``*DT/``n``, "big" plain at ``k``*DT, and "sub" at ``k``*DT with the
+    sub-steps, ``offline_substep_n = n`` (default ``k``, so "small" is at DT) and the forced ``box`` (``[i0, i1, j0, j1]``,
+    default the whole interior). Returns
     ``{tracer: (d_sub, d_big)}`` for passive_tracer1 (not uniform) and passive_tracer2 (uniform): the relative error against "small", over the wet cells of the zone, that is the
     box grown by ``reach`` cells (default: all of it) outside the 2-cell band at the open boundaries, where the zone never
-    goes. Outside the zone the sub-step run is the plain run at ``k``*DT, and the band would dominate the error there."""
+    goes. Outside the zone the sub-step run is the plain run at ``k``*DT, and the band would dominate the error there.
+    With ``flux_cor`` every run has offline_flux_cor on, with a zero correction (``_write_zero_flux_cor``)."""
     with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
         mask = grid["mask_rho"].values > 0
     ny, nx = mask.shape[0] - 2, mask.shape[1] - 2
     box = box or [1, nx, 1, ny]
-    forced = {"offline_substeps": True, "offline_substep_n": k, "offline_substep_box": box}
+    n = n or k
+    assert (k * DT) % n == 0
+    forced = {"offline_substeps": True, "offline_substep_n": n, "offline_substep_box": box}
     nbig = NTIMES // k       # the large steps; every run covers the same time, one history record per large step
     his = {}
-    for name, dt, offline in (("small", DT, {}), ("big", k * DT, {}), ("sub", k * DT, forced)):
+    for name, dt, offline in (("small", k * DT // n, {}), ("big", k * DT, {}), ("sub", k * DT, forced)):
+        (tmp_path / name).mkdir()
+        if flux_cor:
+            offline = offline | {"offline_flux_cor": True}
         nml = _offline_namelist(input_dir, tracer_inputs, phys, bulk=False, **offline)
         nml["TIME_STEPPING"].update(dt=dt, ntimes=nbig * k * DT // dt)
         nml["BASIC_OUTPUT_SETTINGS"].update(output_period_his=k * DT, nrpf_his=nbig, output_period_rst=nbig * k * DT)
-        (tmp_path / name).mkdir()
+        if flux_cor:
+            cor = _write_zero_flux_cor(tmp_path / name, phys, input_dir, "none", dt=dt)
+            nml["FORCING_FILES"]["frcfiles"].append(str(cor))
         offline_conf.run(nml, cwd=tmp_path / name, capture_output=True)
         his[name] = {t: _history(tmp_path / name)[t].values for t in TRACERS}
     jj, ii = np.meshgrid(np.arange(ny + 2), np.arange(nx + 2), indexing="ij")
@@ -1817,9 +1827,7 @@ def _substep_errors(offline_conf, input_dir, tracer_inputs, phys, tmp_path, k, b
 
     def dist(run, t):
         return np.linalg.norm((his[run][t] - his["small"][t])[region]) / np.linalg.norm(his["small"][t][region])
-    errors = {t: (dist("sub", t), dist("big", t)) for t in TRACERS}
-    errors["uniform"] = {run: np.abs(his[run]["passive_tracer2"][region] - 1.0).max() for run in his}
-    return errors
+    return {t: (dist("sub", t), dist("big", t)) for t in TRACERS}
 
 
 def test_substep_edges_add_no_error_beyond_the_large_step(
@@ -1930,11 +1938,31 @@ def test_substeps_make_a_zone_from_the_courant_number(offline_conf, input_dir, t
     courant = [float(x) for x in SCALED_COURANT.findall(log)]
     first = next(c for (n, columns), c in zip(zones, courant) if columns)
     assert abs(first - COURANT_NATURAL) < 0.1, first      # the logged Courant number is the one the gyre was made for
+    _assert_n_follows_the_courant_number(zones, courant)
+    his = _history(tmp_path / "run")
+    assert np.abs(_wet_values(input_dir, his) - 1.0).max() <= TOL
+
+
+def _assert_n_follows_the_courant_number(zones, courant):
+    """Every logged step with a zone has N = ceil(c/0.8), at least 2, for its logged zone max Courant number c (to the
+    three decimals of the log)."""
     for (n, columns), c in zip(zones, courant):
         if columns:
             assert n in (max(2, int(np.ceil((c - 1e-3) / 0.8))), max(2, int(np.ceil((c + 1e-3) / 0.8)))), (n, c)
-    his = _history(tmp_path / "run")
-    assert np.abs(_wet_values(input_dir, his) - 1.0).max() <= TOL
+
+
+def test_substeps_take_n_from_a_forced_box(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
+    """A forced box over the gyre of COURANT_NATURAL with offline_substep_courant at twice that (no column is fast): N
+    still follows the zone's own largest Courant number (N = 4), not the threshold (which would give N = 7). Guards
+    the Courant number the zone search reduces for a box (the box and the columns it grows into)."""
+    fast = _fast_physics(physics, input_dir, tmp_path, COURANT_NATURAL)
+    nml = _substep_nml(input_dir, tracer_inputs, fast, offline_substep_box=BOX, offline_substep_courant=2 * COURANT_NATURAL)
+    (tmp_path / "run").mkdir()
+    log = offline_conf.run(nml, cwd=tmp_path / "run", capture_output=True)
+    zones, courant = _zone_lines(log), [float(x) for x in SCALED_COURANT.findall(log)]
+    assert zones and all(columns > 0 for _, columns in zones), zones
+    assert max(courant) < 2 * COURANT_NATURAL, courant
+    _assert_n_follows_the_courant_number(zones, courant)
 
 
 def test_substeps_stop_when_more_than_16_are_needed(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
@@ -2047,7 +2075,9 @@ AKS_K, AKS_STRENGTH, AKS_RATIO = 2, 4.0, 0.02
 # The transports test: the physics records are PHYSICS_EVERY*ONLINE_DT = 120 s apart, so K = 4 puts the gyre's kinks on the
 # big steps. Measured, passive_tracer1, d_sub/d_big: 0.28 real, 0.975 with the transports held (frozen, consistent) and
 # 0.975 with the old barotropic removal (the gyre is barotropic, so the two are the same here); the bound is 0.5.
-TRANSPORT_K, TRANSPORT_COURANT, TRANSPORT_PUMP, TRANSPORT_RATIO = 4, 0.4, 0.2, 0.5
+TRANSPORT_K, TRANSPORT_COURANT, TRANSPORT_PUMP, TRANSPORT_RATIO = 4, 0.4, 0.2, 0.4   # ratio measured 0.276
+CONVERGE_RATIO = 0.5       # the difference from plain dt/N at N = TRANSPORT_K, at most this share of that at N = 2
+RAIN_TOL = 2e-5            # the uniform tracer with rain: largest |sub-steps - plain| (2e-6; 1.3e-4 without the box's rain)
 
 
 def test_substeps_follow_aks_in_time(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
@@ -2067,18 +2097,24 @@ def test_substeps_follow_aks_in_time(offline_conf, input_dir, tracer_inputs, phy
     assert d_big > 0 and d_sub <= AKS_RATIO * d_big
 
 
-def test_substeps_follow_the_transports_in_time(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
+@pytest.mark.parametrize("flux_cor", [False, True], ids=["plain", "flux_cor"])
+def test_substeps_follow_the_transports_in_time(offline_conf, input_dir, tracer_inputs, physics, tmp_path, flux_cor):
     """The transports follow the sub-steps. Everything steady but a gyre whose amplitude is a triangle wave in time (-A, +A,
     -A, ... at the physics records, 120 s apart = TRANSPORT_K*DT, so it is linear within each big step and a plain run at DT
     sees it exactly), with a divergent part (TRANSPORT_PUMP of its size) so the carried surface moves. The peak column
     Courant number is TRANSPORT_COURANT at DT. In a box over the whole interior the sub-steps at TRANSPORT_K*DT stay at most
     ``TRANSPORT_RATIO`` of the plain run's error against the plain run at DT on passive_tracer1: transports held at the
-    step's value (zero for a full reversal) or the old removal of the barotropic offset give 0.975. passive_tracer2 (uniform
-    but, with the divergent part, not uniform in a plain run either) must be no worse than the plain run at K*DT."""
+    step's value (zero for a full reversal) or the old removal of the barotropic offset give 0.975, and with the correction
+    below, transports at n+1 without their barotropic flux 0.557. passive_tracer2 (uniform
+    but, with the divergent part, not uniform in a plain run either) must be no worse than the plain run at K*DT.
+    With offline_flux_cor (every run, a zero correction) the transports at n+1 come from the correction's branch and
+    must pass the same bounds. Leaving the correction itself out of them is not caught: it only moves transport within
+    the step (on a steady and on this gyre, with a steady correction of half the gyre's size, the result changed by
+    0.6 % and 22 %, the second towards the plain run at DT)."""
     n = xr.open_dataset(physics, decode_cf=False).sizes["time"]
     phys = _fast_physics(physics, input_dir, tmp_path, TRANSPORT_COURANT, weights=[(-1) ** (r + 1) for r in range(n)],
                          pump=TRANSPORT_PUMP)
-    errors = _substep_errors(offline_conf, input_dir, tracer_inputs, phys, tmp_path, TRANSPORT_K)
+    errors = _substep_errors(offline_conf, input_dir, tracer_inputs, phys, tmp_path, TRANSPORT_K, flux_cor=flux_cor)
     for t in TRACERS:
         d_sub, d_big = errors[t]
         print(f"transports in time {t}: d_sub = {d_sub:.4e}, d_big = {d_big:.4e}, ratio = {d_sub / d_big:.3f}")
@@ -2088,7 +2124,36 @@ def test_substeps_follow_the_transports_in_time(offline_conf, input_dir, tracer_
     assert d_sub <= d_big, (d_sub, d_big)
 
 
-@pytest.mark.parametrize("case", ["no_offline", "hsimt", "upscale", "n1", "n17", "box", "courant"])
+def test_substeps_approach_plain_dt_over_n(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
+    """A sub-stepped run is a run at dt/N: on the reversing gyre of the transport test, with a box over the whole interior
+    at TRANSPORT_K*DT, the difference from a plain run at dt/N falls as N grows (N = 4 at most CONVERGE_RATIO of N = 2).
+    Sub-steps that take the physics of the wrong time (fractions of the step that do not follow N) fail it."""
+    n_rec = xr.open_dataset(physics, decode_cf=False).sizes["time"]
+    phys = _fast_physics(physics, input_dir, tmp_path, TRANSPORT_COURANT, weights=[(-1) ** (r + 1) for r in range(n_rec)],
+                         pump=TRANSPORT_PUMP)
+    d = {}
+    for n in (2, TRANSPORT_K):
+        (tmp_path / f"n{n}").mkdir()
+        d[n] = _substep_errors(offline_conf, input_dir, tracer_inputs, phys, tmp_path / f"n{n}", TRANSPORT_K, n=n)["passive_tracer1"][0]
+        print(f"against plain dt/{n}: d_sub = {d[n]:.4e}")
+    assert d[TRANSPORT_K] <= CONVERGE_RATIO * d[2], d
+
+
+def test_substeps_with_rain(offline_runs, offline_conf, input_dir, tracer_inputs, physics, swflx_inputs, tmp_path):
+    """The forced box of T2 with the saved P - E (offline_read_swflx): the budget closes with the rain, and the uniform
+    tracer, which the rain dilutes, stays within RAIN_TOL of the plain run's. The box's vertical velocity must carry the
+    rain of its columns (without it the difference is 1.3e-4)."""
+    nml = _offline_namelist(input_dir, tracer_inputs, physics, bulk=False, swflx_file=swflx_inputs["file"],
+                            offline_read_swflx=True, offline_substeps=True, offline_substep_box=BOX, offline_substep_n=3)
+    log = offline_conf.run(nml, cwd=tmp_path, capture_output=True)
+    _assert_budget_closes(log, bulk=True)   # bulk: the run has a P - E to close
+    sub, plain = _history(tmp_path), _history(offline_runs["read_swflx_full"]["dir"])
+    d = np.abs(_wet_values(input_dir, sub) - _wet_values(input_dir, plain)).max()
+    print(f"rain: uniform tracer, largest |sub - plain| = {d:.3e}")
+    assert d <= RAIN_TOL, d
+
+
+@pytest.mark.parametrize("case", ["no_offline", "hsimt", "upscale", "n1", "n17", "box", "courant", "step_fields"])
 def test_substeps_stops(offline_conf, input_dir, tracer_inputs, physics, tmp_path, case):
     """T7: the settings the sub-steps cannot serve stop the run, naming themselves."""
     nml = _substep_nml(input_dir, tracer_inputs, physics)
@@ -2109,6 +2174,9 @@ def test_substeps_stops(offline_conf, input_dir, tracer_inputs, physics, tmp_pat
     elif case == "courant":
         off["offline_substep_courant"] = 0.0
         message = "needs offline_substep_courant above 0"
+    elif case == "step_fields":
+        off["offline_read_step_fields"] = True
+        message = "with offline_substeps = .true. does not work with offline_read_step_fields = .true."
     else:
         off["offline_substep_box"] = [10, 5, 1, 4]
         message = "needs offline_substep_box = i0 i1 j0 j1 with i0 <= i1 and j0 <= j1"

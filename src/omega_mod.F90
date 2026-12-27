@@ -130,7 +130,8 @@ contains
           if (cdr_jloc(cidx)==j) then
             icdr = cdr_icdr(cidx)
             i = cdr_iloc(cidx)
-            if (.not.on_box .or. (i >= istr .and. i <= iend)) then   ! on a box, only its own columns
+            ! on a box, only its own columns (unreachable today: the box serves offline, which stops on cdr_volume)
+            if (.not.on_box .or. (i >= istr .and. i <= iend)) then
               cff = 0._8
               do k=1,nz
                 cff = cff + cdr_vol(icdr)*cdr_prf(cidx,itemp,k)

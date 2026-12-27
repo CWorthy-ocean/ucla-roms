@@ -255,6 +255,10 @@ contains
       if (do_upscale) call error_log%raise_global(context=ctx,&
       &info="OFFLINE_SETTINGS: offline = .true. with offline_substeps = .true. does not work with do_upscale = .true. "//&
       &"(UPSCALE_SETTINGS): the edge export would count the sub-steps; set do_upscale = .false. or offline_substeps = .false.")
+      if (offline_read_step_fields) call error_log%raise_global(context=ctx,&
+      &info="OFFLINE_SETTINGS: offline = .true. with offline_substeps = .true. does not work with "//&
+      &"offline_read_step_fields = .true.: that replay is exact at the online dt it must run at, and sub-steps "//&
+      &"would make it inexact; set offline_substeps = .false.")
     endif
     write(nmax_text,'(I0)') offline_substep_nmax
     if (offline_substep_n < 0 .or. offline_substep_n == 1 .or. offline_substep_n > offline_substep_nmax) &
