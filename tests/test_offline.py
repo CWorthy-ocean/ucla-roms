@@ -456,19 +456,21 @@ def test_uniform_tracer_stays_uniform_while_the_surface_moves(
     assert np.abs(_wet_values(input_dir, _history(tmp_path / "run")) - 1.0).max() <= TOL
 
 
-DRY_PUMP, DRY_STEP = 0.8, 13   # with TRANSPORT_COURANT, the carried surface reaches a column's bottom at step DRY_STEP
+DRY_PUMP, DRY_STEP = 0.89, 12   # with TRANSPORT_COURANT, two columns keep 0.12 m of 21-23 m at step DRY_STEP (< 1 %)
 
 
 def test_offline_stops_when_a_column_dries(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
-    """A carried surface that falls to the bottom of a column (the steady gyre of TRANSPORT_COURANT with a pump of
-    DRY_PUMP, in 'carry') stops the run in that step, before its tracer step (no budget line for it), naming the step,
-    the column and the remedy. Without the stop the run ends normally, its budgets closed, with a uniform tracer off
-    by up to 1.5e5; with the stop raised but checked only at the next output, the dried step's tracer step runs."""
+    """A carried surface that leaves a column less than 1 % of its depth (the steady gyre of TRANSPORT_COURANT with a
+    pump of DRY_PUMP, in 'carry': still wet at DRY_STEP, empty one step later) stops the run in that step, before its
+    tracer step (no budget line for it), naming the step, the column and the remedy. A stop only at zero thickness
+    comes a step later. Without the stop the run ends normally with its budgets closed (with a pump of 0.8 a uniform
+    tracer reached 1.5e5); with the stop raised but checked only at the next output, that step's tracer step runs."""
     phys = _fast_physics(physics, input_dir, tmp_path, TRANSPORT_COURANT, pump=DRY_PUMP)
     nml = _offline_namelist(input_dir, tracer_inputs, phys, bulk=False, offline_zeta_mode="carry")
     (tmp_path / "run").mkdir()
     assert_run_rejected(offline_conf, nml, tmp_path / "run",
-                        [f"at step {DRY_STEP}, the free surface reached the bottom at i =", "offline_flux_cor"],
+                        [f"at step {DRY_STEP}, the free surface left less than 1 % of the depth at i =",
+                         "use offline_flux_cor (Tools-Roms/flux_cor) or offline_relax_zeta"],
                         label="dry_column", absent=["MPI_run_time =", f"OFF-VOL iic= {DRY_STEP} tdays"])
 
 

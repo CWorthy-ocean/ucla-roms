@@ -95,6 +95,8 @@ module offline_step_mod
   !     saved zeta and ubar, so it can drift away from the saved surface; the
   !     drift is logged (OFF-VOL zeta_dmax) and offline_relax_zeta pulls it back
   !     at the price of a controlled continuity residual.
+  !   In 'diagnose' and 'carry' a column whose new surface leaves it less than
+  !     dry_fraction of its depth h stops the run (offline_zeta_new).
   !   'read': geometry straight from the file; (*) is not satisfied and
   !     constancy is not preserved.  For comparison only.
   !
@@ -351,6 +353,7 @@ module offline_step_mod
   real(kind=8), allocatable :: zeta_read(:,:)         ! saved zeta at n+1
   real(kind=8), allocatable :: zeta_dia(:,:)          ! diagnosed zeta at n+1
   real(kind=8), allocatable :: zeta_carry(:,:)        ! zeta(n) the tracers carry ('carry')
+  real(kind=8), parameter :: dry_fraction = 0.01_8      ! a column with less of its depth h stops the run (1 % in the message)
   logical                   :: restart_exact = .false. ! exact restart: zeta_carry holds the restart file's zeta
   real(kind=8), allocatable :: du_cor(:,:), dv_cor(:,:) ! flux correction of this step (offline_flux_cor)
 
@@ -833,10 +836,13 @@ contains
     ! the flux the corrector (step3d_t) uses -- so this is the update that makes
     ! the thickness budget close over the full dt.
     !
-    ! A wet column whose new surface is at or below its bottom (h + zeta <= 0) stops
-    ! the run (offline_zeta_new's abort_check), before any layer thickness of it is
-    ! zero or negative: the budgets would still close, but its tracers would not mean
-    ! anything, nor would those of the columns the flow then carries them to.
+    ! A wet column whose new surface leaves it less than dry_fraction of its depth
+    ! (h + zeta <= dry_fraction*h, a NaN too) stops the run (offline_zeta_new's
+    ! abort_check), before the tracer step uses that thickness. The budgets would
+    ! still close, but the step divides what it moved through the column by the
+    ! new thickness, so the tracers there, and wherever the flow carries them, grow
+    ! by the ratio of the old thickness to the new one; an emptied column (zero or
+    ! negative thickness) has no meaning at all.
 
     use param, only: ieast, iwest, jnorth, jsouth, np_xi, np_eta, iSW_corn, jSW_corn
     use dimensions, only: inode, jnode
@@ -850,7 +856,8 @@ contains
     implicit none
     integer(kind=4) :: istr,iend,jstr,jend, i,j
     integer(kind=4) :: ndry, idry, jdry
-    character(len=200) :: msg
+    character(len=300) :: msg
+    character(len=:), allocatable :: remedy
 # include "compute_auxiliary_bounds.h"
 
     ! swflx is the n+1/2 P - E (zero without offline_bulk_frc or offline_read_swflx) that the
@@ -873,7 +880,7 @@ contains
         zeta_dia(i,j) = zeta_dia(i,j)*rmask(i,j)
         zeta(i,j,knp1) = zeta_dia(i,j)
 
-        if (rmask(i,j) > 0._8 .and. .not. h(i,j) + zeta_dia(i,j) > 0._8) then   ! also a NaN surface
+        if (rmask(i,j) > 0._8 .and. .not. h(i,j) + zeta_dia(i,j) > dry_fraction*h(i,j)) then   ! also a NaN surface
           ndry = ndry + 1
           if (ndry == 1) then ; idry = i ; jdry = j ; endif
         endif
@@ -882,12 +889,19 @@ contains
 
     if (ndry > 0) then   ! one entry per rank: the first such column, and how many
       write(msg,'(A,I0,A,I0,A,I0,A,F0.2,A,ES10.3,A,I0,A)') 'offline: at step ', iic,&
-      &  ', the free surface reached the bottom at i = ', iSW_corn+idry, ', j = ', jSW_corn+jdry,&
-      &  ' (h = ', h(idry,jdry), ' m, h + zeta = ', h(idry,jdry)+zeta_dia(idry,jdry),&
-      &  ' m) and ', ndry-1, ' more column(s) of this rank'
-      call error_log%raise_from_point( i=idry, j=jdry, context='offline_step_mod/offline_zeta_new', info=trim(msg)//&
-      &  ". In 'carry' the surface drifts from the saved one: use offline_flux_cor (Tools-Roms/flux_cor), "//&
-      &  "or save the physics more often; in 'diagnose' lower dt" )
+      &  ', the free surface left less than 1 % of the depth at i = ', iSW_corn+idry, ', j = ', jSW_corn+jdry,&
+      &  ' (ROMS interior indices, the 0-based rho index of the grid file; h = ', h(idry,jdry),&
+      &  ' m, h + zeta = ', h(idry,jdry)+zeta_dia(idry,jdry), ' m), and in ', ndry-1, ' more column(s) of this rank'
+      if (offline_zeta_mode /= 'carry') then
+        remedy = 'one step moved the surface that far: lower dt'
+      elseif (offline_flux_cor) then
+        remedy = 'the carried surface drifted from the saved one: check the correction file, '//&
+        &        'use offline_relax_zeta, or save the physics more often'
+      else
+        remedy = 'the carried surface drifted from the saved one: use offline_flux_cor (Tools-Roms/flux_cor) '//&
+        &        'or offline_relax_zeta, or save the physics more often'
+      endif
+      call error_log%raise_from_rank( context='offline_step_mod/offline_zeta_new', info=trim(msg)//'. '//remedy )
     endif
 
     call exchange_xxx(zeta(:,:,knp1))

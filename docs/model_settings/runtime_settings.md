@@ -748,6 +748,8 @@ With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SE
 - `offline_read_step_fields = .true.` without `offline_zeta_mode = 'carry'` or with `offline_flux_cor = .true.`, `offline_read_swflx = .true.` or `offline_relax_zeta > 0`, and `wrt_offline_step = .true.` (`OFFLINE_STEP_OUTPUT_SETTINGS`): an offline run has no online fluxes to save.
 - `offline_zeta_mode` not one of the three choices, `offline_flux_cor` without `'carry'` or with `offline_bulk_frc = .true.` (the correction is made for the saved rain and evaporation or none, not for the bulk recomputation), or an `offline_relax_zeta` that is negative or has `dt*offline_relax_zeta >= 1`.
 
+During the run, `'diagnose'` and `'carry'` stop when the free surface they compute leaves a column less than 1 % of its depth `h`, naming the step and the column.
+
 `ndtfast` (`TIME_STEPPING`) is not required offline, since the barotropic mode is not stepped.
 
 Offline, temperature, salinity and density are not stepped: the output and restart files carry `temp` as read at start-up (the surface temperature that CDR_LITE tracers and `offline_bulk_frc = .true.` read each step is kept out of it), `salt` as read at start-up, or each step with `offline_read_ts = .true.` (then the output carries the saved salt), and `rho` from start-up. After a restart of an `offline_read_ts` run, `rho` comes from the restart file's salt.
