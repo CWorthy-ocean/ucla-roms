@@ -813,10 +813,12 @@ contains
 !----------------------------------------------------------------------
   subroutine offline_zeta_new( tile )  ![
     use param, only: ieast, iwest, jnorth, jsouth, nsub_e, nsub_x
+    use error_handling_mod, only: error_log
     implicit none
     integer(kind=4) :: tile
 # include "compute_tile_bounds.h"
     call offline_zeta_new_tile( istr,iend,jstr,jend )
+    call error_log%abort_check()   ! every rank, every step: a column the tile routine found dry stops the run
   end subroutine offline_zeta_new  !]
 
   subroutine offline_zeta_new_tile( istr,iend,jstr,jend )  ![
@@ -830,21 +832,30 @@ contains
     ! The half-step flux is the trapezoidal mean of the two read levels, which is
     ! the flux the corrector (step3d_t) uses -- so this is the update that makes
     ! the thickness budget close over the full dt.
+    !
+    ! A wet column whose new surface is at or below its bottom (h + zeta <= 0) stops
+    ! the run (offline_zeta_new's abort_check), before any layer thickness of it is
+    ! zero or negative: the budgets would still close, but its tracers would not mean
+    ! anything, nor would those of the columns the flow then carries them to.
 
-    use param, only: ieast, iwest, jnorth, jsouth, np_xi, np_eta
+    use param, only: ieast, iwest, jnorth, jsouth, np_xi, np_eta, iSW_corn, jSW_corn
     use dimensions, only: inode, jnode
-    use grid, only: pm, pn
+    use error_handling_mod, only: error_log
+    use grid, only: pm, pn, h
     use grid, only: rmask
     use ocean_vars, only: zeta
     use roms_mpi, only: exchange_xxx
-    use scalars, only: dt
+    use scalars, only: dt, iic
     use surf_flux, only: swflx
     implicit none
     integer(kind=4) :: istr,iend,jstr,jend, i,j
+    integer(kind=4) :: ndry, idry, jdry
+    character(len=200) :: msg
 # include "compute_auxiliary_bounds.h"
 
     ! swflx is the n+1/2 P - E (zero without offline_bulk_frc or offline_read_swflx) that the
     ! corrector's omega adds to the top of the column, as step2d does online
+    ndry = 0 ; idry = 0 ; jdry = 0
     do j = jstr,jend
       do i = istr,iend
         zeta_dia(i,j) = zeta(i,j,kn)&
@@ -861,8 +872,23 @@ contains
 
         zeta_dia(i,j) = zeta_dia(i,j)*rmask(i,j)
         zeta(i,j,knp1) = zeta_dia(i,j)
+
+        if (rmask(i,j) > 0._8 .and. .not. h(i,j) + zeta_dia(i,j) > 0._8) then   ! also a NaN surface
+          ndry = ndry + 1
+          if (ndry == 1) then ; idry = i ; jdry = j ; endif
+        endif
       enddo
     enddo
+
+    if (ndry > 0) then   ! one entry per rank: the first such column, and how many
+      write(msg,'(A,I0,A,I0,A,I0,A,F0.2,A,ES10.3,A,I0,A)') 'offline: at step ', iic,&
+      &  ', the free surface reached the bottom at i = ', iSW_corn+idry, ', j = ', jSW_corn+jdry,&
+      &  ' (h = ', h(idry,jdry), ' m, h + zeta = ', h(idry,jdry)+zeta_dia(idry,jdry),&
+      &  ' m) and ', ndry-1, ' more column(s) of this rank'
+      call error_log%raise_from_point( i=idry, j=jdry, context='offline_step_mod/offline_zeta_new', info=trim(msg)//&
+      &  ". In 'carry' the surface drifts from the saved one: use offline_flux_cor (Tools-Roms/flux_cor), "//&
+      &  "or save the physics more often; in 'diagnose' lower dt" )
+    endif
 
     call exchange_xxx(zeta(:,:,knp1))
 

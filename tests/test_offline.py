@@ -456,6 +456,21 @@ def test_uniform_tracer_stays_uniform_while_the_surface_moves(
     assert np.abs(_wet_values(input_dir, _history(tmp_path / "run")) - 1.0).max() <= TOL
 
 
+DRY_PUMP = 0.8   # with TRANSPORT_COURANT, the carried surface reaches the bottom of a coastal column before NTIMES
+
+
+def test_offline_stops_when_a_column_dries(offline_conf, input_dir, tracer_inputs, physics, tmp_path):
+    """A carried surface that falls to the bottom of a column (the steady gyre of TRANSPORT_COURANT with a pump of
+    DRY_PUMP, in 'carry') stops the run, naming the step, the column and the remedy. Without the stop the run ends
+    normally, its budgets closed, with a uniform tracer off by up to 1.5e5."""
+    phys = _fast_physics(physics, input_dir, tmp_path, TRANSPORT_COURANT, pump=DRY_PUMP)
+    nml = _offline_namelist(input_dir, tracer_inputs, phys, bulk=False, offline_zeta_mode="carry")
+    (tmp_path / "run").mkdir()
+    assert_run_rejected(offline_conf, nml, tmp_path / "run",
+                        ["the free surface reached the bottom at i =", "offline_flux_cor"],
+                        label="dry_column", absent=["MPI_run_time ="])
+
+
 def test_restart_read_time_rounds_apart(input_dir):
     """The restart test can only tell the n+1 read time from the next step's n time if they differ as
     doubles at the restart step, for the start time of this run. If the inputs change so that they no
