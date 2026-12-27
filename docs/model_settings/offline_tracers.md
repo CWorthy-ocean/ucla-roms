@@ -73,7 +73,7 @@ Run it as any other case: `mpirun -n <np> ./roms namelist.nml`. Without PIO ROMS
 
 ## 3. Which free surface the tracers carry
 
-`offline_zeta_mode` sets the free surface that the layer thicknesses are built on. In every mode the barotropic flux is rebuilt from the saved `ubar`, `vbar` and `zeta`, and the new free surface is then computed from its divergence, so a uniform tracer stays uniform (to roundoff).
+`offline_zeta_mode` sets the free surface that the layer thicknesses are built on. In every mode the barotropic flux is rebuilt from the saved `ubar`, `vbar` and `zeta`. In `'diagnose'` and `'carry'` the new free surface is then computed from its divergence, so a uniform tracer stays uniform (to roundoff), even where the surface moves metres in a step; `'read'` uses the saved surface instead.
 
 | Mode | What it does | Use it |
 |---|---|---|
