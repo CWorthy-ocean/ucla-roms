@@ -469,7 +469,7 @@ def test_offline_stops_when_a_column_dries(offline_conf, input_dir, tracer_input
     nml = _offline_namelist(input_dir, tracer_inputs, phys, bulk=False, offline_zeta_mode="carry")
     (tmp_path / "run").mkdir()
     assert_run_rejected(offline_conf, nml, tmp_path / "run",
-                        [f"at step {DRY_STEP}, the free surface left less than 1 % of the depth at i =",
+                        [f"at step {DRY_STEP}, the free surface left a column with less than 1 % of its depth as water at i =",
                          "use offline_flux_cor (Tools-Roms/flux_cor) or offline_relax_zeta"],
                         label="dry_column", absent=["MPI_run_time =", f"OFF-VOL iic= {DRY_STEP} tdays"])
 

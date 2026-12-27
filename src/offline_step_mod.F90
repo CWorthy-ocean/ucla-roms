@@ -353,7 +353,8 @@ module offline_step_mod
   real(kind=8), allocatable :: zeta_read(:,:)         ! saved zeta at n+1
   real(kind=8), allocatable :: zeta_dia(:,:)          ! diagnosed zeta at n+1
   real(kind=8), allocatable :: zeta_carry(:,:)        ! zeta(n) the tracers carry ('carry')
-  real(kind=8), parameter :: dry_fraction = 0.01_8      ! a column with less of its depth h stops the run (1 % in the message)
+  real(kind=8), parameter :: dry_fraction = 0.01_8      ! a column with less of its depth h as water stops the run
+                                                        ! (docs, release note and test_offline say 1 %)
   logical                   :: restart_exact = .false. ! exact restart: zeta_carry holds the restart file's zeta
   real(kind=8), allocatable :: du_cor(:,:), dv_cor(:,:) ! flux correction of this step (offline_flux_cor)
 
@@ -856,7 +857,7 @@ contains
     implicit none
     integer(kind=4) :: istr,iend,jstr,jend, i,j
     integer(kind=4) :: ndry, idry, jdry
-    character(len=300) :: msg
+    character(len=400) :: msg
     character(len=:), allocatable :: remedy
 # include "compute_auxiliary_bounds.h"
 
@@ -888,17 +889,17 @@ contains
     enddo
 
     if (ndry > 0) then   ! one entry per rank: the first such column, and how many
-      write(msg,'(A,I0,A,I0,A,I0,A,F0.2,A,ES10.3,A,I0,A)') 'offline: at step ', iic,&
-      &  ', the free surface left less than 1 % of the depth at i = ', iSW_corn+idry, ', j = ', jSW_corn+jdry,&
-      &  ' (ROMS interior indices, the 0-based rho index of the grid file; h = ', h(idry,jdry),&
-      &  ' m, h + zeta = ', h(idry,jdry)+zeta_dia(idry,jdry), ' m), and in ', ndry-1, ' more column(s) of this rank'
+      write(msg,'(A,I0,A,I0,A,I0,A,I0,A,F0.2,A,ES10.3,A,I0,A)') 'offline: at step ', iic,&
+      &  ', the free surface left a column with less than ', nint(100*dry_fraction), ' % of its depth as water at i = ',&
+      &  iSW_corn+idry, ', j = ', jSW_corn+jdry, ' (ROMS interior indices, the 0-based rho index of the grid file; h = ',&
+      &  h(idry,jdry), ' m, h + zeta = ', h(idry,jdry)+zeta_dia(idry,jdry), ' m), and ', ndry-1, ' more column(s) of this rank'
       if (offline_zeta_mode /= 'carry') then
-        remedy = 'one step moved the surface that far: lower dt'
+        remedy = 'One step moved the surface that far: lower dt'
       elseif (offline_flux_cor) then
-        remedy = 'the carried surface drifted from the saved one: check the correction file, '//&
+        remedy = 'The carried surface drifted from the saved one: check the correction file, '//&
         &        'use offline_relax_zeta, or save the physics more often'
       else
-        remedy = 'the carried surface drifted from the saved one: use offline_flux_cor (Tools-Roms/flux_cor) '//&
+        remedy = 'The carried surface drifted from the saved one: use offline_flux_cor (Tools-Roms/flux_cor) '//&
         &        'or offline_relax_zeta, or save the physics more often'
       endif
       call error_log%raise_from_rank( context='offline_step_mod/offline_zeta_new', info=trim(msg)//'. '//remedy )

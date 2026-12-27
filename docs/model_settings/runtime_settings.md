@@ -748,7 +748,7 @@ With `offline = .true.`, ROMS stops at start-up (each message starts `OFFLINE_SE
 - `offline_read_step_fields = .true.` without `offline_zeta_mode = 'carry'` or with `offline_flux_cor = .true.`, `offline_read_swflx = .true.` or `offline_relax_zeta > 0`, and `wrt_offline_step = .true.` (`OFFLINE_STEP_OUTPUT_SETTINGS`): an offline run has no online fluxes to save.
 - `offline_zeta_mode` not one of the three choices, `offline_flux_cor` without `'carry'` or with `offline_bulk_frc = .true.` (the correction is made for the saved rain and evaporation or none, not for the bulk recomputation), or an `offline_relax_zeta` that is negative or has `dt*offline_relax_zeta >= 1`.
 
-During the run, `'diagnose'` and `'carry'` stop when the free surface they compute leaves a column less than 1 % of its depth `h`, naming the step and the column.
+During the run, `'diagnose'` and `'carry'` stop when the free surface they compute leaves a column with less than 1 % of its depth `h` as water, naming the step and the column.
 
 `ndtfast` (`TIME_STEPPING`) is not required offline, since the barotropic mode is not stepped.
 
