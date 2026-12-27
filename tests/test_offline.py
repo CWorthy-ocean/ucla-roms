@@ -1871,8 +1871,8 @@ def _fast_physics(physics, input_dir, out, courant, centre=FAST_CENTRE, radius=F
     ``pump`` the unit field also has a divergent part, a source at the gyre's centre of ``pump`` times the gyre's size, so
     the carried surface moves with the transports. No transport crosses a land face, as in the files ROMS writes: the
     pump's source reaches the last wet row north of the gyre, and a flow from there into the land would mix the land
-    cells' zero into the coastal cells' tracer (a uniform tracer there then drifts by up to 7e-2, in any
-    offline_zeta_mode)."""
+    cells' zero into the coastal cells' tracer (a uniform tracer there then drifts by up to 8e-2, in 'carry' and
+    'diagnose')."""
     with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
         pm, pn, h, wet = (grid[v].values.astype(float) for v in ("pm", "pn", "h", "mask_rho"))
     ny, nx = h.shape[0] - 2, h.shape[1] - 2
@@ -2078,8 +2078,8 @@ def test_substeps_courant_threshold(offline_conf, input_dir, tracer_inputs, phys
 
 AKS_K, AKS_STRENGTH, AKS_RATIO = 2, 4.0, 0.02
 # The transports test: the physics records are PHYSICS_EVERY*ONLINE_DT = 120 s apart, so K = 4 puts the gyre's kinks on the
-# big steps. Measured, passive_tracer1, d_sub/d_big: 0.265 real, 0.971 with the transports held (frozen, consistent) and
-# 0.976 with the old barotropic removal (the gyre is barotropic, so the two are close here); the bound is TRANSPORT_RATIO.
+# big steps. Measured, passive_tracer1, d_sub/d_big: 0.265 real; with the transports held at the step's value 0.976 (with
+# the surface term q, 0.971); 0.976 with the old barotropic removal (the gyre is barotropic); the bound is TRANSPORT_RATIO.
 TRANSPORT_K, TRANSPORT_COURANT, TRANSPORT_PUMP, TRANSPORT_RATIO = 4, 0.4, 0.2, 0.4   # ratio measured 0.265
 CONVERGE_RATIO = 0.5       # the difference from plain dt/N at N = TRANSPORT_K, at most this share of that at N = 2
 RAIN_TOL = 2e-5            # the uniform tracer with rain: largest |sub-steps - plain| (2e-6; 1.3e-4 without the box's rain)
@@ -2129,7 +2129,7 @@ def test_substeps_follow_the_transports_in_time(offline_conf, input_dir, tracer_
     assert max(d_sub, d_big) <= TOL, (d_sub, d_big)
 
 
-SURFACE_MOVES = 0.5   # m: the steady pump moves the surface at least this far (OFF-VOL zeta_dmax; 9.2 m carried, 0.76 m a step)
+SURFACE_MOVES = 0.5   # m: the steady pump moves the surface at least this far (OFF-VOL zeta_dmax: 10.7 m carried, 0.76 m a step)
 
 
 @pytest.mark.parametrize("mode", ["carry", "diagnose"])
