@@ -2078,9 +2078,9 @@ def test_substeps_courant_threshold(offline_conf, input_dir, tracer_inputs, phys
 
 AKS_K, AKS_STRENGTH, AKS_RATIO = 2, 4.0, 0.02
 # The transports test: the physics records are PHYSICS_EVERY*ONLINE_DT = 120 s apart, so K = 4 puts the gyre's kinks on the
-# big steps. Measured, passive_tracer1, d_sub/d_big: 0.28 real, 0.975 with the transports held (frozen, consistent) and
-# 0.975 with the old barotropic removal (the gyre is barotropic, so the two are the same here); the bound is 0.5.
-TRANSPORT_K, TRANSPORT_COURANT, TRANSPORT_PUMP, TRANSPORT_RATIO = 4, 0.4, 0.2, 0.4   # ratio measured 0.276
+# big steps. Measured, passive_tracer1, d_sub/d_big: 0.265 real, 0.971 with the transports held (frozen, consistent) and
+# 0.976 with the old barotropic removal (the gyre is barotropic, so the two are close here); the bound is TRANSPORT_RATIO.
+TRANSPORT_K, TRANSPORT_COURANT, TRANSPORT_PUMP, TRANSPORT_RATIO = 4, 0.4, 0.2, 0.4   # ratio measured 0.265
 CONVERGE_RATIO = 0.5       # the difference from plain dt/N at N = TRANSPORT_K, at most this share of that at N = 2
 RAIN_TOL = 2e-5            # the uniform tracer with rain: largest |sub-steps - plain| (2e-6; 1.3e-4 without the box's rain)
 
@@ -2109,13 +2109,13 @@ def test_substeps_follow_the_transports_in_time(offline_conf, input_dir, tracer_
     sees it exactly), with a divergent part (TRANSPORT_PUMP of its size) so the carried surface moves. The peak column
     Courant number is TRANSPORT_COURANT at DT. In a box over the whole interior the sub-steps at TRANSPORT_K*DT stay at most
     ``TRANSPORT_RATIO`` of the plain run's error against the plain run at DT on passive_tracer1: transports held at the
-    step's value (zero for a full reversal) or the old removal of the barotropic offset give 0.975, and with the correction
-    below, transports at n+1 without their barotropic flux 0.557. passive_tracer2, uniform, stays uniform: the three runs
-    agree on it to TOL while the pump moves the carried surface.
-    With offline_flux_cor (every run, a zero correction) the transports at n+1 come from the correction's branch and
-    must pass the same bounds. Leaving the correction itself out of them is not caught: it only moves transport within
-    the step (on a steady and on this gyre, with a steady correction of half the gyre's size, the result changed by
-    0.6 % and 22 %, the second towards the plain run at DT)."""
+    step's value (zero for a full reversal) or the old removal of the barotropic offset give 0.97 to 0.98, and with the
+    correction below, transports at n+1 without their barotropic flux 0.548. passive_tracer2, uniform, stays uniform:
+    the three runs agree on it to TOL while the pump moves the carried surface. With offline_flux_cor (every run, a zero
+    correction) the transports at n+1 come from the correction's branch and must pass the same bounds. Leaving the
+    correction itself out of them is not caught: it only moves transport within the step (with a steady correction of
+    half the gyre's size the result changed by 0.6 % on a steady gyre, and by 22 %, towards the plain run at DT, on this
+    gyre in the version whose pump still crossed the coast)."""
     n = xr.open_dataset(physics, decode_cf=False).sizes["time"]
     phys = _fast_physics(physics, input_dir, tmp_path, TRANSPORT_COURANT, weights=[(-1) ** (r + 1) for r in range(n)],
                          pump=TRANSPORT_PUMP)
