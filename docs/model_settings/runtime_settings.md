@@ -451,6 +451,7 @@ Every point of a nesting file needs parent water around it to interpolate from. 
 | `theta_b_chd` | Child grid bottom stretching parameter, one per child (default `2.0` for child 1; none for the others) |
 | `hc_chd` | Child grid critical depth, one per child (default `250.0` for child 1; none for the others) |
 | `extract_root_name` | Output file root (PIO build), one per child (default empty) |
+| `extract_remap_monotone` | Limit the vertical remapping of the 3-D fields to the levels of a child whose vertical grid differs from the parent's, so that no value lies outside the range of the parent's values in that column (default `.false.`). Without it the remapping can overshoot next to sharp gradients, e.g. give small negative nutrients or oxygen. The column's content is conserved either way. One value for all children; no effect on a child with the parent's vertical grid |
 
 ### `UPSCALE_SETTINGS`
 (read by module `upscale_output.F90`)

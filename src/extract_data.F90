@@ -118,10 +118,14 @@ module extract_data
   real(kind=8)     :: theta_b_chd(max_extract_chd) = unset_chd
   real(kind=8)     :: hc_chd(max_extract_chd)      = unset_chd
   logical, public  :: do_extract = .false.
+  ! Limit the vertical remapping to the child's levels: no values outside the parent column's
+  ! range (vertical_remapping.F90)
+  logical          :: extract_remap_monotone = .false.
   integer(kind=4)  :: nchd = 0   ! number of child domains (leading non-blank extract_file entries)
 
   namelist /EXTRACT_DATA_SETTINGS/ output_period_extract, extract_file,&
-  &nrpf_extract, N_chd, theta_s_chd, theta_b_chd, hc_chd, do_extract, extract_root_name
+  &nrpf_extract, N_chd, theta_s_chd, theta_b_chd, hc_chd, do_extract, extract_root_name,&
+  &extract_remap_monotone
 
   integer(kind=4),parameter        :: edat_prec = nf90_double  ! Precision of output variables (nf90_float/nf90_doub
 
@@ -369,6 +373,8 @@ contains
           mpi_nonexit_warn write(*,*) 'init_extract_data :: Parent ',&
           &'and child grids have different parameters. ',&
           &'Using vertical remapping. ', trim(extract_file(ic))
+          if (extract_remap_monotone) write(*,*) 'init_extract_data :: The vertical ',&
+          &'remapping is monotone (extract_remap_monotone).'
           call flush()
         endif
       endif
@@ -1197,7 +1203,7 @@ contains
               do j=1,obj(i)%np
                 call remap_src_to_grid(nz, obj(i)%Hz_par(j,:),&
                 &obj(i)%vari(j,:), nzc,&
-                &obj(i)%Hz_chd(j,:), obj(i)%vari_chd(j,:))
+                &obj(i)%Hz_chd(j,:), obj(i)%vari_chd(j,:), extract_remap_monotone)
               enddo
               call ncwrite(ncid,oname,obj(i)%vari_chd,start2D,.true.)
             else
@@ -1221,7 +1227,7 @@ contains
               do j=1,obj(i)%np
                 call remap_src_to_grid(nz, obj(i)%Hz_par(j,:),&
                 &obj(i)%vari(j,:), nzc,&
-                &obj(i)%Hz_chd(j,:), obj(i)%vari_chd(j,:))
+                &obj(i)%Hz_chd(j,:), obj(i)%vari_chd(j,:), extract_remap_monotone)
               enddo
               call ncwrite(ncid,oname,obj(i)%vari_chd,start2D,.true.)
             else
@@ -1248,7 +1254,7 @@ contains
                 do j=1,obj(i)%np
                   call remap_src_to_grid(nz, obj(i)%Hz_par(j,:),&
                   &obj(i)%vari(j,:), nzc,&
-                  &obj(i)%Hz_chd(j,:), obj(i)%vari_chd(j,:))
+                  &obj(i)%Hz_chd(j,:), obj(i)%vari_chd(j,:), extract_remap_monotone)
                 enddo
                 call ncwrite(ncid,oname,obj(i)%vari_chd,start2D,.true.)
               else
@@ -1270,7 +1276,7 @@ contains
               do j=1,obj(i)%np
                 call remap_src_to_grid(nz, obj(i)%Hz_par(j,:),&
                 &obj(i)%vari(j,:), nzc, obj(i)%Hz_chd(j,:),&
-                &obj(i)%vari_chd(j,:))
+                &obj(i)%vari_chd(j,:), extract_remap_monotone)
               enddo
               call ncwrite(ncid,oname,obj(i)%vari_chd,start2D)
             else
@@ -1336,7 +1342,7 @@ contains
               do j=1,obj(i)%np
                 call remap_src_to_grid(nz, obj(i)%Hz_par_u(j,:),&
                 &obj(i)%vari(j,:), nzc,&
-                &obj(i)%Hz_chd_u(j,:), obj(i)%vari_chd(j,:))
+                &obj(i)%Hz_chd_u(j,:), obj(i)%vari_chd(j,:), extract_remap_monotone)
               enddo
               call ncwrite(ncid,oname,obj(i)%vari_chd,start2D,.true.)
             else
@@ -1422,7 +1428,7 @@ contains
               do j=1,obj(i)%np
                 call remap_src_to_grid(nz, obj(i)%Hz_par_v(j,:),&
                 &obj(i)%vari(j,:), nzc,&
-                &obj(i)%Hz_chd_v(j,:), obj(i)%vari_chd(j,:))
+                &obj(i)%Hz_chd_v(j,:), obj(i)%vari_chd(j,:), extract_remap_monotone)
               enddo
               call ncwrite(ncid,oname,obj(i)%vari_chd,start2D,.true.)
             else
