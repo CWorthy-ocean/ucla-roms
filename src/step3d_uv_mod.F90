@@ -488,6 +488,8 @@ contains
 
     ! adv_isoneutral only:
     real(kind=8) dRz,dRx_max, dpth, r0g, cfs,cfb
+    real(kind=8) dRzf, sidx   ! TEST ONLY (fade)
+    integer(kind=4) kw, i0, j0, ic
     real(kind=8), parameter :: epsil=1.D-33
     !  Alphamax = 4 leads to mixing that is worse than
     ! up3 over steep slopes
@@ -875,6 +877,62 @@ endif ! <-- river_source
 call exchange_xxx(FlxU,u(:,:,:,nnew),ubar(:,:,knew) )
 
 call exchange_xxx(FlxV,v(:,:,:,nnew),vbar(:,:,knew) )
+
+! TEST ONLY, fade: where the rotation needed to reach the neutral surface
+! exceeds the cap (more than ALPHA_MAX s-levels crossed per grid cell), the
+! capped operator diffuses across density surfaces. Reduce the biharmonic
+! coefficient there: B -> B*min(1, ALPHA_MAX/S)**2, S the needed slope in
+! levels per cell at the u- or v-face (diff3u, diff3v hold sqrt(B)). The cap,
+! the tapers and the rotation itself are unchanged from 0.18.0.
+if (adv_isoneutral) then
+  r0g=rho0/g
+  do k=1,nz
+    do j=jstr,jend
+      do i=istr,iendR
+        dRzf=0._8
+        do kw=max(k-1,1),min(k,nz-1)
+          do ic=1,2
+            i0=i+1-ic
+            if (nonlin_eos) then
+              dpth=-0.5_8*(z_r(i0,j,kw+1)+z_r(i0,j,kw))
+              dRz=rho1(i0,j,kw)-rho1(i0,j,kw+1)+(qp1(i0,j,kw)-qp1(i0,j,kw+1))&
+              &*dpth*(1._8-2._8*qp2*dpth)
+            else
+              dRz=rho(i0,j,kw)-rho(i0,j,kw+1)
+            endif
+            dRzf=dRzf+max(dRz,0._8)+r0g*f(i0,j)**2&
+            &*(z_r(i0,j,kw+1)-z_r(i0,j,kw))
+          enddo
+        enddo
+        dRzf=dRzf/(2*(min(k,nz-1)-max(k-1,1)+1))
+        sidx=dm_u(i,j)*abs(dRdx(i,j,k))/max(dRzf,epsil)
+        diff3u(i,j,k)=diff3u(i,j,k)*min(1._8, ALPHA_MAX/max(sidx,epsil))
+      enddo
+    enddo
+    do j=jstr,jendR
+      do i=istr,iend
+        dRzf=0._8
+        do kw=max(k-1,1),min(k,nz-1)
+          do ic=1,2
+            j0=j+1-ic
+            if (nonlin_eos) then
+              dpth=-0.5_8*(z_r(i,j0,kw+1)+z_r(i,j0,kw))
+              dRz=rho1(i,j0,kw)-rho1(i,j0,kw+1)+(qp1(i,j0,kw)-qp1(i,j0,kw+1))&
+              &*dpth*(1._8-2._8*qp2*dpth)
+            else
+              dRz=rho(i,j0,kw)-rho(i,j0,kw+1)
+            endif
+            dRzf=dRzf+max(dRz,0._8)+r0g*f(i,j0)**2&
+            &*(z_r(i,j0,kw+1)-z_r(i,j0,kw))
+          enddo
+        enddo
+        dRzf=dRzf/(2*(min(k,nz-1)-max(k-1,1)+1))
+        sidx=dn_v(i,j)*abs(dRde(i,j,k))/max(dRzf,epsil)
+        diff3v(i,j,k)=diff3v(i,j,k)*min(1._8, ALPHA_MAX/max(sidx,epsil))
+      enddo
+    enddo
+  enddo
+endif
 
 if (adv_isoneutral) call exchange_xxx(idRz,diff3u,diff3v)
 
