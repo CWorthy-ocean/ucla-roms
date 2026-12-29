@@ -462,16 +462,15 @@ contains
     use coupling, only: du_avg1, dv_avg1, du_avg2, dv_avg2
     use grid, only:&
     &nx,ny,nz, dn_u, umask, dm_v, vmask, dm_u, dn_v, f,&
-    &dm_r, pn, pm
+    &dm_r, pn, pm, h
     use ocean_vars, only: w, z_r, wi   ! w: NHMG only
     use mixing, only: &
     &diff3u, diff3v,&   ! adv_isoneutral only
     &hbls,&             ! lmd_kpp only
-    &hbbl,&             ! lmd_bkpp only
     akv
     use diagnostics, only: diag_uv, calc_diag, udiag, vdiag, icoup
     use ocean_vars, only: u, ubar, v, vbar, hz, flxu, flxv, z_w
-    use scalars, only: nz, knew, nnew, nstp, g, rho0, dt, lmd_kpp, lmd_bkpp
+    use scalars, only: nz, knew, nnew, nstp, g, rho0, dt, lmd_kpp
     use roms_mpi, only: exchange_xxx
     use u3dbc_mod, only: u3dbc_tile
     use v3dbc_mod, only: v3dbc_tile
@@ -487,11 +486,17 @@ contains
     real(kind=8) :: huint,hvint
 
     ! adv_isoneutral only:
-    real(kind=8) dRz,dRx_max, dpth, r0g, cfs,cfb
+    real(kind=8) r0g, cfs
     real(kind=8), parameter :: epsil=1.D-33
-    !  Alphamax = 4 leads to mixing that is worse than
-    ! up3 over steep slopes
-#  define  ALPHA_MAX 2._8
+! TEST ONLY: on this branch adv_isoneutral = .true. uses the split slope of
+! Lemarie et al. (2012, Ocean Modelling 42, Eqs. 10-12): slope relative to
+! the s-surface = (tilt of the s-surface, not limited) - (slope of the
+! neutral surface relative to the horizontal, limited smoothly to
+! SLOPE_MAX, reduced to 0 between 300 and 50 m depth). No ALPHA_MAX cap,
+! no bottom taper; only the surface taper cfs is kept.
+#  define SLOPE_MAX 0.01_8
+#  define H_FULL_SLOPE 300._8
+#  define H_GEOPOTENTIAL 50._8
 #  define GAMMA 0.0833333333333_8
 
 # include "compute_auxiliary_bounds.h"
@@ -780,64 +785,54 @@ if (adv_isoneutral) then
 enddo
 endif
 if (adv_isoneutral .and. j <= jend) then
-  r0g=rho0/g
+! TEST ONLY, split slope: idRz = 1/dz (times the surface taper), so that
+! FSC = idRz*dz in step3d_t_mod is the taper itself and dRdx, dRde (set
+! after this loop) carry the slope relative to the s-surface in m/m.
+! No cap, no bottom taper.
   do k=1,nz-1
     do i=istr,iend
-      if (nonlin_eos) then   ! a test per point: adv_isoneutral only
-        dpth=-0.5_8*(z_r(i,j,k+1)+z_r(i,j,k))
-        dRz=rho1(i,j,k)-rho1(i,j,k+1)+(qp1(i,j,k)-qp1(i,j,k+1))&
-        &*dpth*(1._8-2._8*qp2*dpth)
-      else
-        dRz=rho(i,j,k)-rho(i,j,k+1)
-      endif
-      dRz=max(dRz,0._8) +r0g*f(i,j)**2&
-      &*(z_r(i,j,k+1)-z_r(i,j,k))
-
-
-!*              dRx_max=(z_r(i,j,k+1)-z_r(i,j,k))*max(
-!*   &                        abs(dRdx(i,j,k  )), abs(dRdx(i+1,j,k  )),
-!*   &                        abs(dRdx(i,j,k+1)), abs(dRdx(i+1,j,k+1)),
-!*
-!*   &                        abs(dRde(i,j,k  )), abs(dRde(i,j+1,k  )),
-!*   &                        abs(dRde(i,j,k+1)), abs(dRde(i,j+1,k+1))
-!*   &                                                               )
-
-      dRx_max=max(&
-
-      &dm_u(i  ,j)*max(abs(dRdx(i  ,j,k)), abs(dRdx(i  ,j,k+1))),&
-      &dm_u(i+1,j)*max(abs(dRdx(i+1,j,k)), abs(dRdx(i+1,j,k+1))),&
-
-      &dn_v(i,j  )*max(abs(dRde(i,j  ,k)), abs(dRde(i,j  ,k+1))),&
-      &dn_v(i,j+1)*max(abs(dRde(i,j+1,k)), abs(dRde(i,j+1,k+1)))&
-      &)
-
       if (lmd_kpp) then   ! tests per point: adv_isoneutral only
         cfs=min(1._8, (z_w(i,j,nz)-z_w(i,j,k))/max( 50._8,&
         &hbls(i,j) ))
       else
         cfs=min(1._8, (z_w(i,j,nz)-z_w(i,j,k))/50._8)
       endif
-      if (lmd_bkpp) then
-        cfb=min(1._8, (z_w(i,j,k)-z_w(i,j,0))/max( 50._8,&
-        &hbbl(i,j) ))
-      else
-        cfb=min(1._8, (z_w(i,j,k)-z_w(i,j,0))/50._8)
-      endif
-
-      cff=ALPHA_MAX*cfs*(2._8-cfs) * cfb*(2._8-cfb)
-
-
-!               idRz(i,j,k)=1._8/dRz
-
-      idRz(i,j,k)=cff/max(cff*dRz, dRx_max, epsil)
-
-!             idRz(i,j,k)=ALPHA_MAX/max(ALPHA_MAX*dRz,dRx_max,epsil)
-
+      idRz(i,j,k)=cfs*(2._8-cfs)/(z_r(i,j,k+1)-z_r(i,j,k))
     enddo
   enddo
 endif      !<-- adv_isoneutral .and. j <= jend
 endif    !<-- j >= jstr
 enddo    ! <-- j
+
+! TEST ONLY, split slope: replace the along-s density differences that
+! prsgrd left in dRdx, dRde (prsgrd itself never reads them) by the slope,
+! relative to the s-surface, of the surface to diffuse along (iso_slope),
+! from the z_r of idRz above and the density prsgrd used (rho_eos(nrhs)).
+! Sign: as -drho/dx along s in prsgrd, so the switching triads need no change.
+if (adv_isoneutral) then
+  r0g=rho0/g
+  do k=1,nz
+    do j=jstr,jend
+      do i=istr,iendR
+        if (umask(i,j) > 0.5_8) then
+          dRdx(i,j,k)=iso_slope(i,j, i-1,j, k, 0.5_8*(pm(i,j)+pm(i-1,j)))
+        else
+          dRdx(i,j,k)=0._8
+        endif
+      enddo
+    enddo
+    do j=jstr,jendR
+      do i=istr,iend
+        if (vmask(i,j) > 0.5_8) then
+          dRde(i,j,k)=iso_slope(i,j, i,j-1, k, 0.5_8*(pn(i,j)+pn(i,j-1)))
+        else
+          dRde(i,j,k)=0._8
+        endif
+      enddo
+    enddo
+  enddo
+  call exchange_xxx(dRdx,dRde)
+endif
 
 if (river_source) then
   do iface=1,nriv_u
@@ -915,6 +910,71 @@ call exchange_xxx(w(:,:,:,nnew))
 
 endif  ! ---- nhmg_on
 
+contains
+
+  ! TEST ONLY, split slope (adv_isoneutral). Slope in m/m, relative to the
+  ! s-surface, of the surface the biharmonic diffuses along, at the face
+  ! between rho-points (i,j) and (i0,j0) on level k; dinv = 1/(face spacing).
+  ! With rho* = rho(ad) - rho0 f^2 z/g (the f^2 floor of 0.18.0):
+  !   Ss = dz/dx along s (s-surface tilt, not limited),
+  !   Rx = -drho*/dx along s (what prsgrd stores in dRdx, unfiltered here),
+  !   N2 = -drho*/dz >= rho0 f^2/g, mean of the 2 columns and of the w-levels
+  !        above and below level k (one of them at k = 1 and k = nz),
+  !   Sn = -(drho*/dx at constant z)/(drho*/dz) = Ss - Rx/N2, the neutral
+  !        slope relative to the horizontal (Lemarie et al. 2012 S_z^rho),
+  !   result = Ss - Smax*tanh(Sn/Smax): the unlimited Sn gives Rx/N2, the
+  !        slope of 0.18.0 without its cap; Smax = SLOPE_MAX, reduced
+  !        linearly to 0 (geopotential) from H_FULL_SLOPE to H_GEOPOTENTIAL.
+  real(kind=8) function iso_slope(i,j, i0,j0, k, dinv)
+    integer(kind=4), intent(in) :: i,j, i0,j0, k
+    real(kind=8), intent(in) :: dinv
+    integer(kind=4) kw
+    real(kind=8) Ss, Rx, N2, Sn, smax, dpth, fc
+
+    Ss=dinv*(z_r(i,j,k)-z_r(i0,j0,k))
+    if (nonlin_eos) then
+      dpth=-0.5_8*(z_r(i,j,k)+z_r(i0,j0,k))
+      Rx=rho1(i,j,k)-rho1(i0,j0,k)+(qp1(i,j,k)-qp1(i0,j0,k))&
+      &*dpth*(1._8-qp2*dpth)
+    else
+      Rx=rho(i,j,k)-rho(i0,j0,k)
+    endif
+    fc=0.5_8*(f(i,j)+f(i0,j0))
+    Rx=-dinv*Rx +r0g*fc**2*Ss
+
+    N2=0._8
+    do kw=max(k-1,1),min(k,nz-1)
+      N2=N2 +iso_n2(i,j,kw) +iso_n2(i0,j0,kw)
+    enddo
+    N2=N2/(2*(min(k,nz-1)-max(k-1,1)+1))
+
+    Sn=(Ss*N2-Rx)/max(N2,epsil)
+    smax=SLOPE_MAX*min(1._8, max(0._8, (0.5_8*(h(i,j)+h(i0,j0))&
+    &-H_GEOPOTENTIAL)/(H_FULL_SLOPE-H_GEOPOTENTIAL) ))
+    if (smax > 0._8) then
+      iso_slope=Ss-smax*tanh(Sn/smax)
+    else
+      iso_slope=Ss
+    endif
+  end function iso_slope
+
+  ! -drho*/dz at w-level kw (1..nz-1) of column (i,j), in kg/m^4: the
+  ! adiabatic difference of 0.18.0's dRz, with the depth factor of prsgrd's
+  ! adiabatic differences (1-qp2*dpth; 0.18.0's idRz had 1-2*qp2*dpth),
+  ! floored at 0, divided by dz, plus rho0 f^2/g.
+  real(kind=8) function iso_n2(i,j,kw)
+    integer(kind=4), intent(in) :: i,j,kw
+    real(kind=8) dR, dpth
+
+    if (nonlin_eos) then
+      dpth=-0.5_8*(z_r(i,j,kw+1)+z_r(i,j,kw))
+      dR=rho1(i,j,kw)-rho1(i,j,kw+1)+(qp1(i,j,kw)-qp1(i,j,kw+1))&
+      &*dpth*(1._8-qp2*dpth)
+    else
+      dR=rho(i,j,kw)-rho(i,j,kw+1)
+    endif
+    iso_n2=max(dR,0._8)/(z_r(i,j,kw+1)-z_r(i,j,kw)) +r0g*f(i,j)**2
+  end function iso_n2
 
 end subroutine step3d_uv2_tile
 
