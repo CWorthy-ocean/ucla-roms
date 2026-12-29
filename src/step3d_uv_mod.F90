@@ -491,7 +491,9 @@ contains
     real(kind=8), parameter :: epsil=1.D-33
     !  Alphamax = 4 leads to mixing that is worse than
     ! up3 over steep slopes
-#  define  ALPHA_MAX 2._8
+! TEST ONLY: cap raised from 2 to 4 levels per cell, and the bottom taper
+! (cfb) switched off below; see the commit message
+#  define  ALPHA_MAX 4._8
 #  define GAMMA 0.0833333333333_8
 
 # include "compute_auxiliary_bounds.h"
@@ -824,6 +826,7 @@ if (adv_isoneutral .and. j <= jend) then
         cfb=min(1._8, (z_w(i,j,k)-z_w(i,j,0))/50._8)
       endif
 
+      cfb=1._8   ! TEST ONLY: no bottom taper of the isoneutral rotation
       cff=ALPHA_MAX*cfs*(2._8-cfs) * cfb*(2._8-cfb)
 
 
