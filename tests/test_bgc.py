@@ -202,6 +202,30 @@ class TestFeSedFlux:
         mol_per_s = (expected * area)[inner].sum() * 1e-3
         assert float(total[0]) == pytest.approx(mol_per_s * 365.25 * 86400 * 1e-9, rel=1e-6)
 
+    def test_ceiling_scales_source_by_iron(self, tmp_path, marbl_conf, input_dir):
+        """``fesedflux_fe_ceiling`` multiplies each cell's source by ``1 - Fe/ceiling``, with
+        that cell's iron, and stops it where Fe is above the ceiling."""
+        nml = _marbl_nml(input_dir)
+        nml["BGC_SETTINGS"].update({"wrt_bgc_dia_his": True, "output_period_bgc_dia_his": 100})
+        ceiling = 1.0e-3  # within the case's range of Fe in the bottom level
+        nml["MARBL_BIOGEOCHEMISTRY_SETTINGS"].update({"use_fesedflux": True, "fesedflux_fe_ceiling": ceiling})
+        _add_fesedflux(nml, input_dir, tmp_path)
+        stdout = marbl_conf.run(nml, cwd=tmp_path, capture_output=True)
+        assert "iron source decreases to zero at Fe" in stdout
+
+        with xr.open_dataset(input_dir / "example_input_grid.nc") as grid:
+            source = _fesed_field(grid) * grid["mask_rho"].values
+        with xr.open_dataset(join_output(tmp_path, "roms_bgc.20100101000000"), decode_times=False) as ds:
+            fe = ds["Fe"].fillna(0.0).values[0].astype(float)
+        with xr.open_dataset(join_output(tmp_path, "roms_bgc_dia.20100101000000"), decode_times=False) as ds:
+            got = ds["FESEDFLUX"].fillna(0.0).values[0]
+        inner = (..., slice(1, -1), slice(1, -1))  # MARBL runs inside the boundary row
+        source, fe, got = source[inner], fe[inner], got[inner]
+        above = (source > 0) & (fe >= ceiling)
+        assert above.any() and ((source > 0) & ~above).any()  # the case covers both
+        assert (got[above] == 0).all()
+        np.testing.assert_allclose(got, source * np.clip(1 - fe / ceiling, 0, 1), rtol=1e-4, atol=1e-5 * source.max())
+
     def test_iron_gained_is_the_source(self, tmp_path, marbl_conf, input_dir):
         """In one step the source adds ``flux*dt/thickness`` of Fe to each cell that has
         one and nothing to the others, so a column gains the source's column total."""
@@ -257,7 +281,9 @@ class TestFeSedFlux:
         ({"units": "umol/m^2/d"}, {}, "Units must be: mmol/m^2/s"),
         ({"factor": -1.0}, {}, "fesedflux must be from 0 to 1 mmol/m^2/s"),
         ({}, {"fesedflux_scale": -1.0}, "fesedflux_scale must be non-negative"),
-    ], ids=["no_file", "levels", "units", "negative", "scale"])
+        ({}, {"fesedflux_fe_ceiling": -1.0}, "fesedflux_fe_ceiling must be non-negative"),
+        ({}, {"use_fesedflux": False, "fesedflux_fe_ceiling": 1.0e-3}, "fesedflux_fe_ceiling limits the source of use_fesedflux"),
+    ], ids=["no_file", "levels", "units", "negative", "scale", "negative_ceiling", "ceiling_alone"])
     def test_bad_input_rejected(self, tmp_path, marbl_conf, input_dir, file_args, settings, message):
         """A missing or wrong field, or a negative scale, stops ROMS with a clear message."""
         nml = _marbl_nml(input_dir)

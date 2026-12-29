@@ -87,6 +87,9 @@ module marbl_driver
 !     marbldrv_init_fesedflux). Without it MARBL gets zero
   logical, public :: use_fesedflux = .false.
   real(kind=8), public :: fesedflux_scale = 1._8
+!     With a positive value (mmol/m3), the source into each cell decreases
+!     linearly with the cell's dissolved iron, to zero at this value
+  real(kind=8), public :: fesedflux_fe_ceiling = 0._8
 !     Iron flux into each cell (mmol/m2/s, per m2 of horizontal area; k=1 is
 !     the bottom), allocated and read by marbldrv_init_fesedflux
   real(kind=8), allocatable, dimension(:,:,:) :: fesedflux
@@ -94,7 +97,7 @@ module marbl_driver
   namelist /MARBL_BIOGEOCHEMISTRY_SETTINGS/ use_marbl, marbl_config_file,&
   &marbl_timestep, marbl_tracers_to_write,&
   &use_constant_Fe, constant_Fe_value, marbl_tendency_limit&
-  &, use_fesedflux, fesedflux_scale&
+  &, use_fesedflux, fesedflux_scale, fesedflux_fe_ceiling&
   &, marbl_diagnostics_to_write,&
   &use_xco2air_forcing, use_nox_forcing, use_nhy_forcing, xco2air_default, interp_bgc_frc
 
@@ -239,6 +242,16 @@ contains
         mpi_master_only write(*,'(1x,A,ES12.5)')&
         &'MARBL sediment and vent iron source from the forcing files (use_fesedflux), times ', fesedflux_scale
       end if
+    end if
+    if (.not. fesedflux_fe_ceiling >= 0._8) then
+      write(error_info,*) 'fesedflux_fe_ceiling must be non-negative, got ', fesedflux_fe_ceiling
+      call error_log%raise_global(context=module_name//'/'//sr_name, info=error_info)
+    else if (fesedflux_fe_ceiling > 0._8 .and. .not. use_fesedflux) then
+      call error_log%raise_global(context=module_name//'/'//sr_name,&
+      &info='fesedflux_fe_ceiling limits the source of use_fesedflux, which is .false.')
+    else if (fesedflux_fe_ceiling > 0._8) then
+      mpi_master_only write(*,'(1x,A,ES12.5,A)')&
+      &'MARBL sediment and vent iron source decreases to zero at Fe = ', fesedflux_fe_ceiling, ' mmol/m3 (fesedflux_fe_ceiling)'
     end if
 
     call tl_set_mode(marbl_tendency_limit, ok)
@@ -569,7 +582,7 @@ contains
 !     5. Save carbonate system indices
 !     ---------------------------------------------------------
     call get_tracer_indices(t_vname)
-!     ... and dissolved iron's, for use_constant_Fe
+!     ... and dissolved iron's, for use_constant_Fe and fesedflux_fe_ceiling
     do idx=1,nt_marbl
       if (trim(MARBL_instance%tracer_metadata(idx)%short_name)=='Fe') then
         iFe = idx+(NT-nt_marbl)
@@ -579,6 +592,11 @@ contains
       call error_log%raise_global(&
       &context=module_name//"/"//sr_name,&
       &info='use_constant_Fe: MARBL has no tracer named Fe')
+    end if
+    if (fesedflux_fe_ceiling > 0._8 .and. iFe==0) then
+      call error_log%raise_global(&
+      &context=module_name//"/"//sr_name,&
+      &info='fesedflux_fe_ceiling: MARBL has no tracer named Fe')
     end if
 
 !     6. Set MARBL update frequency
@@ -1946,6 +1964,12 @@ contains
       if (use_fesedflux) then
         MARBL_instance%interior_tendency_forcings(fesedflux_ind)%field_1d(1,:)=&
         &fesedflux(i,j,nz:1:-1)
+!     ... less of it, down to none, as the cell's iron nears the ceiling
+        if (fesedflux_fe_ceiling > 0._8) then
+          MARBL_instance%interior_tendency_forcings(fesedflux_ind)%field_1d(1,:)=&
+          &MARBL_instance%interior_tendency_forcings(fesedflux_ind)%field_1d(1,:)*&
+          &min(1._8, max(0._8, 1._8 - tracer_array(i,j,nz:1:-1,nnew,iFe)/fesedflux_fe_ceiling))
+        end if
       else
         MARBL_instance%interior_tendency_forcings(fesedflux_ind)%field_1d(1,:)=0._8
       end if
@@ -2329,7 +2353,7 @@ contains
     use param, only: max_name_size, use_marbl
     use error_handling_mod, only: error_log
     use namelist_open_mod, only: open_namelist_file, gated_nml_found
-    real(kind=8) :: marbl_timestep, constant_Fe_value, fesedflux_scale
+    real(kind=8) :: marbl_timestep, constant_Fe_value, fesedflux_scale, fesedflux_fe_ceiling
     character(len=max_name_size) :: marbl_config_file
     character(len=32) :: marbl_tracers_to_write(40)
     character(len=400) :: marbl_diagnostics_to_write(64)
@@ -2340,7 +2364,7 @@ contains
     namelist /MARBL_BIOGEOCHEMISTRY_SETTINGS/ use_marbl, marbl_config_file,&
     &marbl_timestep, marbl_tracers_to_write,&
     &use_constant_Fe, constant_Fe_value, marbl_tendency_limit&
-    &, use_fesedflux, fesedflux_scale&
+    &, use_fesedflux, fesedflux_scale, fesedflux_fe_ceiling&
     &, marbl_diagnostics_to_write,&
     &use_xco2air_forcing, use_nox_forcing, use_nhy_forcing, xco2air_default, interp_bgc_frc
     integer(kind=4) :: namelist_unit, ios

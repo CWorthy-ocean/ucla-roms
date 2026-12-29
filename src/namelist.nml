@@ -344,6 +344,7 @@ constant_Fe_value = 3.0e-3        ! Fe imposed when use_constant_Fe (mmol/m^3, F
 marbl_tendency_limit = 'none'     ! Positivity scaling of MARBL's interior tendencies: 'none', 'count' or 'cell'
 use_fesedflux = .false.           ! Read the iron source from sediments and vents (fesedflux) from the forcing files; if F, none
 fesedflux_scale = 1.0             ! Factor applied to fesedflux when use_fesedflux (non-negative)
+fesedflux_fe_ceiling = 0.0        ! If > 0, the iron source falls linearly to zero where Fe reaches this (mmol/m^3, 1 nM = 1e-3)
 interp_bgc_frc = .false.          ! Interpolate forcing from coarser input grid if T
 use_xco2air_forcing = .true.      ! Read xco2_air and xco2_air_alt from the forcing files; if F, use xco2air_default
 xco2air_default = 284.7           ! Atmospheric xCO2 (ppm) when use_xco2air_forcing = F
