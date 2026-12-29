@@ -455,23 +455,18 @@ contains
     use eos_vars, only: drdx, drde, idrz   ! adv_isoneutral only
     use numerics_settings_mod, only: adv_isoneutral
 
-    use eos_vars, only: qp2, qp1, rho1   ! eos = 'nonlinear'
-    use eos_vars, only: rho              ! eos = 'linear'
-    use numerics_settings_mod, only: nonlin_eos
-
     use coupling, only: du_avg1, dv_avg1, du_avg2, dv_avg2
     use grid, only:&
-    &nx,ny,nz, dn_u, umask, dm_v, vmask, dm_u, dn_v, f,&
+    &nx,ny,nz, dn_u, umask, dm_v, vmask, dm_u, dn_v,&
     &dm_r, pn, pm
     use ocean_vars, only: w, z_r, wi   ! w: NHMG only
     use mixing, only: &
     &diff3u, diff3v,&   ! adv_isoneutral only
     &hbls,&             ! lmd_kpp only
-    &hbbl,&             ! lmd_bkpp only
     akv
     use diagnostics, only: diag_uv, calc_diag, udiag, vdiag, icoup
     use ocean_vars, only: u, ubar, v, vbar, hz, flxu, flxv, z_w
-    use scalars, only: nz, knew, nnew, nstp, g, rho0, dt, lmd_kpp, lmd_bkpp
+    use scalars, only: nz, knew, nnew, nstp, dt, lmd_kpp
     use roms_mpi, only: exchange_xxx
     use u3dbc_mod, only: u3dbc_tile
     use v3dbc_mod, only: v3dbc_tile
@@ -487,11 +482,11 @@ contains
     real(kind=8) :: huint,hvint
 
     ! adv_isoneutral only:
-    real(kind=8) dRz,dRx_max, dpth, r0g, cfs,cfb
-    real(kind=8), parameter :: epsil=1.D-33
-    !  Alphamax = 4 leads to mixing that is worse than
-    ! up3 over steep slopes
-#  define  ALPHA_MAX 2._8
+    real(kind=8) cfs
+! TEST ONLY: on this branch adv_isoneutral = .true. rotates the biharmonic
+! tracer diffusion to GEOPOTENTIAL surfaces, not neutral ones: idRz and
+! dRdx, dRde are built from R = -z (see below), with no ALPHA_MAX cap and
+! no bottom taper; only the surface taper cfs is kept.
 #  define GAMMA 0.0833333333333_8
 
 # include "compute_auxiliary_bounds.h"
@@ -780,64 +775,48 @@ if (adv_isoneutral) then
 enddo
 endif
 if (adv_isoneutral .and. j <= jend) then
-  r0g=rho0/g
+! TEST ONLY, geopotential rotation: R = -z, so dR across a w-level is
+! z_r(k+1)-z_r(k) > 0 and idRz = 1/dz needs no stratification floor.
+! FSC = idRz*dz in step3d_t_mod is then the surface taper itself, and
+! the slope there (and in Akz) is cfs*(2-cfs)*dRdx, dRdx the s-surface
+! tilt in m/m (set after this loop). No cap, no bottom taper.
   do k=1,nz-1
     do i=istr,iend
-      if (nonlin_eos) then   ! a test per point: adv_isoneutral only
-        dpth=-0.5_8*(z_r(i,j,k+1)+z_r(i,j,k))
-        dRz=rho1(i,j,k)-rho1(i,j,k+1)+(qp1(i,j,k)-qp1(i,j,k+1))&
-        &*dpth*(1._8-2._8*qp2*dpth)
-      else
-        dRz=rho(i,j,k)-rho(i,j,k+1)
-      endif
-      dRz=max(dRz,0._8) +r0g*f(i,j)**2&
-      &*(z_r(i,j,k+1)-z_r(i,j,k))
-
-
-!*              dRx_max=(z_r(i,j,k+1)-z_r(i,j,k))*max(
-!*   &                        abs(dRdx(i,j,k  )), abs(dRdx(i+1,j,k  )),
-!*   &                        abs(dRdx(i,j,k+1)), abs(dRdx(i+1,j,k+1)),
-!*
-!*   &                        abs(dRde(i,j,k  )), abs(dRde(i,j+1,k  )),
-!*   &                        abs(dRde(i,j,k+1)), abs(dRde(i,j+1,k+1))
-!*   &                                                               )
-
-      dRx_max=max(&
-
-      &dm_u(i  ,j)*max(abs(dRdx(i  ,j,k)), abs(dRdx(i  ,j,k+1))),&
-      &dm_u(i+1,j)*max(abs(dRdx(i+1,j,k)), abs(dRdx(i+1,j,k+1))),&
-
-      &dn_v(i,j  )*max(abs(dRde(i,j  ,k)), abs(dRde(i,j  ,k+1))),&
-      &dn_v(i,j+1)*max(abs(dRde(i,j+1,k)), abs(dRde(i,j+1,k+1)))&
-      &)
-
       if (lmd_kpp) then   ! tests per point: adv_isoneutral only
         cfs=min(1._8, (z_w(i,j,nz)-z_w(i,j,k))/max( 50._8,&
         &hbls(i,j) ))
       else
         cfs=min(1._8, (z_w(i,j,nz)-z_w(i,j,k))/50._8)
       endif
-      if (lmd_bkpp) then
-        cfb=min(1._8, (z_w(i,j,k)-z_w(i,j,0))/max( 50._8,&
-        &hbbl(i,j) ))
-      else
-        cfb=min(1._8, (z_w(i,j,k)-z_w(i,j,0))/50._8)
-      endif
-
-      cff=ALPHA_MAX*cfs*(2._8-cfs) * cfb*(2._8-cfb)
-
-
-!               idRz(i,j,k)=1._8/dRz
-
-      idRz(i,j,k)=cff/max(cff*dRz, dRx_max, epsil)
-
-!             idRz(i,j,k)=ALPHA_MAX/max(ALPHA_MAX*dRz,dRx_max,epsil)
-
+      idRz(i,j,k)=cfs*(2._8-cfs)/(z_r(i,j,k+1)-z_r(i,j,k))
     enddo
   enddo
 endif      !<-- adv_isoneutral .and. j <= jend
 endif    !<-- j >= jstr
 enddo    ! <-- j
+
+! TEST ONLY, geopotential rotation: replace the along-s density differences
+! that prsgrd left in dRdx, dRde (prsgrd itself never reads them) by the
+! tilt of the s-surfaces, dz/dx along s, from the same z_r as idRz above.
+! This is -dR/dx along s for R = -z, the sign convention of the flux code
+! (dRdx = -drho/dx in prsgrd), so the switching triads need no change.
+if (adv_isoneutral) then
+  do k=1,nz
+    do j=jstr,jend
+      do i=istr,iendR
+        dRdx(i,j,k)=0.5_8*(pm(i,j)+pm(i-1,j))&
+        &*(z_r(i,j,k)-z_r(i-1,j,k))*umask(i,j)
+      enddo
+    enddo
+    do j=jstr,jendR
+      do i=istr,iend
+        dRde(i,j,k)=0.5_8*(pn(i,j)+pn(i,j-1))&
+        &*(z_r(i,j,k)-z_r(i,j-1,k))*vmask(i,j)
+      enddo
+    enddo
+  enddo
+  call exchange_xxx(dRdx,dRde)
+endif
 
 if (river_source) then
   do iface=1,nriv_u
