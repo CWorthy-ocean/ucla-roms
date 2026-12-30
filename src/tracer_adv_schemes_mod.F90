@@ -87,6 +87,7 @@ module tracer_adv_schemes_mod
   use tracer_adv_mod, only: mono_limit, fxl, fel, fcl, mono_c0, rmp, rmm, mono_mx, mono_mn,&
   &mono_nlim, mono_nviol, mono_nlow, mono_vmax, mono_nneg, mono_cor, mono_anti,&
   &mono_do_check, fc3u   ! TEST ONLY
+  use tracer_adv_mod, only: mono_act, mono_nlevA   ! TEST ONLY (slab form)
   use advection, only: t_vadv_cor, t_vadv_reset_cache
   use mixing, only: u3fade_u, u3fade_v                          ! TEST ONLY (slab form)
   use tracer_adv_mod, only: mono_where_faded, slab_now          ! TEST ONLY (slab form)
@@ -98,7 +99,7 @@ module tracer_adv_schemes_mod
   public :: hsimt_hflux, upstream_hflux, apply_split_corrector
   public :: mono_save_content   ! TEST ONLY
   public :: mono_slab_prepare_step, mono_slab_vflux, mono_slab_ratio, mono_slab_exchange,&
-  &mono_slab_apply, mono_slab_next_level, sw_fup, sw_fdn, tile_act   ! TEST ONLY (slab form)
+  &mono_slab_apply, mono_slab_next_level, sw_fup, sw_fdn, tile_act, mono_slab_swept   ! TEST ONLY
 
   real(kind=8), parameter :: eps1 = 1.d-12         ! HSIMT (Rutgers eps1)
   real(kind=8), parameter :: cc1 = 0.25d0          ! HSIMT limiter coefficients
@@ -131,6 +132,9 @@ module tracer_adv_schemes_mod
   ! TEST ONLY (slab form of the monotone limiter): 2-D work slabs and level flags
   real(kind=8), allocatable :: sw_flx(:,:), sw_ax(:,:), sw_fle(:,:), sw_ae(:,:)
   real(kind=8), allocatable :: sw_fdn(:,:), sw_fup(:,:)
+  ! positive and negative parts of the antidiffusive fluxes, faded-cell mask
+  ! (precomputed so the ratio loop carries no computed value between i)
+  real(kind=8), allocatable :: sw_axp(:,:), sw_axn(:,:), sw_aep(:,:), sw_aen(:,:), sw_fad(:,:)
   logical, allocatable :: lev_act(:), lev_lim(:), lev_rlt(:), rdirty(:)
   logical :: tile_act = .true.
 
@@ -493,18 +497,24 @@ contains
   ! Work arrays: six 2-D (nx+1)*(ny+1) slabs. Not used with adv_isoneutral,
   ! hsimt, mpdata or a positivity-only tracer (split form, unchanged).
 
-  logical function cell_faded(i, j, k)
-    integer(kind=4), intent(in) :: i, j, k
-    cell_faded = min(u3fade_u(i,j,k), u3fade_u(i+1,j,k), u3fade_v(i,j,k), u3fade_v(i,j+1,k)) < 1._8
-  end function cell_faded
+  pure real(kind=8) function gt8(a, b)
+    ! TEST ONLY (slab form): 0/1 mask, 1 if a > b, without a branch, so the
+    ! loops that use it vectorise (b-a is +0 when a = b, so equal gives 0)
+    real(kind=8), intent(in) :: a, b
+    gt8 = 0.5_8*(1._8-sign(1._8, b-a))
+  end function gt8
 
   subroutine mono_slab_prepare_step
     ! Once per step before the tracer loop: which levels of the tile have
     ! cells to limit (tracer independent; the fade factors are per step).
-    integer(kind=4) :: i, j, k
+    ! On check steps, also counts the faded wet cells and active levels.
+    integer(kind=4) :: i, j, k, nf, nw
     if (.not. allocated(sw_flx)) then
       allocate(sw_flx(1:nx+1,1:ny), sw_ax(1:nx+1,1:ny), sw_fle(1:nx,1:ny+1), sw_ae(1:nx,1:ny+1))
       allocate(sw_fdn(1:nx,1:ny), sw_fup(1:nx,1:ny))
+      allocate(sw_axp(1:nx+1,1:ny), sw_axn(1:nx+1,1:ny), sw_aep(1:nx,1:ny+1), sw_aen(1:nx,1:ny+1))
+      allocate(sw_fad(1:nx,1:ny))
+      sw_axp = 0._8; sw_axn = 0._8; sw_aep = 0._8; sw_aen = 0._8; sw_fad = 1._8
       allocate(lev_act(nz), lev_lim(0:nz+1), lev_rlt(nz), rdirty(nz))
       sw_flx = 0._8; sw_ax = 0._8; sw_fle = 0._8; sw_ae = 0._8; sw_fdn = 0._8; sw_fup = 0._8
       lev_act = .true.; lev_lim = .false.; lev_rlt = .false.; rdirty = .false.
@@ -514,21 +524,29 @@ contains
       return
     endif
     do k = 1, nz
-      lev_act(k) = .false.
+      nf = 0; nw = 0
       do j = 1, ny
         do i = 1, nx
-          if (rmask(i,j) /= 0._8) then
-            if (cell_faded(i,j,k)) then
-              lev_act(k) = .true.
-              exit
-            endif
-          endif
+          nw = nw + merge(1, 0, rmask(i,j) /= 0._8)
+          nf = nf + merge(1, 0, rmask(i,j) /= 0._8 .and. min(u3fade_u(i,j,k), u3fade_u(i+1,j,k),&
+          &u3fade_v(i,j,k), u3fade_v(i,j+1,k)) < 1._8)
         enddo
-        if (lev_act(k)) exit
       enddo
+      lev_act(k) = nf > 0
+      if (mono_do_check) then
+        mono_act(1) = mono_act(1) + nf; mono_act(2) = mono_act(2) + nw
+        mono_act(3) = mono_act(3) + merge(1, 0, nf > 0); mono_act(4) = mono_act(4) + 1
+      endif
     enddo
     tile_act = any(lev_act)
   end subroutine mono_slab_prepare_step
+
+  logical function mono_slab_swept(itrc)
+    ! Sweep A runs for the tracer: the tile has faded cells, or the tracer
+    ! has the positivity limiter (positivity-only ratios in unfaded cells)
+    integer(kind=4), intent(in) :: itrc
+    mono_slab_swept = tile_act .or. posdef_limit(itrc)
+  end function mono_slab_swept
 
   subroutine mono_slab_vflux(itrc, istr, iend, jstr, jend, FC)
     ! Explicit vertical high-order fluxes of the tracer into fc3 (the native
@@ -550,124 +568,144 @@ contains
 
   subroutine mono_slab_lowh(k, itrc, FX, FE)
     ! Low-order horizontal fluxes of level k and the antidiffusive parts
-    ! (as in mono_limit_fluxes: land and river faces keep their flux, A = 0)
+    ! (as in mono_limit_fluxes: land and river faces keep their flux, A = 0).
+    ! Selections are written as products with 0/1 masks (m = merge(1,0,..)
+    ! of constants): x*1 + y*0 = x exactly for finite x, y, so the values are
+    ! those of the branches, and the loops vectorise (gfortran keeps MERGE of
+    ! computed values as branches under its default -ftrapping-math).
     integer(kind=4), intent(in) :: k, itrc
     real(kind=8), intent(in) :: FX(-1:nx+2,-1:ny+2), FE(-1:nx+2,-1:ny+2)
     integer(kind=4) :: i, j
+    real(kind=8) :: up, f1, mp, mn, mu
     do j = 1, ny
       do i = 1, nx+1
-        if (umask(i,j) /= 0._8) then
-          sw_flx(i,j) = max(FlxU(i,j,k),0._8)*t(i-1,j,k,nstp,itrc)&
-          &+ min(FlxU(i,j,k),0._8)*t(i,j,k,nstp,itrc)
-        else
-          sw_flx(i,j) = FX(i,j)
-        endif
+        f1 = FlxU(i,j,k)
+        mp = gt8(f1,0._8); mn = gt8(0._8,f1)
+        up = (f1*mp)*t(i-1,j,k,nstp,itrc) + (f1*mn)*t(i,j,k,nstp,itrc)
+        mu = umask(i,j)
+        sw_flx(i,j) = up*mu + FX(i,j)*(1._8-mu)
         sw_ax(i,j) = FX(i,j) - sw_flx(i,j)
+        sw_axp(i,j) = sw_ax(i,j)*gt8(sw_ax(i,j),0._8); sw_axn(i,j) = sw_ax(i,j)*gt8(0._8,sw_ax(i,j))
       enddo
     enddo
     do j = 1, ny+1
       do i = 1, nx
-        if (vmask(i,j) /= 0._8) then
-          sw_fle(i,j) = max(FlxV(i,j,k),0._8)*t(i,j-1,k,nstp,itrc)&
-          &+ min(FlxV(i,j,k),0._8)*t(i,j,k,nstp,itrc)
-        else
-          sw_fle(i,j) = FE(i,j)
-        endif
+        f1 = FlxV(i,j,k)
+        mp = gt8(f1,0._8); mn = gt8(0._8,f1)
+        up = (f1*mp)*t(i,j-1,k,nstp,itrc) + (f1*mn)*t(i,j,k,nstp,itrc)
+        mu = vmask(i,j)
+        sw_fle(i,j) = up*mu + FE(i,j)*(1._8-mu)
         sw_ae(i,j) = FE(i,j) - sw_fle(i,j)
+        sw_aep(i,j) = sw_ae(i,j)*gt8(sw_ae(i,j),0._8); sw_aen(i,j) = sw_ae(i,j)*gt8(0._8,sw_ae(i,j))
       enddo
     enddo
   end subroutine mono_slab_lowh
 
-  subroutine bounds_tl(i, j, k, itrc, fcdn, fcup, tl, tmx, tmn, hzx, cff, lowout)
-    ! Upwind value and bounds of a cell (as mono_limit_fluxes); C0 = t(nnew)
-    integer(kind=4), intent(in) :: i, j, k, itrc
-    real(kind=8), intent(in) :: fcdn, fcup
-    real(kind=8), intent(out) :: tl, tmx, tmn, hzx, cff
-    logical, intent(out) :: lowout
-    real(kind=8) :: tol
-    cff = dt*pm(i,j)*pn(i,j)
-    hzx = Hz(i,j,k) + cff*(Wi(i,j,k)-Wi(i,j,k-1))
-    tl = (t(i,j,k,nnew,itrc) - cff*(sw_flx(i+1,j)-sw_flx(i,j)+sw_fle(i,j+1)-sw_fle(i,j)&
-    &+fcup-fcdn))/hzx
-    tmx = t(i,j,k,nstp,itrc); tmn = tmx
-    if (rmask(i-1,j) /= 0._8) then
-      tmx = max(tmx, t(i-1,j,k,nstp,itrc)); tmn = min(tmn, t(i-1,j,k,nstp,itrc))
-    endif
-    if (rmask(i+1,j) /= 0._8) then
-      tmx = max(tmx, t(i+1,j,k,nstp,itrc)); tmn = min(tmn, t(i+1,j,k,nstp,itrc))
-    endif
-    if (rmask(i,j-1) /= 0._8) then
-      tmx = max(tmx, t(i,j-1,k,nstp,itrc)); tmn = min(tmn, t(i,j-1,k,nstp,itrc))
-    endif
-    if (rmask(i,j+1) /= 0._8) then
-      tmx = max(tmx, t(i,j+1,k,nstp,itrc)); tmn = min(tmn, t(i,j+1,k,nstp,itrc))
-    endif
-    if (k > 1) then
-      tmx = max(tmx, t(i,j,k-1,nstp,itrc)); tmn = min(tmn, t(i,j,k-1,nstp,itrc))
-    endif
-    if (k < nz) then
-      tmx = max(tmx, t(i,j,k+1,nstp,itrc)); tmn = min(tmn, t(i,j,k+1,nstp,itrc))
-    endif
-    tol = 1.e-12_8*max(abs(tmx), abs(tmn), 1._8)
-    lowout = (tl > tmx+tol .or. tl < tmn-tol)
-    tmx = max(tmx, tl); tmn = min(tmn, tl)
-  end subroutine bounds_tl
-
-  subroutine vlow(i, j, k, itrc, fl, a)
-    ! Low-order flux and antidiffusive part at vertical face k (0..nz)
-    integer(kind=4), intent(in) :: i, j, k, itrc
-    real(kind=8), intent(out) :: fl, a
-    if (k == 0 .or. k == nz) then
-      fl = fc3(i,j,k)
-    else
-      fl = max(We(i,j,k),0._8)*t(i,j,k,nstp,itrc) + min(We(i,j,k),0._8)*t(i,j,k+1,nstp,itrc)
-    endif
-    a = fc3(i,j,k) - fl
-  end subroutine vlow
-
   subroutine mono_slab_ratio(k, itrc, FX, FE)
-    ! Sweep A at level k: R+ (rmp) and R- (rmm) of the level's cells
+    ! Sweep A at level k: R+ (rmp) and R- (rmm) of the level's cells.
+    ! Limited cells (faded, or all with MONO_WHERE_FADED 0): monotone bounds.
+    ! Unfaded cells of a tracer with the positivity limiter: R+ = 1 and R-
+    ! from the lower bound 0 (positivity only, on the antidiffusive fluxes;
+    ! the upwind value is >= 0 for a non-negative field). Other cells: 1.
+    ! Inlined, with merge for every test, so the i-loop vectorises.
     integer(kind=4), intent(in) :: k, itrc
     real(kind=8), intent(in) :: FX(-1:nx+2,-1:ny+2), FE(-1:nx+2,-1:ny+2)
-    integer(kind=4) :: i, j
-    real(kind=8) :: cff, hzx, tl, tmx, tmn, pin, pout, fldn, adn, flup, aup
+    integer(kind=4) :: i, j, kd, ku, nlim, nlow
+    real(kind=8) :: cff, hzx, tl, tmx, tmn, pin, pout, fldn, adn, flup, aup, qp, qm, rp, rm, tol
+    real(kind=8) :: tc, tw, te, ts, tn, tb, tu, vd, vu, rp0, rm0
+    real(kind=8) :: k1, kn, kgt1, kltn, m, w1, axp, axm, aep, aem, wf, pdm, fadm, limm, posm
     real(kind=8), parameter :: margin = 1._8 - 1.e-12_8
-    logical :: lowout
+    real(kind=8), parameter :: tiny8 = 1.e-200_8   ! q/tiny8 stays finite (mask products)
+    logical :: pd, msk, fad, lim, pos
 
     if (k == 1) lev_rlt = .false.
-    if (.not. lev_act(k)) then        ! MONO_WHERE_FADED: nothing to limit here
+    pd = posdef_limit(itrc) .and. mono_where_faded
+    if (.not. (lev_act(k) .or. pd)) then   ! MONO_WHERE_FADED: nothing to limit here
       if (rdirty(k)) then
         rmp(1:nx,1:ny,k) = 1._8; rmm(1:nx,1:ny,k) = 1._8
         rdirty(k) = .false.
       endif
       return
     endif
+    if (mono_do_check) mono_nlevA(itrc) = mono_nlevA(itrc) + 1
     call mono_slab_lowh(k, itrc, FX, FE)
+    kd = max(k-1,1); ku = min(k+1,nz)
+    nlim = 0; nlow = 0
+    wf = merge(0._8, 1._8, mono_where_faded); pdm = merge(1._8, 0._8, pd)
+    k1 = merge(1._8, 0._8, k == 1); kn = merge(1._8, 0._8, k == nz)
+    kgt1 = merge(1._8, 0._8, k > 1); kltn = merge(1._8, 0._8, k < nz)
+    ! sw_fad = 1 if a face of the cell is faded (or every cell without MONO_WHERE_FADED)
     do j = 1, ny
       do i = 1, nx
-        rmp(i,j,k) = 1._8; rmm(i,j,k) = 1._8
-        if (rmask(i,j) == 0._8) cycle
-        if (mono_where_faded) then
-          if (.not. cell_faded(i,j,k)) cycle
-        endif
-        call vlow(i, j, k-1, itrc, fldn, adn)
-        call vlow(i, j, k, itrc, flup, aup)
-        call bounds_tl(i, j, k, itrc, fldn, flup, tl, tmx, tmn, hzx, cff, lowout)
-        if (mono_do_check .and. lowout) mono_nlow(itrc) = mono_nlow(itrc) + 1
-        pin = cff*( max(sw_ax(i,j),0._8) - min(sw_ax(i+1,j),0._8)&
-        &+ max(sw_ae(i,j),0._8) - min(sw_ae(i,j+1),0._8)&
-        &+ max(adn,0._8) - min(aup,0._8) )
-        pout = cff*( max(sw_ax(i+1,j),0._8) - min(sw_ax(i,j),0._8)&
-        &+ max(sw_ae(i,j+1),0._8) - min(sw_ae(i,j),0._8)&
-        &+ max(aup,0._8) - min(adn,0._8) )
-        if (pin > (tmx-tl)*hzx) rmp(i,j,k) = max(0._8, (tmx-tl)*hzx/pin*margin)
-        if (pout > (tl-tmn)*hzx) rmm(i,j,k) = max(0._8, (tl-tmn)*hzx/pout*margin)
-        if (min(rmp(i,j,k), rmm(i,j,k)) < 1._8) then
-          lev_rlt(k) = .true.
-          if (mono_do_check) mono_nlim(itrc) = mono_nlim(itrc) + 1
-        endif
+        sw_fad(i,j) = 1._8 - (1._8-wf)*(1._8-gt8(1._8,u3fade_u(i,j,k)))*(1._8-gt8(1._8,u3fade_u(i+1,j,k)))&
+        &*(1._8-gt8(1._8,u3fade_v(i,j,k)))*(1._8-gt8(1._8,u3fade_v(i,j+1,k)))
       enddo
     enddo
+    do j = 1, ny
+      do i = 1, nx
+        fadm = sw_fad(i,j)
+        limm = rmask(i,j)*fadm
+        posm = rmask(i,j)*(1._8-fadm)*pdm
+        lim = limm > 0.5_8
+        tc = t(i,j,k,nstp,itrc)
+        tw = t(i-1,j,k,nstp,itrc); te = t(i+1,j,k,nstp,itrc)
+        ts = t(i,j-1,k,nstp,itrc); tn = t(i,j+1,k,nstp,itrc)
+        tb = t(i,j,kd,nstp,itrc);  tu = t(i,j,ku,nstp,itrc)
+        w1 = We(i,j,k-1)
+        vd = (w1*gt8(w1,0._8))*tb + (w1*gt8(0._8,w1))*tc
+        fldn = fc3(i,j,0)*k1 + vd*(1._8-k1)
+        adn = fc3(i,j,k-1) - fldn
+        w1 = We(i,j,k)
+        vu = (w1*gt8(w1,0._8))*tc + (w1*gt8(0._8,w1))*tu
+        flup = fc3(i,j,nz)*kn + vu*(1._8-kn)
+        aup = fc3(i,j,k) - flup
+        cff = dt*pm(i,j)*pn(i,j)
+        hzx = Hz(i,j,k) + cff*(Wi(i,j,k)-Wi(i,j,k-1))
+        tl = (t(i,j,k,nnew,itrc) - cff*(sw_flx(i+1,j)-sw_flx(i,j)+sw_fle(i,j+1)-sw_fle(i,j)&
+        &+flup-fldn))/hzx
+        tmx = tc; tmn = tc
+        m = rmask(i-1,j)*gt8(tw,tmx); tmx = tw*m + tmx*(1._8-m)
+        m = rmask(i-1,j)*gt8(tmn,tw); tmn = tw*m + tmn*(1._8-m)
+        m = rmask(i+1,j)*gt8(te,tmx); tmx = te*m + tmx*(1._8-m)
+        m = rmask(i+1,j)*gt8(tmn,te); tmn = te*m + tmn*(1._8-m)
+        m = rmask(i,j-1)*gt8(ts,tmx); tmx = ts*m + tmx*(1._8-m)
+        m = rmask(i,j-1)*gt8(tmn,ts); tmn = ts*m + tmn*(1._8-m)
+        m = rmask(i,j+1)*gt8(tn,tmx); tmx = tn*m + tmx*(1._8-m)
+        m = rmask(i,j+1)*gt8(tmn,tn); tmn = tn*m + tmn*(1._8-m)
+        m = kgt1*gt8(tb,tmx); tmx = tb*m + tmx*(1._8-m)
+        m = kgt1*gt8(tmn,tb); tmn = tb*m + tmn*(1._8-m)
+        m = kltn*gt8(tu,tmx); tmx = tu*m + tmx*(1._8-m)
+        m = kltn*gt8(tmn,tu); tmn = tu*m + tmn*(1._8-m)
+        tol = abs(tmx); w1 = abs(tmn)
+        m = gt8(w1,tol); tol = w1*m + tol*(1._8-m)
+        m = gt8(tol,1._8); tol = 1.e-12_8*(tol*m + (1._8-m))
+        nlow = nlow + int(limm*(1._8-(1._8-gt8(tl,tmx+tol))*(1._8-gt8(tmn-tol,tl))))
+        m = gt8(tl,tmx); tmx = tl*m + tmx*(1._8-m)
+        m = gt8(tmn,tl); tmn = tl*m + tmn*(1._8-m)
+        tmn = tmn*(1._8-posm)
+        pin = cff*( sw_axp(i,j) - sw_axn(i+1,j)&
+        &+ sw_aep(i,j) - sw_aen(i,j+1)&
+        &+ adn*gt8(adn,0._8) - aup*gt8(0._8,aup) )
+        pout = cff*( sw_axp(i+1,j) - sw_axn(i,j)&
+        &+ sw_aep(i,j+1) - sw_aen(i,j)&
+        &+ aup*gt8(aup,0._8) - adn*gt8(0._8,adn) )
+        qp = (tmx-tl)*hzx
+        qm = (tl-tmn)*hzx
+        m = gt8(pin,tiny8); rp0 = qp/(pin*m + tiny8*(1._8-m))*margin
+        rp0 = rp0*gt8(rp0,0._8)
+        m = gt8(pout,tiny8); rm0 = qm/(pout*m + tiny8*(1._8-m))*margin
+        rm0 = rm0*gt8(rm0,0._8)
+        m = limm*gt8(pin,qp); rp = rp0*m + (1._8-m)
+        m = (limm+posm)*gt8(pout,qm); rm = rm0*m + (1._8-m)
+        rmp(i,j,k) = rp; rmm(i,j,k) = rm
+        nlim = nlim + int(1._8-(1._8-gt8(1._8,rp))*(1._8-gt8(1._8,rm)))
+      enddo
+    enddo
+    if (nlim > 0) lev_rlt(k) = .true.
+    if (mono_do_check) then
+      mono_nlim(itrc) = mono_nlim(itrc) + nlim
+      mono_nlow(itrc) = mono_nlow(itrc) + nlow
+    endif
     rdirty(k) = lev_rlt(k)
   end subroutine mono_slab_ratio
 
@@ -678,7 +716,9 @@ contains
     integer(kind=4), intent(in) :: itrc, istr, iend, jstr, jend
     real(kind=8), intent(inout) :: FC(istr-2:iend+2,0:nz)
     integer(kind=4) :: i, j, k
-    if (.not. tile_act) then          ! sweep A skipped: reset what earlier tracers left
+    logical :: swept
+    swept = mono_slab_swept(itrc)
+    if (.not. swept) then          ! sweep A skipped: reset what earlier tracers left
       lev_rlt = .false.
       do k = 1, nz
         if (rdirty(k)) then
@@ -716,19 +756,21 @@ contains
       enddo
     endif
     slab_now(itrc) = any(lev_lim)
-    ! fc3 is needed by sweep B; sweep A made it only if the tile had cells to limit
-    if (slab_now(itrc) .and. .not. tile_act) call mono_slab_vflux(itrc, istr, iend, jstr, jend, FC)
+    ! fc3 is needed by sweep B; sweep A made it only if it ran
+    if (slab_now(itrc) .and. .not. swept) call mono_slab_vflux(itrc, istr, iend, jstr, jend, FC)
   end subroutine mono_slab_exchange
 
   subroutine mono_slab_apply(k, itrc, FX, FE)
     ! Sweep B at level k: scale the faces (FX, FE in place, sw_fup for the
     ! vertical face k; sw_fdn holds face k-1) and update t(nnew); checks on
     ! check steps. FX, FE and sw_fup/sw_fdn are left limited for diag_trc.
+    ! Inlined with merge so the face and update loops vectorise.
     integer(kind=4), intent(in) :: k, itrc
     real(kind=8), intent(inout) :: FX(-1:nx+2,-1:ny+2), FE(-1:nx+2,-1:ny+2)
-    integer(kind=4) :: i, j
-    real(kind=8) :: c, fl, a, cff, hzx, tl, tmx, tmn, tf, tol, fldn, adn, flup, aup
-    logical :: scale, lowout, chk
+    integer(kind=4) :: i, j, kd, ku, nviol, nneg
+    real(kind=8) :: c, fl, a, cff, hzx, tl, tmx, tmn, tf, tol, fldn, flup, cor, anti, vmax, ex
+    real(kind=8) :: c1, c2, tc, tu, vu, w1, m, kn
+    logical :: scale, chk, fad, pd
 
     if (k == 1) then
       do j = 1, ny
@@ -737,54 +779,73 @@ contains
         enddo
       enddo
     endif
+    kd = max(k-1,1); ku = min(k+1,nz)
+    kn = merge(1._8, 0._8, k == nz)
     scale = lev_lim(k-1) .or. lev_lim(k) .or. lev_lim(k+1)
     chk = mono_do_check .and. scale
-    if (scale .or. chk) call mono_slab_lowh(k, itrc, FX, FE)
+    pd = posdef_limit(itrc) .and. mono_where_faded
     if (scale) then
+      call mono_slab_lowh(k, itrc, FX, FE)
+      if (mono_do_check) then     ! content removed and antidiffusive total (check steps)
+        cor = 0._8; anti = 0._8
+        do j = 1, ny
+          do i = 1, nx+1
+            if (i > nx .and. .not. EASTERN_EDGE) cycle   ! each face once
+            a = sw_ax(i,j)
+            c = merge(min(rmp(i,j,k), rmm(i-1,j,k)), min(rmp(i-1,j,k), rmm(i,j,k)), a > 0._8)
+            cor = cor + dt*abs((1._8-c)*a); anti = anti + dt*abs(a)
+          enddo
+        enddo
+        do j = 1, ny+1
+          do i = 1, nx
+            if (j > ny .and. .not. NORTHERN_EDGE) cycle
+            a = sw_ae(i,j)
+            c = merge(min(rmp(i,j,k), rmm(i,j-1,k)), min(rmp(i,j-1,k), rmm(i,j,k)), a > 0._8)
+            cor = cor + dt*abs((1._8-c)*a); anti = anti + dt*abs(a)
+          enddo
+        enddo
+        do j = 1, ny
+          do i = 1, nx
+            fl = merge(fc3(i,j,nz), max(We(i,j,k),0._8)*t(i,j,k,nstp,itrc)&
+            &+ min(We(i,j,k),0._8)*t(i,j,ku,nstp,itrc), k == nz)
+            a = fc3(i,j,k) - fl
+            c = merge(1._8, merge(min(rmp(i,j,ku), rmm(i,j,k)), min(rmp(i,j,k), rmm(i,j,ku)),&
+            &a > 0._8), k == nz)
+            cor = cor + dt*abs((1._8-c)*a); anti = anti + dt*abs(a)
+          enddo
+        enddo
+        mono_cor(itrc) = mono_cor(itrc) + cor
+        mono_anti(itrc) = mono_anti(itrc) + anti
+      endif
       do j = 1, ny
         do i = 1, nx+1
           a = sw_ax(i,j)
-          if (a > 0._8) then
-            c = min(rmp(i,j,k), rmm(i-1,j,k))
-          else
-            c = min(rmp(i-1,j,k), rmm(i,j,k))
-          endif
-          if (mono_do_check .and. (i <= nx .or. EASTERN_EDGE)) then
-            mono_cor(itrc) = mono_cor(itrc) + dt*abs((1._8-c)*a)
-            mono_anti(itrc) = mono_anti(itrc) + dt*abs(a)
-          endif
+          c1 = merge(rmp(i,j,k), rmm(i-1,j,k), rmp(i,j,k) < rmm(i-1,j,k))
+          c2 = merge(rmp(i-1,j,k), rmm(i,j,k), rmp(i-1,j,k) < rmm(i,j,k))
+          c = merge(c1, c2, a > 0._8)
           FX(i,j) = sw_flx(i,j) + c*a
         enddo
       enddo
       do j = 1, ny+1
         do i = 1, nx
           a = sw_ae(i,j)
-          if (a > 0._8) then
-            c = min(rmp(i,j,k), rmm(i,j-1,k))
-          else
-            c = min(rmp(i,j-1,k), rmm(i,j,k))
-          endif
-          if (mono_do_check .and. (j <= ny .or. NORTHERN_EDGE)) then
-            mono_cor(itrc) = mono_cor(itrc) + dt*abs((1._8-c)*a)
-            mono_anti(itrc) = mono_anti(itrc) + dt*abs(a)
-          endif
+          c1 = merge(rmp(i,j,k), rmm(i,j-1,k), rmp(i,j,k) < rmm(i,j-1,k))
+          c2 = merge(rmp(i,j-1,k), rmm(i,j,k), rmp(i,j-1,k) < rmm(i,j,k))
+          c = merge(c1, c2, a > 0._8)
           FE(i,j) = sw_fle(i,j) + c*a
         enddo
       enddo
       do j = 1, ny
         do i = 1, nx
-          call vlow(i, j, k, itrc, fl, a)
-          if (k == nz) then
-            c = 1._8
-          elseif (a > 0._8) then
-            c = min(rmp(i,j,k+1), rmm(i,j,k))
-          else
-            c = min(rmp(i,j,k), rmm(i,j,k+1))
-          endif
-          if (mono_do_check) then
-            mono_cor(itrc) = mono_cor(itrc) + dt*abs((1._8-c)*a)
-            mono_anti(itrc) = mono_anti(itrc) + dt*abs(a)
-          endif
+          tc = t(i,j,k,nstp,itrc); tu = t(i,j,ku,nstp,itrc)
+          w1 = We(i,j,k)
+          vu = (w1*gt8(w1,0._8))*tc + (w1*gt8(0._8,w1))*tu
+          fl = fc3(i,j,nz)*kn + vu*(1._8-kn)
+          a = fc3(i,j,k) - fl
+          c1 = merge(rmp(i,j,ku), rmm(i,j,k), rmp(i,j,ku) < rmm(i,j,k))
+          c2 = merge(rmp(i,j,k), rmm(i,j,ku), rmp(i,j,k) < rmm(i,j,ku))
+          m = gt8(a,0._8)
+          c = kn + (c1*m + c2*(1._8-m))*(1._8-kn)
           sw_fup(i,j) = fl + c*a
         enddo
       enddo
@@ -795,26 +856,61 @@ contains
         enddo
       enddo
     endif
+    if (chk) then        ! TEST ONLY: bounds after the limited update (check steps)
+      nviol = 0; nneg = 0; vmax = 0._8
+      do j = 1, ny
+        do i = 1, nx
+          if (rmask(i,j) == 0._8) cycle
+          fad = (.not. mono_where_faded) .or. min(u3fade_u(i,j,k), u3fade_u(i+1,j,k),&
+          &u3fade_v(i,j,k), u3fade_v(i,j+1,k)) < 1._8
+          cff = dt*pm(i,j)*pn(i,j)
+          hzx = Hz(i,j,k) + cff*(Wi(i,j,k)-Wi(i,j,k-1))
+          tf = (t(i,j,k,nnew,itrc) - cff*(FX(i+1,j)-FX(i,j)+FE(i,j+1)-FE(i,j)&
+          &+sw_fup(i,j)-sw_fdn(i,j)))/hzx
+          if (.not. fad) then          ! positivity-only cell (or plain u3 without posdef)
+            if (pd .and. tf < 0._8) nneg = nneg + 1
+            cycle
+          endif
+          fldn = merge(fc3(i,j,0), max(We(i,j,k-1),0._8)*t(i,j,kd,nstp,itrc)&
+          &+ min(We(i,j,k-1),0._8)*t(i,j,k,nstp,itrc), k == 1)
+          flup = merge(fc3(i,j,nz), max(We(i,j,k),0._8)*t(i,j,k,nstp,itrc)&
+          &+ min(We(i,j,k),0._8)*t(i,j,ku,nstp,itrc), k == nz)
+          tl = (t(i,j,k,nnew,itrc) - cff*(sw_flx(i+1,j)-sw_flx(i,j)+sw_fle(i,j+1)-sw_fle(i,j)&
+          &+flup-fldn))/hzx
+          tmx = max(t(i,j,k,nstp,itrc), tl); tmn = min(t(i,j,k,nstp,itrc), tl)
+          if (rmask(i-1,j) /= 0._8) then
+            tmx = max(tmx, t(i-1,j,k,nstp,itrc)); tmn = min(tmn, t(i-1,j,k,nstp,itrc))
+          endif
+          if (rmask(i+1,j) /= 0._8) then
+            tmx = max(tmx, t(i+1,j,k,nstp,itrc)); tmn = min(tmn, t(i+1,j,k,nstp,itrc))
+          endif
+          if (rmask(i,j-1) /= 0._8) then
+            tmx = max(tmx, t(i,j-1,k,nstp,itrc)); tmn = min(tmn, t(i,j-1,k,nstp,itrc))
+          endif
+          if (rmask(i,j+1) /= 0._8) then
+            tmx = max(tmx, t(i,j+1,k,nstp,itrc)); tmn = min(tmn, t(i,j+1,k,nstp,itrc))
+          endif
+          if (k > 1) then
+            tmx = max(tmx, t(i,j,k-1,nstp,itrc)); tmn = min(tmn, t(i,j,k-1,nstp,itrc))
+          endif
+          if (k < nz) then
+            tmx = max(tmx, t(i,j,k+1,nstp,itrc)); tmn = min(tmn, t(i,j,k+1,nstp,itrc))
+          endif
+          tol = 1.e-12_8*max(abs(tmx), abs(tmn), 1._8)
+          ex = max(tf-tmx, tmn-tf)
+          if (ex > tol) then
+            nviol = nviol + 1
+            vmax = max(vmax, ex)
+          endif
+          if (tf < 0._8 .and. tmn >= 0._8) nneg = nneg + 1
+        enddo
+      enddo
+      mono_nviol(itrc) = mono_nviol(itrc) + nviol
+      mono_nneg(itrc) = mono_nneg(itrc) + nneg
+      mono_vmax(itrc) = max(mono_vmax(itrc), vmax)
+    endif
     do j = 1, ny
       do i = 1, nx
-        if (chk) then
-          if (rmask(i,j) /= 0._8) then
-            if ((.not. mono_where_faded) .or. cell_faded(i,j,k)) then
-              call vlow(i, j, k-1, itrc, fldn, adn)
-              call vlow(i, j, k, itrc, flup, aup)
-              call bounds_tl(i, j, k, itrc, fldn, flup, tl, tmx, tmn, hzx, cff, lowout)
-              tf = (t(i,j,k,nnew,itrc) - cff*(FX(i+1,j)-FX(i,j)+FE(i,j+1)-FE(i,j)&
-              &+sw_fup(i,j)-sw_fdn(i,j)))/hzx
-              tol = 1.e-12_8*max(abs(tmx), abs(tmn), 1._8)
-              c = max(tf-tmx, tmn-tf)
-              if (c > tol) then
-                mono_nviol(itrc) = mono_nviol(itrc) + 1
-                mono_vmax(itrc) = max(mono_vmax(itrc), c)
-              endif
-              if (tf < 0._8 .and. tmn >= 0._8) mono_nneg(itrc) = mono_nneg(itrc) + 1
-            endif
-          endif
-        endif
         t(i,j,k,nnew,itrc) = t(i,j,k,nnew,itrc) - dt*pm(i,j)*pn(i,j)*(&
         &FX(i+1,j)-FX(i,j)+FE(i,j+1)-FE(i,j)+sw_fup(i,j)-sw_fdn(i,j))
       enddo

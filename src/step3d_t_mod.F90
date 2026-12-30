@@ -222,7 +222,7 @@ contains
   &apply_split_corrector
   use tracer_adv_schemes_mod, only: mono_save_content   ! TEST ONLY
   use tracer_adv_schemes_mod, only: mono_slab_prepare_step, mono_slab_vflux, mono_slab_ratio,&
-  &mono_slab_exchange, mono_slab_apply, mono_slab_next_level, sw_fup, tile_act   ! TEST ONLY
+  &mono_slab_exchange, mono_slab_apply, mono_slab_next_level, sw_fup, mono_slab_swept   ! TEST ONLY
 #ifdef MARBL
   use marbl_driver, only: marbldrv_column_physics, iALK, iDIC,&
   &is_marbl_step, marbldrv_impose_constant_fe
@@ -816,7 +816,7 @@ contains
     ! tracer down the native path below for this step.
     slab_now(itrc) = .false.
     if (mono_slab(itrc)) then
-      if (tile_act) then
+      if (mono_slab_swept(itrc)) then
         call mono_slab_vflux(itrc, istr, iend, jstr, jend, FC)
         do k=1,nz
 # define UPSTREAM_TS
