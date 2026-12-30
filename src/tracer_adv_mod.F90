@@ -90,6 +90,7 @@ module tracer_adv_mod
   public :: mono_nlim, mono_nviol, mono_nlow, mono_vmax, mono_nneg, mono_cor, mono_anti
   public :: mono_do_check, fc3u
   public :: mono_slab, slab_now, any_slab, mono_where_faded   ! TEST ONLY (slab form)
+  public :: mono_act, mono_nlevA                              ! TEST ONLY (slab form)
 
   integer(kind=4), parameter :: SCHEME_DEFAULT = 0
   integer(kind=4), parameter :: SCHEME_MPDATA  = 1
@@ -176,7 +177,11 @@ module tracer_adv_mod
   ! MONO_WHERE_FADED 1: on the u3 path, limit only cells with a faded face
   ! (u3fade_u/v < 1 on any of their 4 faces); R = 1 elsewhere, levels and
   ! whole tiles without such cells skip the ratio sweep (see
-  ! tracer_adv_schemes_mod, slab form). 0: limit every cell.
+  ! tracer_adv_schemes_mod, slab form). Unfaded cells of a tracer with
+  ! passive_posdef_limit get a positivity-only bound (R+ = 1, R- from the
+  ! lower bound 0) in the same sweep, so it stays >= 0 as in 0.18.0;
+  ! without the positivity limiter they are plain (faded) u3. 0: limit
+  ! every cell.
 #ifndef MONO_WHERE_FADED
 # define MONO_WHERE_FADED 1
 #endif
@@ -186,6 +191,10 @@ module tracer_adv_mod
   ! single-sweep path this step)
   logical, allocatable :: mono_slab(:), slab_now(:)
   logical :: any_slab = .false.
+  ! Check-step counters of the slab form: faded wet cells, wet cells, levels
+  ! with faded cells, levels (tile sums); per tracer, levels swept in sweep A
+  integer(kind=8) :: mono_act(4) = 0
+  integer(kind=8), allocatable :: mono_nlevA(:)
   logical, parameter :: mono_active_on = (MONO_ACTIVE /= 0)
   logical, parameter :: mono_passive_on = (MONO_PASSIVE /= 0)
   integer(kind=4), parameter :: mono_check_every = MONO_CHECK_EVERY
@@ -356,8 +365,8 @@ contains
       endif
       allocate(mono_nlim(nt), mono_nviol(nt), mono_nlow(nt), mono_vmax(nt))
       mono_nlim = 0; mono_nviol = 0; mono_nlow = 0; mono_vmax = 0._8
-      allocate(mono_nneg(nt), mono_cor(nt), mono_anti(nt))
-      mono_nneg = 0; mono_cor = 0._8; mono_anti = 0._8
+      allocate(mono_nneg(nt), mono_cor(nt), mono_anti(nt), mono_nlevA(nt))
+      mono_nneg = 0; mono_cor = 0._8; mono_anti = 0._8; mono_nlevA = 0
       mono_do_check = (mono_check_every == 1)
     endif
     if (posdef_report .and. .not. passive_posdef_limit) then
@@ -691,8 +700,17 @@ contains
       call mpi_allreduce(mpi_in_place, ibuf, 4*nt, mpi_integer8, mpi_sum, ocean_grid_comm, ierr)
       call mpi_allreduce(mpi_in_place, rbuf, 2*nt, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
       call mpi_allreduce(mpi_in_place, mono_vmax, nt, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
+      call mpi_allreduce(mpi_in_place, mono_act, 4, mpi_integer8, mpi_sum, ocean_grid_comm, ierr)
+      call mpi_allreduce(mpi_in_place, mono_nlevA, nt, mpi_integer8, mpi_sum, ocean_grid_comm, ierr)
 #endif
       if (mynode == 0) then
+        if (any_slab .and. mono_act(4) > 0) write(*,'(1x,A,I0,A,F7.4,A,F7.4)') 'mono limiter, step ',&
+        &mono_nstep, ': faded fraction of wet cells ', real(mono_act(1),8)/max(real(mono_act(2),8),1._8),&
+        &', of tile levels with faded cells ', real(mono_act(3),8)/real(mono_act(4),8)
+        do itrc = 1, nt
+          if (any_slab .and. mono_act(4) > 0 .and. mono_slab(itrc)) write(*,'(3x,A,A,F7.4)') trim(t_vname(itrc)),&
+          &': fraction of tile levels swept (sweep A) ', real(mono_nlevA(itrc),8)/real(mono_act(4),8)
+        enddo
         do itrc = 1, nt
           if (.not. mono_limit(itrc)) cycle
           write(*,'(1x,A,I0,A,A,A,I0,A,I0,A,I0,A,I0,A,ES9.2,A,ES10.3,A,ES10.3)') 'mono limiter, step ',&
@@ -703,7 +721,7 @@ contains
         enddo
       endif
       mono_nlim = 0; mono_nviol = 0; mono_nlow = 0; mono_nneg = 0; mono_vmax = 0._8
-      mono_cor = 0._8; mono_anti = 0._8
+      mono_cor = 0._8; mono_anti = 0._8; mono_act = 0; mono_nlevA = 0
     endif
     if (mono_check_every > 0) then
       mono_do_check = (mod(mono_nstep+1, max(mono_check_every,1)) == 0)
