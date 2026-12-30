@@ -16,6 +16,11 @@ module mixing
   ! adv_isoneutral only (NUMERICS_SETTINGS)
   real(kind=8),allocatable,dimension(:,:,:) :: diff3u
   real(kind=8),allocatable,dimension(:,:,:) :: diff3v
+  ! TEST ONLY (u3 fade, branch u3-fade-TEST): factor on the upwind part of the
+  ! u3 horizontal tracer flux at u- and v-faces, set once per step by
+  ! u3_fade_factors (step3d_t_mod). Without adv_isoneutral only.
+  real(kind=8),allocatable,dimension(:,:,:) :: u3fade_u
+  real(kind=8),allocatable,dimension(:,:,:) :: u3fade_v
 
   real(kind=8),allocatable,dimension(:,:,:) :: Akv
   real(kind=8),allocatable,dimension(:,:,:,:) :: Akt   ! (:,:,:,itemp) and, with salinity, (:,:,:,isalt)
@@ -58,6 +63,9 @@ contains
     if (adv_isoneutral) then
       allocate( diff3u(GLOBAL_2D_ARRAY,nz) ); diff3u=init
       allocate( diff3v(GLOBAL_2D_ARRAY,nz) ); diff3v=init
+    else   ! TEST ONLY (u3 fade): 1 = plain u3, kept at physical-boundary faces
+      allocate( u3fade_u(GLOBAL_2D_ARRAY,nz) ); u3fade_u=1._8
+      allocate( u3fade_v(GLOBAL_2D_ARRAY,nz) ); u3fade_v=1._8
     endif
 
     allocate( Akv(GLOBAL_2D_ARRAY,0:nz) ); Akv=init

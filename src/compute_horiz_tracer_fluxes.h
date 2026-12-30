@@ -73,6 +73,11 @@
       &*FlxU(i,j,k)&
       &-0.1666666666666666_8*( curv(i-1,j)*max(FlxU(i,j,k),0._8)&
       &+curv(i  ,j)*min(FlxU(i,j,k),0._8))
+!     TEST ONLY (u3 fade): u3 = C4 + (1/12)*(curv(i)-curv(i-1))*|FlxU|; scale
+!     that upwind part by u3fade_u (u3_fade_factors in step3d_t_mod). With
+!     u3fade_u = 1 the subtracted term is exactly 0 and FX is unchanged.
+      FX(i,j)=FX(i,j)-(1._8-u3fade_u(i,j,k))*0.0833333333333333_8&
+      &*(curv(i,j)-curv(i-1,j))*abs(FlxU(i,j,k))
 #else
       FX(i,j)=0.5_8*( t(i,j,k,nrhs,itrc)+t(i-1,j,k,nrhs,itrc)&
       &-0.3333333333333333_8*(grad(i,j)-grad(i-1,j))&
@@ -169,6 +174,9 @@
       &*FlxV(i,j,k)&
       &-0.1666666666666666_8*( curv(i,j-1)*max(FlxV(i,j,k),0._8)&
       &+curv(i,j  )*min(FlxV(i,j,k),0._8))
+!     TEST ONLY (u3 fade): as for FX above, with u3fade_v
+      FE(i,j)=FE(i,j)-(1._8-u3fade_v(i,j,k))*0.0833333333333333_8&
+      &*(curv(i,j)-curv(i,j-1))*abs(FlxV(i,j,k))
 #else
       FE(i,j)=0.5_8*( t(i,j,k,nrhs,itrc)+t(i,j-1,k,nrhs,itrc)&
       &-0.3333333333333333_8*(grad(i,j)-grad(i,j-1))&
