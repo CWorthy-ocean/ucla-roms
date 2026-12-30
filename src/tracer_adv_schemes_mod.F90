@@ -86,6 +86,7 @@ module tracer_adv_schemes_mod
   &posdef_tally, LIM_ADV, SCHEME_MPDATA, SCHEME_HSIMT
   use tracer_adv_mod, only: mono_limit, fxl, fel, fcl, mono_c0, rmp, rmm, mono_mx, mono_mn,&
   &mono_nlim, mono_nviol, mono_nlow, mono_vmax, mono_nneg, mono_cor, mono_anti,&
+  &mono_nlow_riv, mono_nlow_cfl, mono_nlow_oth, mono_lmax,&
   &mono_do_check, fc3u   ! TEST ONLY
   use advection, only: t_vadv_cor, t_vadv_reset_cache
 
@@ -260,7 +261,7 @@ contains
     ! fluxes in fx3, fe3, fc3; nothing here changes t.
     integer(kind=4), intent(in) :: itrc
     integer(kind=4) :: i, j, k
-    real(kind=8) :: cff, hzx, tl, tmx, tmn, pin, pout, c, tf, tol
+    real(kind=8) :: cff, hzx, tl, tmx, tmn, pin, pout, c, tf, tol, dq, dqi
     real(kind=8), parameter :: margin = 1._8 - 1.e-12_8   ! rounding headroom on R
 
     ! Low-order fluxes; fx3, fe3, fc3 become the antidiffusive fluxes
@@ -336,7 +337,37 @@ contains
           endif
           tol = 1.e-12_8*max(abs(tmx), abs(tmn), 1._8)
           if (mono_do_check) then
-            if (tl > tmx+tol .or. tl < tmn-tol) mono_nlow(itrc) = mono_nlow(itrc) + 1
+            if (tl > tmx+tol .or. tl < tmn-tol) then
+              mono_nlow(itrc) = mono_nlow(itrc) + 1
+              ! DIAGNOSTIC: why is the upwind value outside the old-time bounds?
+              ! river-adjacent: a land face of the cell carries a transport;
+              ! outflow Courant > 1: the explicit outflow of the step exceeds the
+              ! cell's old volume, so first-order upwind is not monotone there.
+              dq = cff*( max(FlxU(i+1,j,k),0._8) - min(FlxU(i,j,k),0._8)&
+              &+ max(FlxV(i,j+1,k),0._8) - min(FlxV(i,j,k),0._8) )
+              dqi = cff*( max(FlxU(i,j,k),0._8) - min(FlxU(i+1,j,k),0._8)&
+              &+ max(FlxV(i,j,k),0._8) - min(FlxV(i,j+1,k),0._8) )
+              if (k < nz) then
+                dq = dq + cff*max(We(i,j,k),0._8); dqi = dqi - cff*min(We(i,j,k),0._8)
+              endif
+              if (k > 1) then
+                dq = dq - cff*min(We(i,j,k-1),0._8); dqi = dqi + cff*max(We(i,j,k-1),0._8)
+              endif
+              if ( (umask(i,j) == 0._8 .and. FlxU(i,j,k) /= 0._8) .or.&
+              &(umask(i+1,j) == 0._8 .and. FlxU(i+1,j,k) /= 0._8) .or.&
+              &(vmask(i,j) == 0._8 .and. FlxV(i,j,k) /= 0._8) .or.&
+              &(vmask(i,j+1) == 0._8 .and. FlxV(i,j+1,k) /= 0._8) ) then
+                mono_nlow_riv(itrc) = mono_nlow_riv(itrc) + 1
+              else
+                if (dq > hzx + dq - dqi) then
+                  mono_nlow_cfl(itrc) = mono_nlow_cfl(itrc) + 1
+                else
+                  mono_nlow_oth(itrc) = mono_nlow_oth(itrc) + 1
+                endif
+                mono_lmax(itrc) = max(mono_lmax(itrc),&
+                &max(tl-tmx, tmn-tl)/max(abs(tmx), abs(tmn), tmx-tmn, 1.e-30_8))
+              endif
+            endif
           endif
           tmx = max(tmx, tl); tmn = min(tmn, tl)
           mono_mx(i,j,k) = tmx; mono_mn(i,j,k) = tmn
