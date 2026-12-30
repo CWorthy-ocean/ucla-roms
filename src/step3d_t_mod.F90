@@ -217,10 +217,12 @@ contains
   use advection, only: t_vadv_pre, t_vadv_cor, t_vadv_reset_cache
   use tracer_adv_mod, only: split_flux, fx3, fe3, scheme, SCHEME_DEFAULT, SCHEME_HSIMT,&
   &any_hsimt, any_mpdata, any_split
-  use tracer_adv_mod, only: fc3, fc3u, mono_limit   ! TEST ONLY
+  use tracer_adv_mod, only: fc3, fc3u, mono_limit, mono_slab, slab_now, any_slab   ! TEST ONLY
   use tracer_adv_schemes_mod, only: prepare_schemes_step, hsimt_hflux, upstream_hflux,&
   &apply_split_corrector
   use tracer_adv_schemes_mod, only: mono_save_content   ! TEST ONLY
+  use tracer_adv_schemes_mod, only: mono_slab_prepare_step, mono_slab_vflux, mono_slab_ratio,&
+  &mono_slab_exchange, mono_slab_apply, mono_slab_next_level, sw_fup, tile_act   ! TEST ONLY
 #ifdef MARBL
   use marbl_driver, only: marbldrv_column_physics, iALK, iDIC,&
   &is_marbl_step, marbldrv_impose_constant_fe
@@ -314,10 +316,11 @@ contains
 !     endif
 
   if (any_hsimt .or. any_mpdata) call prepare_schemes_step   ! explicit-transport Hz, Courant numbers
+  if (any_slab) call mono_slab_prepare_step   ! TEST ONLY: levels with cells to limit
 
   do itrc=1,nt
 
-    if (mono_limit(itrc)) call mono_save_content(itrc)   ! TEST ONLY: Hz(n)*t(n)
+    if (mono_limit(itrc) .and. split_flux(itrc)) call mono_save_content(itrc)   ! TEST ONLY: Hz(n)*t(n)
 
     if (adv_isoneutral) then
     k2=1
@@ -807,11 +810,30 @@ contains
   enddo      !<-- k
 
     else   ! third-order upstream horizontal advection
+    ! TEST ONLY, slab form of the monotone limiter (tracer_adv_schemes_mod):
+    ! vertical high-order fluxes into fc3, sweep A (R of each level from the
+    ! fluxes of the unchanged flux code), R exchange; slab_now false sends the
+    ! tracer down the native path below for this step.
+    slab_now(itrc) = .false.
+    if (mono_slab(itrc)) then
+      if (tile_act) then
+        call mono_slab_vflux(itrc, istr, iend, jstr, jend, FC)
+        do k=1,nz
+# define UPSTREAM_TS
+# include "compute_horiz_tracer_fluxes.h"
+# undef UPSTREAM_TS
+          call mono_slab_ratio(k, itrc, FX, FE)
+        enddo
+      endif
+      call mono_slab_exchange(itrc, istr, iend, jstr, jend, FC)
+    endif
+    if (.not. slab_now(itrc)) then
     do k=1,nz
 # define UPSTREAM_TS
 # include "step3d_t_horiz_adv.h"
 # undef UPSTREAM_TS
     enddo
+    endif
     endif   !<-- adv_isoneutral
 
 
@@ -878,6 +900,49 @@ contains
 ! this loop, and with it the arithmetic of the default tracers, compiles
 ! exactly as without split tracers.
   if (split_flux(itrc)) call apply_split_corrector(itrc, istr, iend, jstr, jend, FC)
+  ! TEST ONLY: sweep B of the slab form, after the sources as the split
+  ! corrector: fluxes recomputed by the same code, scaled, applied together
+  ! with the explicit vertical fluxes. Diagnostics as for the split form:
+  ! advx, advy = C4 (diag_t_adv_hc4), mixx, mixy = limited - C4, advz =
+  ! unlimited explicit vertical flux, limited one in mono_fcd.
+  if (slab_now(itrc)) then
+    if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
+      if (.not. allocated(mono_fcd)) then
+        allocate(mono_fcd(1:nx,1:ny,0:nz,size(Tdiag,5))); mono_fcd = 0._8
+      endif
+      do j=1,ny
+        do i=1,nx
+          mono_fcd(i,j,0,td(itrc)) = fc3(i,j,0)
+        enddo
+      enddo
+    endif
+    do k=1,nz
+# define UPSTREAM_TS
+# include "compute_horiz_tracer_fluxes.h"
+# undef UPSTREAM_TS
+      call mono_slab_apply(k, itrc, FX, FE)
+      if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
+        call diag_t_adv_hc4(k,itrc)
+        do j=1,ny
+          do i=1,nx+1
+            Tdiag(i,j,k,tmixx,td(itrc)) = FX(i,j) - Tdiag(i,j,k,tadvx,td(itrc))
+          enddo
+        enddo
+        do j=1,ny+1
+          do i=1,nx
+            Tdiag(i,j,k,tmixy,td(itrc)) = FE(i,j) - Tdiag(i,j,k,tadvy,td(itrc))
+          enddo
+        enddo
+        do j=1,ny
+          do i=1,nx
+            Tdiag(i,j,k,tadvz,td(itrc)) = fc3(i,j,k)
+            mono_fcd(i,j,k,td(itrc)) = sw_fup(i,j)
+          enddo
+        enddo
+      endif
+      call mono_slab_next_level
+    enddo
+  endif
   ! TEST ONLY: tendency diagnostics of a split (monotone-limited) tracer,
   ! recorded here because fx3, fe3, fc3 are overwritten by the next split
   ! tracer before the row loop below. advx, advy keep the unlimited flux the
@@ -935,7 +1000,7 @@ contains
 
 enddo     !<-- itrc (horizontal advection and sources)
 
-  if (any_split) call t_vadv_reset_cache   ! the split corrector used the cache
+  if (any_split .or. any_slab) call t_vadv_reset_cache   ! the split corrector used the cache
 
 ! Vertical advection, surface fluxes and implicit vertical mixing. The tracer
 ! loop sits inside the row loop so the row's Hz, Akt, Wi and We stay in cache
@@ -944,12 +1009,12 @@ enddo     !<-- itrc (horizontal advection and sources)
   do j=jstr,jend
   do itrc=1,nt
 
-    if (.not. split_flux(itrc)) then   ! split tracers: fluxes done above
+    if (.not. (split_flux(itrc) .or. slab_now(itrc))) then   ! split tracers: fluxes done above
 # include "compute_vert_tracer_fluxes.h"
     endif
 
     if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
-      if (split_flux(itrc)) then
+      if (split_flux(itrc) .or. slab_now(itrc)) then
         ! TEST ONLY: split tracer, its limited explicit vertical flux (in
         ! mono_fcd) applied already: the content before it, as for the others
         do k=1,nz
@@ -970,7 +1035,7 @@ enddo     !<-- itrc (horizontal advection and sources)
 
 
 
-    if (.not. split_flux(itrc)) then   ! split tracers: already applied
+    if (.not. (split_flux(itrc) .or. slab_now(itrc))) then   ! split tracers: already applied
       do k=1,nz
         do i=istr,iend
           t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc) -dt*pm(i,j)*pn(i,j)&

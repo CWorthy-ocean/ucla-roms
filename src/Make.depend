@@ -101,5 +101,5 @@ extract_data.o : extract_data.F90 set_global_definitions.h calc_pflx_mod.o namel
 marbl_driver.o : marbl_driver.F90 set_global_definitions.h param.o dimensions.o surf_flux.o bgc_forces.o scalars.o grid.o ocean_vars.o error_handling_mod.o marbl_tendency_limit_mod.o namelist_open_mod.o utils_mod.o nc_read_write.o roms_mpi.o pio_roms.o instant_output.o roms_read_write.o
 marbl_tendency_limit_mod.o : marbl_tendency_limit_mod.F90 set_global_definitions.h param.o error_handling_mod.o scalars.o
 namelist_scan_mod.o : namelist_scan_mod.F90 error_handling_mod.o namelist_open_mod.o
-tracer_adv_schemes_mod.o : tracer_adv_schemes_mod.F90 set_global_definitions.h dimensions.o param.o grid.o ocean_vars.o scalars.o tracers.o roms_mpi.o open_boundary_mod.o tracer_adv_mod.o advection.o mpdata_hot.h
+tracer_adv_schemes_mod.o : tracer_adv_schemes_mod.F90 set_global_definitions.h dimensions.o param.o grid.o ocean_vars.o scalars.o tracers.o roms_mpi.o open_boundary_mod.o tracer_adv_mod.o advection.o mixing.o mpdata_hot.h
 tracer_adv_mod.o : tracer_adv_mod.F90 set_global_definitions.h namelist_open_mod.o error_handling_mod.o scalars.o tracers.o param.o dimensions.o grid.o roms_mpi.o open_boundary_mod.o settings_record_mod.o numerics_settings_mod.o diagnostics.o upscale_output.o
