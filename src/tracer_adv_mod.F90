@@ -85,6 +85,10 @@ module tracer_adv_mod
   public :: SCHEME_DEFAULT, SCHEME_MPDATA, SCHEME_HSIMT
   public :: VSCHEME_U3, VSCHEME_C4, VSCHEME_SPLINE
   public :: any_split, any_hsimt, any_mpdata, fx3, fe3, fc3, rlim
+  ! TEST ONLY (iso-fade2-mono-TEST): monotone limiter of T and S with adv_isoneutral
+  public :: mono_limit, any_mono, fxl, fel, fcl, mono_c0, rmp, rmm, mono_mx, mono_mn
+  public :: mono_nlim, mono_nviol, mono_nlow, mono_vmax, mono_nneg, mono_cor, mono_anti
+  public :: mono_do_check, fc3u
 
   integer(kind=4), parameter :: SCHEME_DEFAULT = 0
   integer(kind=4), parameter :: SCHEME_MPDATA  = 1
@@ -135,6 +139,55 @@ module tracer_adv_mod
   ! Limiting factor of each cell, with a halo of 1 for the donor lookup of
   ! the faces on the tile edge (shape expected by exchange_xxx: 1-bf:n+bf).
   real(kind=8), allocatable :: rlim(:,:,:)
+
+  ! TEST ONLY (u3-fade-mono-TEST): monotone flux-corrected-transport limiter
+  ! (Zalesak 1979; WRF advect_scalar_mono), chosen at compile time below:
+  ! MONO_ACTIVE for temperature and salinity, MONO_PASSIVE for every other
+  ! tracer, both for tracers with the default horizontal scheme (u3, faded
+  ! u3, or C4 with adv_isoneutral). No namelist key. The corrector's
+  ! horizontal and explicit vertical fluxes are split into a
+  ! first-order upwind part of t(nstp) (fxl, fel, fcl) and an antidiffusive
+  ! remainder, which is scaled so that the advective update stays inside the
+  ! min/max of t(nstp) over the cell and its 6 neighbours and of the cell's
+  ! upwind value. mono_c0: content Hz(n)*t(n) at entry of step3d_t; rmp, rmm:
+  ! Zalesak R+ and R- with a halo of 1; mono_mx, mono_mn: the bounds.
+  ! Check (MONO_CHECK_EVERY > 0): on every MONO_CHECK_EVERY-th step only, a
+  ! further pass counts the limited cells, the cells left outside the bounds
+  ! after limiting, the cells whose upwind value is outside the t(nstp)
+  ! bounds, the negative cells with a non-negative lower bound, the largest
+  ! excess, and sums the content the limiter removed from the fluxes
+  ! (dt*|F_unlimited - F_limited|) and the antidiffusive content
+  ! (dt*|F_unlimited - F_upwind|); report_mono_limit prints them (one set of
+  ! small allreduces per check). Set MONO_CHECK_EVERY = 0 for none.
+  ! With a tracer's positivity limiter also on (passive_posdef_limit), the
+  ! monotone limiter replaces it on the advective fluxes (its lower bound is
+  ! the local minimum, >= 0 for a non-negative field); the positivity limiter
+  ! stays on the lateral diffusion fluxes (t3dmix).
+#ifndef MONO_ACTIVE
+# define MONO_ACTIVE 1
+#endif
+#ifndef MONO_PASSIVE
+# define MONO_PASSIVE 1
+#endif
+#ifndef MONO_CHECK_EVERY
+# define MONO_CHECK_EVERY 10
+#endif
+  logical, parameter :: mono_active_on = (MONO_ACTIVE /= 0)
+  logical, parameter :: mono_passive_on = (MONO_PASSIVE /= 0)
+  integer(kind=4), parameter :: mono_check_every = MONO_CHECK_EVERY
+  logical :: mono_do_check = .false.
+  ! fc3u: unlimited explicit vertical flux, kept for the tendency diagnostics
+  ! (allocated with diag_trc only)
+  real(kind=8), allocatable :: fc3u(:,:,:)
+  integer(kind=8), allocatable :: mono_nneg(:)
+  real(kind=8), allocatable :: mono_cor(:), mono_anti(:)
+  logical, allocatable :: mono_limit(:)
+  logical :: any_mono = .false.
+  real(kind=8), allocatable :: fxl(:,:,:), fel(:,:,:), fcl(:,:,:), mono_c0(:,:,:)
+  real(kind=8), allocatable :: rmp(:,:,:), rmm(:,:,:), mono_mx(:,:,:), mono_mn(:,:,:)
+  integer(kind=8), allocatable :: mono_nlim(:), mono_nviol(:), mono_nlow(:)
+  real(kind=8), allocatable :: mono_vmax(:)
+  integer(kind=4) :: mono_nstep = 0
 
   ! posdef_report: sums since the last report, (.., itrc, path): cells with
   ! R < 1 per third of the levels (1 top, 2 middle, 3 bottom; kband(k)), of
@@ -190,7 +243,7 @@ contains
     integer(kind=4) :: active_scheme, active_vscheme, passive_scheme, passive_vscheme
     character(len=15) :: sr_name = "init_tracer_adv"
 
-    allocate(scheme(nt), vscheme(nt), split_flux(nt), posdef_limit(nt))
+    allocate(scheme(nt), vscheme(nt), split_flux(nt), posdef_limit(nt), mono_limit(nt))
 
     call resolve_block('active', active_horizontal, active_vertical, active_scheme, active_vscheme)
     call resolve_block('passive', passive_horizontal, passive_vertical, passive_scheme, passive_vscheme)
@@ -211,9 +264,13 @@ contains
     enddo
 
     do itrc = 1, nt
-      split_flux(itrc) = (scheme(itrc) /= SCHEME_DEFAULT) .or. posdef_limit(itrc)
+      ! TEST ONLY: monotone limiter (compile-time switches above)
+      mono_limit(itrc) = scheme(itrc) == SCHEME_DEFAULT .and.&
+      &((itrc <= iTandS .and. mono_active_on) .or. (itrc > iTandS .and. mono_passive_on))
+      split_flux(itrc) = (scheme(itrc) /= SCHEME_DEFAULT) .or. posdef_limit(itrc) .or. mono_limit(itrc)
     enddo
     any_split = any(split_flux)
+    any_mono = any(mono_limit)
     any_hsimt = any(scheme == SCHEME_HSIMT)
     any_mpdata = any(scheme == SCHEME_MPDATA)
     if (mpdata_iters < 1) then
@@ -231,18 +288,45 @@ contains
     endif
 
     if (any_split) then
-      ! The split corrector skips the code paths of these switches
-      if (adv_isoneutral .or. diag_trc .or. do_upscale) then
+      ! The split corrector skips the code paths of these switches. TEST ONLY:
+      ! the monotone T/S tracers keep adv_isoneutral and diag_trc (the
+      ! diagnostics record their limited fluxes), not do_upscale.
+      if (any(split_flux .and. .not. mono_limit) .and. (adv_isoneutral .or. diag_trc .or. do_upscale)) then
         call error_log%raise_global(context=module_name//"/"//sr_name,&
         &info="TRACER_ADVECTION_SETTINGS: hsimt, mpdata and passive_posdef_limit "//&
         &"do not work with adv_isoneutral (NUMERICS_SETTINGS), diag_trc (DIAGNOSTICS_SETTINGS) "//&
         &"or do_upscale (UPSCALE_SETTINGS); use 'u3' and passive_posdef_limit = .false. or switch those off")
+      endif
+      if (any_mono .and. do_upscale) then
+        call error_log%raise_global(context=module_name//"/"//sr_name,&
+        &info="TEST ONLY: the monotone limiter does not work with do_upscale")
+      endif
+      ! The CDR_LITE tracers must move exactly like differences of DIC; a
+      ! nonlinear limiter breaks that
+      if (mono_passive_on .and. (nt_cdr_oae + nt_cdr_dor) > 0) then
+        call error_log%raise_global(context=module_name//"/"//sr_name,&
+        &info="TEST ONLY: MONO_PASSIVE does not work with CDR_LITE tracers; build with MONO_PASSIVE 0")
       endif
       allocate(fx3(1:nx+1,1:ny,nz), fe3(1:nx,1:ny+1,nz), fc3(1:nx,1:ny,0:nz))
       fx3 = 0._8; fe3 = 0._8; fc3 = 0._8
       if (any(posdef_limit)) then
         allocate(rlim(1-bf:nx+bf,1-bf:ny+bf,nz))
         rlim = 1._8                     ! halo stays 1 at the domain edges
+      endif
+      if (any_mono) then
+        allocate(fxl(1:nx+1,1:ny,nz), fel(1:nx,1:ny+1,nz), fcl(1:nx,1:ny,0:nz), mono_c0(1:nx,1:ny,nz))
+        allocate(rmp(1-bf:nx+bf,1-bf:ny+bf,nz), rmm(1-bf:nx+bf,1-bf:ny+bf,nz))
+        allocate(mono_mx(1:nx,1:ny,nz), mono_mn(1:nx,1:ny,nz))
+        fxl = 0._8; fel = 0._8; fcl = 0._8; mono_c0 = 0._8; mono_mx = 0._8; mono_mn = 0._8
+        rmp = 1._8; rmm = 1._8          ! halo stays 1 at the domain edges
+        allocate(mono_nlim(nt), mono_nviol(nt), mono_nlow(nt), mono_vmax(nt))
+        mono_nlim = 0; mono_nviol = 0; mono_nlow = 0; mono_vmax = 0._8
+        allocate(mono_nneg(nt), mono_cor(nt), mono_anti(nt))
+        mono_nneg = 0; mono_cor = 0._8; mono_anti = 0._8
+        mono_do_check = (mono_check_every == 1)
+        if (diag_trc) then
+          allocate(fc3u(1:nx,1:ny,0:nz)); fc3u = 0._8
+        endif
       endif
     endif
     if (posdef_report .and. .not. passive_posdef_limit) then
@@ -269,6 +353,14 @@ contains
       endif
       write(*,'(/1x,A)') 'Tracer advection (TRACER_ADVECTION_SETTINGS):'
       write(*,'(3x,A,A)') 'active tracers (temperature, salinity): ', describe(active_scheme, active_vscheme)
+      if (any(mono_limit(1:iTandS))) write(*,'(3x,A)') 'TEST ONLY: active tracers: monotone (FCT) '//&
+      &'limiter on the corrector advection (horizontal + explicit vertical), 3-D local bounds'
+      if (nt > iTandS) then
+        if (any(mono_limit(iTandS+1:nt))) write(*,'(3x,A)') 'TEST ONLY: passive tracers: monotone (FCT) '//&
+        &'limiter on the corrector advection; replaces the positivity limiter there if that is on'
+      endif
+      if (any_mono) write(*,'(3x,A,I0,A)') 'TEST ONLY: monotone limiter check every ',&
+      &mono_check_every, ' steps (0: none)'
       if (nt > iTandS) then
         write(*,'(3x,A,A)') 'passive tracers (dye, CDR_LITE, MARBL): ', describe(passive_scheme, passive_vscheme)
         if (passive_posdef_limit) then
@@ -508,6 +600,7 @@ contains
     integer(kind=4) :: nsteps_day, path, itrc, ierr
     character(len=17), parameter :: pname(2) = [character(len=17) :: 'advection', 'lateral diffusion']
 
+    if (any_mono) call report_mono_limit
     if (.not. allocated(lim_ncell)) return
     lim_nstep = lim_nstep + 1
     nsteps_day = max(1, nint(86400._8/dt))
@@ -544,6 +637,48 @@ contains
     lim_rmin = 1._8
 
   end subroutine report_posdef_limit
+
+!------------------------------------------------------------------------------
+  subroutine report_mono_limit
+    ! TEST ONLY: after a checked step (mono_do_check), sum the monotone-
+    ! limiter counters over the ranks, print them (master) and reset them;
+    ! then decide whether the next step is checked. Collective (every rank
+    ! calls it once per step through report_posdef_limit).
+#ifdef MPI
+    use mpi_f08, only: mpi_allreduce, mpi_integer8, mpi_double_precision,&
+    &mpi_sum, mpi_max, mpi_in_place
+#endif
+    integer(kind=4) :: itrc, ierr
+    integer(kind=8) :: ibuf(4*nt)
+    real(kind=8) :: rbuf(2*nt)
+
+    mono_nstep = mono_nstep + 1
+    if (mono_do_check) then
+      ibuf = [mono_nlim, mono_nviol, mono_nlow, mono_nneg]
+      rbuf = [mono_cor, mono_anti]
+#ifdef MPI
+      call mpi_allreduce(mpi_in_place, ibuf, 4*nt, mpi_integer8, mpi_sum, ocean_grid_comm, ierr)
+      call mpi_allreduce(mpi_in_place, rbuf, 2*nt, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
+      call mpi_allreduce(mpi_in_place, mono_vmax, nt, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
+#endif
+      if (mynode == 0) then
+        do itrc = 1, nt
+          if (.not. mono_limit(itrc)) cycle
+          write(*,'(1x,A,I0,A,A,A,I0,A,I0,A,I0,A,I0,A,ES9.2,A,ES10.3,A,ES10.3)') 'mono limiter, step ',&
+          &mono_nstep, ', ', trim(t_vname(itrc)), ': limited cells ', ibuf(itrc), ', outside bounds ',&
+          &ibuf(nt+itrc), ', upwind outside t(n) bounds ', ibuf(2*nt+itrc), ', negative ',&
+          &ibuf(3*nt+itrc), ', max excess ', mono_vmax(itrc), ', removed ', rbuf(itrc),&
+          &' of antidiffusive ', rbuf(nt+itrc)
+        enddo
+      endif
+      mono_nlim = 0; mono_nviol = 0; mono_nlow = 0; mono_nneg = 0; mono_vmax = 0._8
+      mono_cor = 0._8; mono_anti = 0._8
+    endif
+    if (mono_check_every > 0) then
+      mono_do_check = (mod(mono_nstep+1, max(mono_check_every,1)) == 0)
+    endif
+
+  end subroutine report_mono_limit
 
 !------------------------------------------------------------------------------
   subroutine exchange_posdef_ratio
