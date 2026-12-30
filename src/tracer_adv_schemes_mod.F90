@@ -86,7 +86,7 @@ module tracer_adv_schemes_mod
   &posdef_tally, LIM_ADV, SCHEME_MPDATA, SCHEME_HSIMT
   use tracer_adv_mod, only: mono_limit, fxl, fel, fcl, mono_c0, rmp, rmm, mono_mx, mono_mn,&
   &mono_nlim, mono_nviol, mono_nlow, mono_vmax, mono_nneg, mono_cor, mono_anti,&
-  &mono_nlow_riv, mono_nlow_cfl, mono_nlow_oth, mono_lmax,&
+  &mono_nlow_riv, mono_nlow_cfl, mono_nlow_oth, mono_lmax, mono_nlow_top, mono_vmis,&
   &mono_do_check, fc3u   ! TEST ONLY
   use advection, only: t_vadv_cor, t_vadv_reset_cache
 
@@ -363,6 +363,14 @@ contains
                   mono_nlow_cfl(itrc) = mono_nlow_cfl(itrc) + 1
                 else
                   mono_nlow_oth(itrc) = mono_nlow_oth(itrc) + 1
+                  if (k == nz) mono_nlow_top(itrc) = mono_nlow_top(itrc) + 1
+                endif
+                ! relative difference between the old thickness the content
+                ! carries (C0/t(n)) and the one implied by hzx and the explicit
+                ! transports (hzx + out - in): zero if continuity holds exactly
+                if (abs(t(i,j,k,nstp,itrc)) > 1.e-30_8) then
+                  mono_vmis(itrc) = max(mono_vmis(itrc),&
+                  &abs(mono_c0(i,j,k)/t(i,j,k,nstp,itrc) - (hzx+dq-dqi))/(hzx+dq-dqi))
                 endif
                 mono_lmax(itrc) = max(mono_lmax(itrc),&
                 &max(tl-tmx, tmn-tl)/max(abs(tmx), abs(tmn), tmx-tmn, 1.e-30_8))

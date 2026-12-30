@@ -89,6 +89,7 @@ module tracer_adv_mod
   public :: mono_limit, any_mono, fxl, fel, fcl, mono_c0, rmp, rmm, mono_mx, mono_mn
   public :: mono_nlim, mono_nviol, mono_nlow, mono_vmax, mono_nneg, mono_cor, mono_anti
   public :: mono_nlow_riv, mono_nlow_cfl, mono_nlow_oth, mono_lmax   ! diagnostic split of mono_nlow
+  public :: mono_nlow_top, mono_vmis
   public :: mono_do_check, fc3u
 
   integer(kind=4), parameter :: SCHEME_DEFAULT = 0
@@ -189,6 +190,8 @@ module tracer_adv_mod
   integer(kind=8), allocatable :: mono_nlim(:), mono_nviol(:), mono_nlow(:)
   integer(kind=8), allocatable :: mono_nlow_riv(:), mono_nlow_cfl(:), mono_nlow_oth(:)
   real(kind=8), allocatable :: mono_lmax(:)   ! largest relative excess of the upwind value, non-river cells
+  integer(kind=8), allocatable :: mono_nlow_top(:)   ! of 'other', cells in the top level
+  real(kind=8), allocatable :: mono_vmis(:)   ! largest relative volume mismatch, non-river flagged cells
   real(kind=8), allocatable :: mono_vmax(:)
   integer(kind=4) :: mono_nstep = 0
 
@@ -328,6 +331,7 @@ contains
         mono_nneg = 0; mono_cor = 0._8; mono_anti = 0._8
         allocate(mono_nlow_riv(nt), mono_nlow_cfl(nt), mono_nlow_oth(nt), mono_lmax(nt))
         mono_nlow_riv = 0; mono_nlow_cfl = 0; mono_nlow_oth = 0; mono_lmax = 0._8
+        allocate(mono_nlow_top(nt), mono_vmis(nt)); mono_nlow_top = 0; mono_vmis = 0._8
         mono_do_check = (mono_check_every == 1)
         if (diag_trc) then
           allocate(fc3u(1:nx,1:ny,0:nz)); fc3u = 0._8
@@ -654,16 +658,17 @@ contains
     &mpi_sum, mpi_max, mpi_in_place
 #endif
     integer(kind=4) :: itrc, ierr
-    integer(kind=8) :: ibuf(4*nt), jbuf(3*nt)
+    integer(kind=8) :: ibuf(4*nt), jbuf(4*nt)
     real(kind=8) :: rbuf(2*nt)
 
     mono_nstep = mono_nstep + 1
     if (mono_do_check) then
       ibuf = [mono_nlim, mono_nviol, mono_nlow, mono_nneg]
       rbuf = [mono_cor, mono_anti]
-      jbuf = [mono_nlow_riv, mono_nlow_cfl, mono_nlow_oth]
+      jbuf = [mono_nlow_riv, mono_nlow_cfl, mono_nlow_oth, mono_nlow_top]
 #ifdef MPI
-      call mpi_allreduce(mpi_in_place, jbuf, 3*nt, mpi_integer8, mpi_sum, ocean_grid_comm, ierr)
+      call mpi_allreduce(mpi_in_place, jbuf, 4*nt, mpi_integer8, mpi_sum, ocean_grid_comm, ierr)
+      call mpi_allreduce(mpi_in_place, mono_vmis, nt, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
       call mpi_allreduce(mpi_in_place, mono_lmax, nt, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
       call mpi_allreduce(mpi_in_place, ibuf, 4*nt, mpi_integer8, mpi_sum, ocean_grid_comm, ierr)
       call mpi_allreduce(mpi_in_place, rbuf, 2*nt, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
@@ -677,14 +682,16 @@ contains
           &ibuf(nt+itrc), ', upwind outside t(n) bounds ', ibuf(2*nt+itrc), ', negative ',&
           &ibuf(3*nt+itrc), ', max excess ', mono_vmax(itrc), ', removed ', rbuf(itrc),&
           &' of antidiffusive ', rbuf(nt+itrc)
-          write(*,'(1x,A,I0,A,A,A,I0,A,I0,A,I0,A,ES10.3)') 'mono upwind split, step ',&
+          write(*,'(1x,A,I0,A,A,A,I0,A,I0,A,I0,A,I0,A,ES10.3,A,ES10.3)') 'mono upwind split, step ',&
           &mono_nstep, ', ', trim(t_vname(itrc)), ': river-adjacent ', jbuf(itrc), ', outflow Courant > 1 ',&
-          &jbuf(nt+itrc), ', other ', jbuf(2*nt+itrc), ', max relative excess (not river) ', mono_lmax(itrc)
+          &jbuf(nt+itrc), ', other ', jbuf(2*nt+itrc), ' (top level ', jbuf(3*nt+itrc),&
+          &'), max relative excess (not river) ', mono_lmax(itrc), ', max volume mismatch ', mono_vmis(itrc)
         enddo
       endif
       mono_nlim = 0; mono_nviol = 0; mono_nlow = 0; mono_nneg = 0; mono_vmax = 0._8
       mono_cor = 0._8; mono_anti = 0._8
       mono_nlow_riv = 0; mono_nlow_cfl = 0; mono_nlow_oth = 0; mono_lmax = 0._8
+      mono_nlow_top = 0; mono_vmis = 0._8
     endif
     if (mono_check_every > 0) then
       mono_do_check = (mod(mono_nstep+1, max(mono_check_every,1)) == 0)
