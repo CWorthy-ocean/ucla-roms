@@ -182,8 +182,11 @@ module tracer_adv_mod
   ! lower bound 0) in the same sweep, so it stays >= 0 as in 0.18.0;
   ! without the positivity limiter they are plain (faded) u3. 0: limit
   ! every cell.
+! TEST ONLY: default 0 on this branch: every cell limited, the form that is
+! bit-identical to the first limiter (a959cc9f) and was verified in one-year
+! 16 km runs; 1 limits only where the fade acts.
 #ifndef MONO_WHERE_FADED
-# define MONO_WHERE_FADED 1
+# define MONO_WHERE_FADED 0
 #endif
   logical, parameter :: mono_where_faded = (MONO_WHERE_FADED /= 0)
   ! Slab form (u3 path, without adv_isoneutral): mono_slab(itrc) is static;
