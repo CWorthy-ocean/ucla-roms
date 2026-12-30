@@ -489,6 +489,8 @@ contains
     ! adv_isoneutral only:
     real(kind=8) dRz,dRx_max, dpth, r0g, cfs,cfb
     real(kind=8) dRzf, sidx   ! TEST ONLY (fade)
+    real(kind=8) fd, tp, hsl, hbl
+#  define FADE_MIN 0.25_8
     integer(kind=4) kw, i0, j0, ic
     real(kind=8), parameter :: epsil=1.D-33
     !  Alphamax = 4 leads to mixing that is worse than
@@ -906,7 +908,19 @@ if (adv_isoneutral) then
         enddo
         dRzf=dRzf/(2*(min(k,nz-1)-max(k-1,1)+1))
         sidx=dm_u(i,j)*abs(dRdx(i,j,k))/max(dRzf,epsil)
-        diff3u(i,j,k)=diff3u(i,j,k)*min(1._8, ALPHA_MAX/max(sidx,epsil))
+        fd=max(FADE_MIN, min(1._8, ALPHA_MAX/max(sidx,epsil)))
+        ! fade2: no fading in the surface and bottom boundary layers (the
+        ! taper of the rotation, at the face), and never below FADE_MIN
+        hsl=50._8
+        hbl=50._8
+        if (lmd_kpp)  hsl=max(50._8, 0.5_8*(hbls(i-1,j)+hbls(i,j)))
+        if (lmd_bkpp) hbl=max(50._8, 0.5_8*(hbbl(i-1,j)+hbbl(i,j)))
+        cfs=min(1._8, 0.5_8*(z_w(i-1,j,nz)+z_w(i,j,nz)&
+        &-z_r(i-1,j,k)-z_r(i,j,k))/hsl)
+        cfb=min(1._8, 0.5_8*(z_r(i-1,j,k)+z_r(i,j,k)&
+        &-z_w(i-1,j,0)-z_w(i,j,0))/hbl)
+        tp=cfs*(2._8-cfs)*cfb*(2._8-cfb)
+        diff3u(i,j,k)=diff3u(i,j,k)*(1._8-tp*(1._8-fd))
       enddo
     enddo
     do j=jstr,jendR
@@ -928,7 +942,19 @@ if (adv_isoneutral) then
         enddo
         dRzf=dRzf/(2*(min(k,nz-1)-max(k-1,1)+1))
         sidx=dn_v(i,j)*abs(dRde(i,j,k))/max(dRzf,epsil)
-        diff3v(i,j,k)=diff3v(i,j,k)*min(1._8, ALPHA_MAX/max(sidx,epsil))
+        fd=max(FADE_MIN, min(1._8, ALPHA_MAX/max(sidx,epsil)))
+        ! fade2: no fading in the surface and bottom boundary layers (the
+        ! taper of the rotation, at the face), and never below FADE_MIN
+        hsl=50._8
+        hbl=50._8
+        if (lmd_kpp)  hsl=max(50._8, 0.5_8*(hbls(i,j-1)+hbls(i,j)))
+        if (lmd_bkpp) hbl=max(50._8, 0.5_8*(hbbl(i,j-1)+hbbl(i,j)))
+        cfs=min(1._8, 0.5_8*(z_w(i,j-1,nz)+z_w(i,j,nz)&
+        &-z_r(i,j-1,k)-z_r(i,j,k))/hsl)
+        cfb=min(1._8, 0.5_8*(z_r(i,j-1,k)+z_r(i,j,k)&
+        &-z_w(i,j-1,0)-z_w(i,j,0))/hbl)
+        tp=cfs*(2._8-cfs)*cfb*(2._8-cfb)
+        diff3v(i,j,k)=diff3v(i,j,k)*(1._8-tp*(1._8-fd))
       enddo
     enddo
   enddo
