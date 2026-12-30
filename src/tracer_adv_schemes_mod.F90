@@ -84,6 +84,9 @@ module tracer_adv_schemes_mod
   use tracer_adv_mod, only: any_hsimt, any_mpdata, mpdata_iters, mpdata_plain, scheme,&
   &posdef_limit, fx3, fe3, fc3, rlim, posdef_ratio, exchange_posdef_ratio,&
   &posdef_tally, LIM_ADV, SCHEME_MPDATA, SCHEME_HSIMT
+  use tracer_adv_mod, only: mono_limit, fxl, fel, fcl, mono_c0, rmp, rmm, mono_mx, mono_mn,&
+  &mono_nlim, mono_nviol, mono_nlow, mono_vmax, mono_nneg, mono_cor, mono_anti,&
+  &mono_do_check, fc3u   ! TEST ONLY
   use advection, only: t_vadv_cor, t_vadv_reset_cache
 
   implicit none
@@ -91,6 +94,7 @@ module tracer_adv_schemes_mod
 
   public :: init_tracer_adv_schemes, prepare_schemes_step
   public :: hsimt_hflux, upstream_hflux, apply_split_corrector
+  public :: mono_save_content   ! TEST ONLY
 
   real(kind=8), parameter :: eps1 = 1.d-12         ! HSIMT (Rutgers eps1)
   real(kind=8), parameter :: cc1 = 0.25d0          ! HSIMT limiter coefficients
@@ -159,13 +163,21 @@ contains
       enddo
     endif
 
+    ! TEST ONLY: monotone limiter; leaves the limited fluxes in fx3, fe3,
+    ! fc3, applied by the plain branch below. For a tracer with both limiters
+    ! it replaces the positivity limiter on these fluxes (see tracer_adv_mod).
+    if (mono_limit(itrc)) then
+      if (allocated(fc3u)) fc3u = fc3     ! unlimited vertical flux (diag_trc)
+      call mono_limit_fluxes(itrc)
+    endif
+
     ! Flux divergences. A limited face flux is the flux times the R of its
     ! donor cell (the flux sign decides the donor), with R from posdef_ratio
     ! and its halo exchanged; top and bottom faces are zero and not limited.
     ! The diagnostic posdef_report only reads R; it returns at once when off.
     ! (merge with plain operands keeps the loops vectorizable; the products
     ! are those of scaling each flux first.)
-    if (posdef_limit(itrc)) then
+    if (posdef_limit(itrc) .and. .not. mono_limit(itrc)) then
       call posdef_ratio(t(:,:,:,nnew,itrc))
       call posdef_tally(itrc, LIM_ADV)
       call exchange_posdef_ratio
@@ -212,6 +224,225 @@ contains
     endif
 
   end subroutine apply_split_corrector
+
+!------------------------------------------------------------------------------
+  subroutine mono_save_content(itrc)
+    ! TEST ONLY: keep the content Hz(n)*t(n) that t(nnew) holds at entry of
+    ! step3d_t (pre_step3d), before the isoneutral diffusion and the sources
+    ! are added, for the upwind update of the monotone limiter.
+    integer(kind=4), intent(in) :: itrc
+    integer(kind=4) :: i, j, k
+    do k = 1, nz
+      do j = 1, ny
+        do i = 1, nx
+          mono_c0(i,j,k) = t(i,j,k,nnew,itrc)
+        enddo
+      enddo
+    enddo
+  end subroutine mono_save_content
+
+!------------------------------------------------------------------------------
+  subroutine mono_limit_fluxes(itrc)
+    ! TEST ONLY. Monotone flux-corrected transport (Zalesak 1979, as WRF
+    ! advect_scalar_mono) of the corrector advective fluxes in fx3, fe3, fc3
+    ! (C4 horizontal of t(nrhs), explicit vertical with We). Low order:
+    ! first-order upwind of t(nstp) with the same transports; its update is
+    !   tL = (C0 - dt*pm*pn*div(F_L))/Hz_x,  Hz_x = Hz + dt*pm*pn*(Wi(k)-Wi(k-1)),
+    ! C0 = Hz(n)*t(n) (mono_c0), Hz_x the thickness left by the explicit
+    ! transport (the implicit Wi part is solved later, upwind, in step3d_t).
+    ! Bounds: min/max of t(nstp) over the cell, its 4 horizontal and 2 vertical
+    ! wet neighbours, and tL itself. The antidiffusive fluxes A = F - F_L are
+    ! scaled by min(R+ of the receiving cell, R- of the donor cell), R from the
+    ! bound room Q and the summed in/out antidiffusive content P. Faces on land
+    ! (umask/vmask 0, including the river faces) and the top and bottom faces
+    ! keep their flux (A = 0). Ghost cells outside the domain have R = 1.
+    ! Exactly conservative: each face carries one flux. Leaves the limited
+    ! fluxes in fx3, fe3, fc3; nothing here changes t.
+    integer(kind=4), intent(in) :: itrc
+    integer(kind=4) :: i, j, k
+    real(kind=8) :: cff, hzx, tl, tmx, tmn, pin, pout, c, tf, tol
+    real(kind=8), parameter :: margin = 1._8 - 1.e-12_8   ! rounding headroom on R
+
+    ! Low-order fluxes; fx3, fe3, fc3 become the antidiffusive fluxes
+    do k = 1, nz
+      do j = 1, ny
+        do i = 1, nx+1
+          if (umask(i,j) /= 0._8) then
+            fxl(i,j,k) = max(FlxU(i,j,k),0._8)*t(i-1,j,k,nstp,itrc)&
+            &+ min(FlxU(i,j,k),0._8)*t(i,j,k,nstp,itrc)
+          else
+            fxl(i,j,k) = fx3(i,j,k)
+          endif
+          fx3(i,j,k) = fx3(i,j,k) - fxl(i,j,k)
+        enddo
+      enddo
+      do j = 1, ny+1
+        do i = 1, nx
+          if (vmask(i,j) /= 0._8) then
+            fel(i,j,k) = max(FlxV(i,j,k),0._8)*t(i,j-1,k,nstp,itrc)&
+            &+ min(FlxV(i,j,k),0._8)*t(i,j,k,nstp,itrc)
+          else
+            fel(i,j,k) = fe3(i,j,k)
+          endif
+          fe3(i,j,k) = fe3(i,j,k) - fel(i,j,k)
+        enddo
+      enddo
+    enddo
+    do k = 0, nz
+      do j = 1, ny
+        do i = 1, nx
+          if (k == 0 .or. k == nz) then
+            fcl(i,j,k) = fc3(i,j,k)
+          else
+            fcl(i,j,k) = max(We(i,j,k),0._8)*t(i,j,k,nstp,itrc)&
+            &+ min(We(i,j,k),0._8)*t(i,j,k+1,nstp,itrc)
+          endif
+          fc3(i,j,k) = fc3(i,j,k) - fcl(i,j,k)
+        enddo
+      enddo
+    enddo
+
+    ! Bounds and the ratios R+ (rmp), R- (rmm)
+    do k = 1, nz
+      do j = 1, ny
+        do i = 1, nx
+          if (rmask(i,j) == 0._8) then
+            rmp(i,j,k) = 1._8; rmm(i,j,k) = 1._8
+            mono_mx(i,j,k) = 0._8; mono_mn(i,j,k) = 0._8
+            cycle
+          endif
+          cff = dt*pm(i,j)*pn(i,j)
+          hzx = Hz(i,j,k) + cff*(Wi(i,j,k)-Wi(i,j,k-1))
+          tl = (mono_c0(i,j,k) - cff*(fxl(i+1,j,k)-fxl(i,j,k)+fel(i,j+1,k)-fel(i,j,k)&
+          &+fcl(i,j,k)-fcl(i,j,k-1)))/hzx
+          tmx = t(i,j,k,nstp,itrc); tmn = tmx
+          if (rmask(i-1,j) /= 0._8) then
+            tmx = max(tmx, t(i-1,j,k,nstp,itrc)); tmn = min(tmn, t(i-1,j,k,nstp,itrc))
+          endif
+          if (rmask(i+1,j) /= 0._8) then
+            tmx = max(tmx, t(i+1,j,k,nstp,itrc)); tmn = min(tmn, t(i+1,j,k,nstp,itrc))
+          endif
+          if (rmask(i,j-1) /= 0._8) then
+            tmx = max(tmx, t(i,j-1,k,nstp,itrc)); tmn = min(tmn, t(i,j-1,k,nstp,itrc))
+          endif
+          if (rmask(i,j+1) /= 0._8) then
+            tmx = max(tmx, t(i,j+1,k,nstp,itrc)); tmn = min(tmn, t(i,j+1,k,nstp,itrc))
+          endif
+          if (k > 1) then
+            tmx = max(tmx, t(i,j,k-1,nstp,itrc)); tmn = min(tmn, t(i,j,k-1,nstp,itrc))
+          endif
+          if (k < nz) then
+            tmx = max(tmx, t(i,j,k+1,nstp,itrc)); tmn = min(tmn, t(i,j,k+1,nstp,itrc))
+          endif
+          tol = 1.e-12_8*max(abs(tmx), abs(tmn), 1._8)
+          if (mono_do_check) then
+            if (tl > tmx+tol .or. tl < tmn-tol) mono_nlow(itrc) = mono_nlow(itrc) + 1
+          endif
+          tmx = max(tmx, tl); tmn = min(tmn, tl)
+          mono_mx(i,j,k) = tmx; mono_mn(i,j,k) = tmn
+          pin = cff*( max(fx3(i,j,k),0._8) - min(fx3(i+1,j,k),0._8)&
+          &+ max(fe3(i,j,k),0._8) - min(fe3(i,j+1,k),0._8)&
+          &+ max(fc3(i,j,k-1),0._8) - min(fc3(i,j,k),0._8) )
+          pout = cff*( max(fx3(i+1,j,k),0._8) - min(fx3(i,j,k),0._8)&
+          &+ max(fe3(i,j+1,k),0._8) - min(fe3(i,j,k),0._8)&
+          &+ max(fc3(i,j,k),0._8) - min(fc3(i,j,k-1),0._8) )
+          rmp(i,j,k) = 1._8; rmm(i,j,k) = 1._8
+          if (pin > (tmx-tl)*hzx) rmp(i,j,k) = max(0._8, (tmx-tl)*hzx/pin*margin)
+          if (pout > (tl-tmn)*hzx) rmm(i,j,k) = max(0._8, (tl-tmn)*hzx/pout*margin)
+          if (mono_do_check) then
+            if (min(rmp(i,j,k), rmm(i,j,k)) < 1._8) mono_nlim(itrc) = mono_nlim(itrc) + 1
+          endif
+        enddo
+      enddo
+    enddo
+    call exchange_xxx(rmp, rmm, exch_bf=1, do_corn=.false.)
+    if (WESTERN_EDGE) then
+      rmp(0,:,:) = 1._8; rmm(0,:,:) = 1._8
+    endif
+    if (EASTERN_EDGE) then
+      rmp(nx+1,:,:) = 1._8; rmm(nx+1,:,:) = 1._8
+    endif
+    if (SOUTHERN_EDGE) then
+      rmp(:,0,:) = 1._8; rmm(:,0,:) = 1._8
+    endif
+    if (NORTHERN_EDGE) then
+      rmp(:,ny+1,:) = 1._8; rmm(:,ny+1,:) = 1._8
+    endif
+
+    ! Limited fluxes F_L + C*A; C = min(R+ receiver, R- donor), the sign of A
+    ! deciding which cell receives
+    do k = 1, nz
+      do j = 1, ny
+        do i = 1, nx+1
+          if (fx3(i,j,k) > 0._8) then
+            c = min(rmp(i,j,k), rmm(i-1,j,k))
+          else
+            c = min(rmp(i-1,j,k), rmm(i,j,k))
+          endif
+          if (mono_do_check .and. (i <= nx .or. EASTERN_EDGE)) then   ! each face once
+            mono_cor(itrc) = mono_cor(itrc) + dt*abs((1._8-c)*fx3(i,j,k))
+            mono_anti(itrc) = mono_anti(itrc) + dt*abs(fx3(i,j,k))
+          endif
+          fx3(i,j,k) = fxl(i,j,k) + c*fx3(i,j,k)
+        enddo
+      enddo
+      do j = 1, ny+1
+        do i = 1, nx
+          if (fe3(i,j,k) > 0._8) then
+            c = min(rmp(i,j,k), rmm(i,j-1,k))
+          else
+            c = min(rmp(i,j-1,k), rmm(i,j,k))
+          endif
+          if (mono_do_check .and. (j <= ny .or. NORTHERN_EDGE)) then
+            mono_cor(itrc) = mono_cor(itrc) + dt*abs((1._8-c)*fe3(i,j,k))
+            mono_anti(itrc) = mono_anti(itrc) + dt*abs(fe3(i,j,k))
+          endif
+          fe3(i,j,k) = fel(i,j,k) + c*fe3(i,j,k)
+        enddo
+      enddo
+    enddo
+    do k = 0, nz
+      do j = 1, ny
+        do i = 1, nx
+          if (k == 0 .or. k == nz) then
+            c = 1._8                    ! A = 0 there
+          elseif (fc3(i,j,k) > 0._8) then
+            c = min(rmp(i,j,k+1), rmm(i,j,k))
+          else
+            c = min(rmp(i,j,k), rmm(i,j,k+1))
+          endif
+          if (mono_do_check) then
+            mono_cor(itrc) = mono_cor(itrc) + dt*abs((1._8-c)*fc3(i,j,k))
+            mono_anti(itrc) = mono_anti(itrc) + dt*abs(fc3(i,j,k))
+          endif
+          fc3(i,j,k) = fcl(i,j,k) + c*fc3(i,j,k)
+        enddo
+      enddo
+    enddo
+
+    ! Check (TEST ONLY, checked steps only): the advective update with the
+    ! limited fluxes must stay inside the bounds
+    if (.not. mono_do_check) return
+    do k = 1, nz
+      do j = 1, ny
+        do i = 1, nx
+          if (rmask(i,j) == 0._8) cycle
+          cff = dt*pm(i,j)*pn(i,j)
+          hzx = Hz(i,j,k) + cff*(Wi(i,j,k)-Wi(i,j,k-1))
+          tf = (mono_c0(i,j,k) - cff*(fx3(i+1,j,k)-fx3(i,j,k)+fe3(i,j+1,k)-fe3(i,j,k)&
+          &+fc3(i,j,k)-fc3(i,j,k-1)))/hzx
+          tol = 1.e-12_8*max(abs(mono_mx(i,j,k)), abs(mono_mn(i,j,k)), 1._8)
+          c = max(tf-mono_mx(i,j,k), mono_mn(i,j,k)-tf)
+          if (c > tol) then
+            mono_nviol(itrc) = mono_nviol(itrc) + 1
+            mono_vmax(itrc) = max(mono_vmax(itrc), c)
+          endif
+          if (tf < 0._8 .and. mono_mn(i,j,k) >= 0._8) mono_nneg(itrc) = mono_nneg(itrc) + 1
+        enddo
+      enddo
+    enddo
+
+  end subroutine mono_limit_fluxes
 
 !------------------------------------------------------------------------------
   subroutine init_tracer_adv_schemes

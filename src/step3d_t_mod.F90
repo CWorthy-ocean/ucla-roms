@@ -7,6 +7,9 @@ module step3d_t_mod
   private
 
   public :: step3d_t
+  ! TEST ONLY: limited explicit vertical flux of each split diagnostic tracer
+  ! (diag_trc), allocated on first use
+  real(kind=8), allocatable :: mono_fcd(:,:,:,:)
 contains
 ! The corrector's horizontal tracer advection is third-order upstream
 ! (UPSTREAM_TS in compute_horiz_tracer_fluxes.h), or, with adv_isoneutral
@@ -214,8 +217,10 @@ contains
   use advection, only: t_vadv_pre, t_vadv_cor, t_vadv_reset_cache
   use tracer_adv_mod, only: split_flux, fx3, fe3, scheme, SCHEME_DEFAULT, SCHEME_HSIMT,&
   &any_hsimt, any_mpdata, any_split
+  use tracer_adv_mod, only: fc3, fc3u, mono_limit   ! TEST ONLY
   use tracer_adv_schemes_mod, only: prepare_schemes_step, hsimt_hflux, upstream_hflux,&
   &apply_split_corrector
+  use tracer_adv_schemes_mod, only: mono_save_content   ! TEST ONLY
 #ifdef MARBL
   use marbl_driver, only: marbldrv_column_physics, iALK, iDIC,&
   &is_marbl_step, marbldrv_impose_constant_fe
@@ -311,6 +316,8 @@ contains
   if (any_hsimt .or. any_mpdata) call prepare_schemes_step   ! explicit-transport Hz, Courant numbers
 
   do itrc=1,nt
+
+    if (mono_limit(itrc)) call mono_save_content(itrc)   ! TEST ONLY: Hz(n)*t(n)
 
     if (adv_isoneutral) then
     k2=1
@@ -871,6 +878,60 @@ contains
 ! this loop, and with it the arithmetic of the default tracers, compiles
 ! exactly as without split tracers.
   if (split_flux(itrc)) call apply_split_corrector(itrc, istr, iend, jstr, jend, FC)
+  ! TEST ONLY: tendency diagnostics of a split (monotone-limited) tracer,
+  ! recorded here because fx3, fe3, fc3 are overwritten by the next split
+  ! tracer before the row loop below. advx, advy keep the unlimited flux the
+  ! horizontal advection recorded (C4: diag_t_adv_hc4 with u3, FX with
+  ! adv_isoneutral); the limiter's change of the horizontal flux goes to
+  ! mixx, mixy (u3: mix = faded upwind part + limiter change = limited - C4;
+  ! adv_isoneutral: mix = -diffusion flux + limiter change). advz is the
+  ! unlimited explicit vertical flux (fc3u), the limiter's change of it ends
+  ! up in mixz (mixz = total vertical - advz in the row loop); the limited
+  ! vertical flux (fc3) is kept in mono_fcd for the row loop's bookkeeping.
+  if (split_flux(itrc) .and. diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
+    if (.not. allocated(mono_fcd)) then
+      allocate(mono_fcd(1:nx,1:ny,0:nz,size(Tdiag,5))); mono_fcd = 0._8
+    endif
+    do k=0,nz
+      do j=1,ny
+        do i=1,nx
+          mono_fcd(i,j,k,td(itrc)) = fc3(i,j,k)
+        enddo
+      enddo
+    enddo
+    do k=1,nz
+      do j=1,ny
+        do i=1,nx
+          Tdiag(i,j,k,tadvz,td(itrc)) = fc3u(i,j,k)
+        enddo
+      enddo
+      if (adv_isoneutral) then
+        do j=1,ny
+          do i=1,nx+1
+            Tdiag(i,j,k,tmixx,td(itrc)) = Tdiag(i,j,k,tmixx,td(itrc))&
+            &+ fx3(i,j,k) - Tdiag(i,j,k,tadvx,td(itrc))
+          enddo
+        enddo
+        do j=1,ny+1
+          do i=1,nx
+            Tdiag(i,j,k,tmixy,td(itrc)) = Tdiag(i,j,k,tmixy,td(itrc))&
+            &+ fe3(i,j,k) - Tdiag(i,j,k,tadvy,td(itrc))
+          enddo
+        enddo
+      else
+        do j=1,ny
+          do i=1,nx+1
+            Tdiag(i,j,k,tmixx,td(itrc)) = fx3(i,j,k) - Tdiag(i,j,k,tadvx,td(itrc))
+          enddo
+        enddo
+        do j=1,ny+1
+          do i=1,nx
+            Tdiag(i,j,k,tmixy,td(itrc)) = fe3(i,j,k) - Tdiag(i,j,k,tadvy,td(itrc))
+          enddo
+        enddo
+      endif
+    enddo
+  endif
 
 enddo     !<-- itrc (horizontal advection and sources)
 
@@ -888,12 +949,23 @@ enddo     !<-- itrc (horizontal advection and sources)
     endif
 
     if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
+      if (split_flux(itrc)) then
+        ! TEST ONLY: split tracer, its limited explicit vertical flux (in
+        ! mono_fcd) applied already: the content before it, as for the others
+        do k=1,nz
+          do i=1,nx
+            VFlxD(i,k) = t(i,j,k,nnew,itrc) +dt*pm(i,j)*pn(i,j)&
+            &*(mono_fcd(i,j,k,td(itrc))-mono_fcd(i,j,k-1,td(itrc)))
+          enddo
+        enddo
+      else
       do k=1,nz
         do i=1,nx
           Tdiag(i,j,k,tadvz,td(itrc)) = FC(i,k)
           VFlxD(i,k) = t(i,j,k,nnew,itrc)
         enddo
       enddo
+      endif
     endif
 
 
