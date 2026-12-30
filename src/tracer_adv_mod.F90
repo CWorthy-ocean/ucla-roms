@@ -166,8 +166,11 @@ module tracer_adv_mod
 #ifndef MONO_ACTIVE
 # define MONO_ACTIVE 1
 #endif
+! TEST ONLY (u3-fade-mono-ts-TEST): MONO_PASSIVE defaults to 0, so the
+! passive tracers keep the 0.18.0 path (with the fade): unsplit, or the
+! positivity limiter with passive_posdef_limit.
 #ifndef MONO_PASSIVE
-# define MONO_PASSIVE 1
+# define MONO_PASSIVE 0
 #endif
 #ifndef MONO_CHECK_EVERY
 # define MONO_CHECK_EVERY 10
