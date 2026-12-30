@@ -89,6 +89,7 @@ module tracer_adv_mod
   public :: mono_limit, any_mono, fxl, fel, fcl, mono_c0, rmp, rmm, mono_mx, mono_mn
   public :: mono_nlim, mono_nviol, mono_nlow, mono_vmax, mono_nneg, mono_cor, mono_anti
   public :: mono_do_check, fc3u
+  public :: mono_slab, slab_now, any_slab, mono_where_faded   ! TEST ONLY (slab form)
 
   integer(kind=4), parameter :: SCHEME_DEFAULT = 0
   integer(kind=4), parameter :: SCHEME_MPDATA  = 1
@@ -172,6 +173,19 @@ module tracer_adv_mod
 #ifndef MONO_CHECK_EVERY
 # define MONO_CHECK_EVERY 10
 #endif
+  ! MONO_WHERE_FADED 1: on the u3 path, limit only cells with a faded face
+  ! (u3fade_u/v < 1 on any of their 4 faces); R = 1 elsewhere, levels and
+  ! whole tiles without such cells skip the ratio sweep (see
+  ! tracer_adv_schemes_mod, slab form). 0: limit every cell.
+#ifndef MONO_WHERE_FADED
+# define MONO_WHERE_FADED 1
+#endif
+  logical, parameter :: mono_where_faded = (MONO_WHERE_FADED /= 0)
+  ! Slab form (u3 path, without adv_isoneutral): mono_slab(itrc) is static;
+  ! slab_now(itrc) is set each step (false: the tracer takes the native
+  ! single-sweep path this step)
+  logical, allocatable :: mono_slab(:), slab_now(:)
+  logical :: any_slab = .false.
   logical, parameter :: mono_active_on = (MONO_ACTIVE /= 0)
   logical, parameter :: mono_passive_on = (MONO_PASSIVE /= 0)
   integer(kind=4), parameter :: mono_check_every = MONO_CHECK_EVERY
@@ -244,6 +258,7 @@ contains
     character(len=15) :: sr_name = "init_tracer_adv"
 
     allocate(scheme(nt), vscheme(nt), split_flux(nt), posdef_limit(nt), mono_limit(nt))
+    allocate(mono_slab(nt), slab_now(nt))
 
     call resolve_block('active', active_horizontal, active_vertical, active_scheme, active_vscheme)
     call resolve_block('passive', passive_horizontal, passive_vertical, passive_scheme, passive_vscheme)
@@ -267,10 +282,17 @@ contains
       ! TEST ONLY: monotone limiter (compile-time switches above)
       mono_limit(itrc) = scheme(itrc) == SCHEME_DEFAULT .and.&
       &((itrc <= iTandS .and. mono_active_on) .or. (itrc > iTandS .and. mono_passive_on))
-      split_flux(itrc) = (scheme(itrc) /= SCHEME_DEFAULT) .or. posdef_limit(itrc) .or. mono_limit(itrc)
+      ! Slab form on the u3 path; the split corrector of 54bb9a56 with
+      ! adv_isoneutral. A slab tracer with posdef_limit: the monotone limiter
+      ! replaces it on the advective fluxes, so it is not split.
+      mono_slab(itrc) = mono_limit(itrc) .and. .not. adv_isoneutral
+      split_flux(itrc) = (scheme(itrc) /= SCHEME_DEFAULT) .or.&
+      &(posdef_limit(itrc) .and. .not. mono_slab(itrc)) .or. (mono_limit(itrc) .and. adv_isoneutral)
     enddo
     any_split = any(split_flux)
     any_mono = any(mono_limit)
+    any_slab = any(mono_slab)
+    slab_now = .false.
     any_hsimt = any(scheme == SCHEME_HSIMT)
     any_mpdata = any(scheme == SCHEME_MPDATA)
     if (mpdata_iters < 1) then
@@ -287,7 +309,7 @@ contains
       &"are signed anomalies; use 'u3' or 'hsimt' without the limiter, or run without CDR_LITE tracers")
     endif
 
-    if (any_split) then
+    if (any_split .or. any_mono) then
       ! The split corrector skips the code paths of these switches. TEST ONLY:
       ! the monotone T/S tracers keep adv_isoneutral and diag_trc (the
       ! diagnostics record their limited fluxes), not do_upscale.
@@ -307,27 +329,36 @@ contains
         call error_log%raise_global(context=module_name//"/"//sr_name,&
         &info="TEST ONLY: MONO_PASSIVE does not work with CDR_LITE tracers; build with MONO_PASSIVE 0")
       endif
-      allocate(fx3(1:nx+1,1:ny,nz), fe3(1:nx,1:ny+1,nz), fc3(1:nx,1:ny,0:nz))
-      fx3 = 0._8; fe3 = 0._8; fc3 = 0._8
-      if (any(posdef_limit)) then
-        allocate(rlim(1-bf:nx+bf,1-bf:ny+bf,nz))
-        rlim = 1._8                     ! halo stays 1 at the domain edges
-      endif
-      if (any_mono) then
+    endif
+    ! fx3, fe3: split tracers and the positivity limiter of t3dmix; fc3 also
+    ! holds the vertical fluxes of the slab form (its only 3-D flux array)
+    if (any_split .or. any(posdef_limit)) then
+      allocate(fx3(1:nx+1,1:ny,nz), fe3(1:nx,1:ny+1,nz))
+      fx3 = 0._8; fe3 = 0._8
+    endif
+    if (any_split .or. any(posdef_limit) .or. any_slab) then
+      allocate(fc3(1:nx,1:ny,0:nz)); fc3 = 0._8
+    endif
+    if (any(posdef_limit)) then
+      allocate(rlim(1-bf:nx+bf,1-bf:ny+bf,nz))
+      rlim = 1._8                     ! halo stays 1 at the domain edges
+    endif
+    if (any_mono) then
+      allocate(rmp(1-bf:nx+bf,1-bf:ny+bf,nz), rmm(1-bf:nx+bf,1-bf:ny+bf,nz))
+      rmp = 1._8; rmm = 1._8          ! halo stays 1 at the domain edges
+      if (any(mono_limit .and. split_flux)) then   ! split form (adv_isoneutral) only
         allocate(fxl(1:nx+1,1:ny,nz), fel(1:nx,1:ny+1,nz), fcl(1:nx,1:ny,0:nz), mono_c0(1:nx,1:ny,nz))
-        allocate(rmp(1-bf:nx+bf,1-bf:ny+bf,nz), rmm(1-bf:nx+bf,1-bf:ny+bf,nz))
         allocate(mono_mx(1:nx,1:ny,nz), mono_mn(1:nx,1:ny,nz))
         fxl = 0._8; fel = 0._8; fcl = 0._8; mono_c0 = 0._8; mono_mx = 0._8; mono_mn = 0._8
-        rmp = 1._8; rmm = 1._8          ! halo stays 1 at the domain edges
-        allocate(mono_nlim(nt), mono_nviol(nt), mono_nlow(nt), mono_vmax(nt))
-        mono_nlim = 0; mono_nviol = 0; mono_nlow = 0; mono_vmax = 0._8
-        allocate(mono_nneg(nt), mono_cor(nt), mono_anti(nt))
-        mono_nneg = 0; mono_cor = 0._8; mono_anti = 0._8
-        mono_do_check = (mono_check_every == 1)
         if (diag_trc) then
           allocate(fc3u(1:nx,1:ny,0:nz)); fc3u = 0._8
         endif
       endif
+      allocate(mono_nlim(nt), mono_nviol(nt), mono_nlow(nt), mono_vmax(nt))
+      mono_nlim = 0; mono_nviol = 0; mono_nlow = 0; mono_vmax = 0._8
+      allocate(mono_nneg(nt), mono_cor(nt), mono_anti(nt))
+      mono_nneg = 0; mono_cor = 0._8; mono_anti = 0._8
+      mono_do_check = (mono_check_every == 1)
     endif
     if (posdef_report .and. .not. passive_posdef_limit) then
       call error_log%raise_global(context=module_name//"/"//sr_name,&

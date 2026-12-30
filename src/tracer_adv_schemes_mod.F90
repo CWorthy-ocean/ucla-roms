@@ -88,6 +88,8 @@ module tracer_adv_schemes_mod
   &mono_nlim, mono_nviol, mono_nlow, mono_vmax, mono_nneg, mono_cor, mono_anti,&
   &mono_do_check, fc3u   ! TEST ONLY
   use advection, only: t_vadv_cor, t_vadv_reset_cache
+  use mixing, only: u3fade_u, u3fade_v                          ! TEST ONLY (slab form)
+  use tracer_adv_mod, only: mono_where_faded, slab_now          ! TEST ONLY (slab form)
 
   implicit none
   private
@@ -95,6 +97,8 @@ module tracer_adv_schemes_mod
   public :: init_tracer_adv_schemes, prepare_schemes_step
   public :: hsimt_hflux, upstream_hflux, apply_split_corrector
   public :: mono_save_content   ! TEST ONLY
+  public :: mono_slab_prepare_step, mono_slab_vflux, mono_slab_ratio, mono_slab_exchange,&
+  &mono_slab_apply, mono_slab_next_level, sw_fup, sw_fdn, tile_act   ! TEST ONLY (slab form)
 
   real(kind=8), parameter :: eps1 = 1.d-12         ! HSIMT (Rutgers eps1)
   real(kind=8), parameter :: cc1 = 0.25d0          ! HSIMT limiter coefficients
@@ -124,6 +128,11 @@ module tracer_adv_schemes_mod
   real(kind=8), allocatable :: ub(:,:,:), vb(:,:,:), wb(:,:,:)
   real(kind=8), allocatable :: bup(:,:,:), bdn(:,:,:)
   real(kind=8), allocatable :: fxa(:,:,:), fea(:,:,:), fca(:,:,:)
+  ! TEST ONLY (slab form of the monotone limiter): 2-D work slabs and level flags
+  real(kind=8), allocatable :: sw_flx(:,:), sw_ax(:,:), sw_fle(:,:), sw_ae(:,:)
+  real(kind=8), allocatable :: sw_fdn(:,:), sw_fup(:,:)
+  logical, allocatable :: lev_act(:), lev_lim(:), lev_rlt(:), rdirty(:)
+  logical :: tile_act = .true.
 
 contains
 
@@ -443,6 +452,380 @@ contains
     enddo
 
   end subroutine mono_limit_fluxes
+
+!------------------------------------------------------------------------------
+  ! TEST ONLY (u3-fade-mono-slab-TEST): slab form of the monotone limiter on
+  ! the u3 path (without adv_isoneutral). Same arithmetic as the split form
+  ! (mono_limit_fluxes) but no stored horizontal or low-order fluxes.
+  !
+  ! Native corrector (step3d_t): per tracer, a k-loop over levels computes
+  ! the horizontal fluxes of one level into 2-D FX(i,j), FE(i,j)
+  ! (compute_horiz_tracer_fluxes.h) and applies them to t(nnew); after the
+  ! sources, a j-row loop computes the explicit vertical fluxes of one row
+  ! into FC(i,k) (compute_vert_tracer_fluxes.h), applies them, adds the
+  ! surface fluxes and does the implicit vertical solve (Akt, Wi) of the row.
+  ! FCT needs all 6 face fluxes of a cell for its ratios, so neither loop
+  ! alone suffices. The slab form keeps the k-slab orientation of the
+  ! horizontal fluxes (the flux code is used unchanged) and stores only:
+  !   fc3  the explicit vertical high-order fluxes, one 3-D array written by
+  !        a row pass (t_vadv_cor, the native code) before the k-sweeps;
+  !   rmp, rmm  R+ and R- (halo 1), shared by all tracers.
+  ! Sweep A (mono_slab_ratio), at the native k-loop's place, before the
+  ! sources: per level, the flux include fills FX, FE; low-order upwind
+  ! fluxes and the antidiffusive parts are formed in 2-D work arrays and the
+  ! vertical ones at faces k-1, k from fc3 and t(nstp); R+ and R- of the
+  ! level are stored. t(nnew) still holds Hz(n)*t(n) there, so no copy.
+  ! Exchange of rmp, rmm (mono_slab_exchange), always, one per tracer.
+  ! Sweep B (mono_slab_apply), after the sources, at the split corrector's
+  ! place: per level, the include recomputes FX, FE (same statements, same
+  ! values); the faces are scaled in place, the vertical face k is scaled
+  ! into fup (face k-1 carried in fdn from the level below) and the cell
+  ! update is the one statement of the split form. The row loop then skips
+  ! the explicit vertical advection of the tracer and does the rest
+  ! (surface fluxes, implicit solve with Wi) unchanged.
+  ! The update statement and every flux value are the same expressions as in
+  ! mono_limit_fluxes, so with MONO_WHERE_FADED 0 the result is that of
+  ! 54bb9a56 except where the compiler contracts operations differently.
+  ! MONO_WHERE_FADED 1: a cell is limited only if a face of it is faded
+  ! (u3fade < 1); levels without such cells skip sweep A (R = 1 there), and
+  ! a tracer whose tile and halo ring have no R < 1 this step takes the
+  ! native single-sweep path (slab_now false), after the R exchange.
+  ! Work arrays: six 2-D (nx+1)*(ny+1) slabs. Not used with adv_isoneutral,
+  ! hsimt, mpdata or a positivity-only tracer (split form, unchanged).
+
+  logical function cell_faded(i, j, k)
+    integer(kind=4), intent(in) :: i, j, k
+    cell_faded = min(u3fade_u(i,j,k), u3fade_u(i+1,j,k), u3fade_v(i,j,k), u3fade_v(i,j+1,k)) < 1._8
+  end function cell_faded
+
+  subroutine mono_slab_prepare_step
+    ! Once per step before the tracer loop: which levels of the tile have
+    ! cells to limit (tracer independent; the fade factors are per step).
+    integer(kind=4) :: i, j, k
+    if (.not. allocated(sw_flx)) then
+      allocate(sw_flx(1:nx+1,1:ny), sw_ax(1:nx+1,1:ny), sw_fle(1:nx,1:ny+1), sw_ae(1:nx,1:ny+1))
+      allocate(sw_fdn(1:nx,1:ny), sw_fup(1:nx,1:ny))
+      allocate(lev_act(nz), lev_lim(0:nz+1), lev_rlt(nz), rdirty(nz))
+      sw_flx = 0._8; sw_ax = 0._8; sw_fle = 0._8; sw_ae = 0._8; sw_fdn = 0._8; sw_fup = 0._8
+      lev_act = .true.; lev_lim = .false.; lev_rlt = .false.; rdirty = .false.
+    endif
+    if (.not. mono_where_faded) then
+      lev_act = .true.; tile_act = .true.
+      return
+    endif
+    do k = 1, nz
+      lev_act(k) = .false.
+      do j = 1, ny
+        do i = 1, nx
+          if (rmask(i,j) /= 0._8) then
+            if (cell_faded(i,j,k)) then
+              lev_act(k) = .true.
+              exit
+            endif
+          endif
+        enddo
+        if (lev_act(k)) exit
+      enddo
+    enddo
+    tile_act = any(lev_act)
+  end subroutine mono_slab_prepare_step
+
+  subroutine mono_slab_vflux(itrc, istr, iend, jstr, jend, FC)
+    ! Explicit vertical high-order fluxes of the tracer into fc3 (the native
+    ! t_vadv_cor per row), as the split corrector does
+    integer(kind=4), intent(in) :: itrc, istr, iend, jstr, jend
+    real(kind=8), intent(inout) :: FC(istr-2:iend+2,0:nz)
+    integer(kind=4) :: i, j, k
+    call t_vadv_reset_cache
+    do j = jstr, jend
+      call t_vadv_cor(FC, istr, iend, j, itrc)
+      do k = 0, nz
+        do i = istr, iend
+          fc3(i,j,k) = FC(i,k)
+        enddo
+      enddo
+    enddo
+    call t_vadv_reset_cache
+  end subroutine mono_slab_vflux
+
+  subroutine mono_slab_lowh(k, itrc, FX, FE)
+    ! Low-order horizontal fluxes of level k and the antidiffusive parts
+    ! (as in mono_limit_fluxes: land and river faces keep their flux, A = 0)
+    integer(kind=4), intent(in) :: k, itrc
+    real(kind=8), intent(in) :: FX(-1:nx+2,-1:ny+2), FE(-1:nx+2,-1:ny+2)
+    integer(kind=4) :: i, j
+    do j = 1, ny
+      do i = 1, nx+1
+        if (umask(i,j) /= 0._8) then
+          sw_flx(i,j) = max(FlxU(i,j,k),0._8)*t(i-1,j,k,nstp,itrc)&
+          &+ min(FlxU(i,j,k),0._8)*t(i,j,k,nstp,itrc)
+        else
+          sw_flx(i,j) = FX(i,j)
+        endif
+        sw_ax(i,j) = FX(i,j) - sw_flx(i,j)
+      enddo
+    enddo
+    do j = 1, ny+1
+      do i = 1, nx
+        if (vmask(i,j) /= 0._8) then
+          sw_fle(i,j) = max(FlxV(i,j,k),0._8)*t(i,j-1,k,nstp,itrc)&
+          &+ min(FlxV(i,j,k),0._8)*t(i,j,k,nstp,itrc)
+        else
+          sw_fle(i,j) = FE(i,j)
+        endif
+        sw_ae(i,j) = FE(i,j) - sw_fle(i,j)
+      enddo
+    enddo
+  end subroutine mono_slab_lowh
+
+  subroutine bounds_tl(i, j, k, itrc, fcdn, fcup, tl, tmx, tmn, hzx, cff, lowout)
+    ! Upwind value and bounds of a cell (as mono_limit_fluxes); C0 = t(nnew)
+    integer(kind=4), intent(in) :: i, j, k, itrc
+    real(kind=8), intent(in) :: fcdn, fcup
+    real(kind=8), intent(out) :: tl, tmx, tmn, hzx, cff
+    logical, intent(out) :: lowout
+    real(kind=8) :: tol
+    cff = dt*pm(i,j)*pn(i,j)
+    hzx = Hz(i,j,k) + cff*(Wi(i,j,k)-Wi(i,j,k-1))
+    tl = (t(i,j,k,nnew,itrc) - cff*(sw_flx(i+1,j)-sw_flx(i,j)+sw_fle(i,j+1)-sw_fle(i,j)&
+    &+fcup-fcdn))/hzx
+    tmx = t(i,j,k,nstp,itrc); tmn = tmx
+    if (rmask(i-1,j) /= 0._8) then
+      tmx = max(tmx, t(i-1,j,k,nstp,itrc)); tmn = min(tmn, t(i-1,j,k,nstp,itrc))
+    endif
+    if (rmask(i+1,j) /= 0._8) then
+      tmx = max(tmx, t(i+1,j,k,nstp,itrc)); tmn = min(tmn, t(i+1,j,k,nstp,itrc))
+    endif
+    if (rmask(i,j-1) /= 0._8) then
+      tmx = max(tmx, t(i,j-1,k,nstp,itrc)); tmn = min(tmn, t(i,j-1,k,nstp,itrc))
+    endif
+    if (rmask(i,j+1) /= 0._8) then
+      tmx = max(tmx, t(i,j+1,k,nstp,itrc)); tmn = min(tmn, t(i,j+1,k,nstp,itrc))
+    endif
+    if (k > 1) then
+      tmx = max(tmx, t(i,j,k-1,nstp,itrc)); tmn = min(tmn, t(i,j,k-1,nstp,itrc))
+    endif
+    if (k < nz) then
+      tmx = max(tmx, t(i,j,k+1,nstp,itrc)); tmn = min(tmn, t(i,j,k+1,nstp,itrc))
+    endif
+    tol = 1.e-12_8*max(abs(tmx), abs(tmn), 1._8)
+    lowout = (tl > tmx+tol .or. tl < tmn-tol)
+    tmx = max(tmx, tl); tmn = min(tmn, tl)
+  end subroutine bounds_tl
+
+  subroutine vlow(i, j, k, itrc, fl, a)
+    ! Low-order flux and antidiffusive part at vertical face k (0..nz)
+    integer(kind=4), intent(in) :: i, j, k, itrc
+    real(kind=8), intent(out) :: fl, a
+    if (k == 0 .or. k == nz) then
+      fl = fc3(i,j,k)
+    else
+      fl = max(We(i,j,k),0._8)*t(i,j,k,nstp,itrc) + min(We(i,j,k),0._8)*t(i,j,k+1,nstp,itrc)
+    endif
+    a = fc3(i,j,k) - fl
+  end subroutine vlow
+
+  subroutine mono_slab_ratio(k, itrc, FX, FE)
+    ! Sweep A at level k: R+ (rmp) and R- (rmm) of the level's cells
+    integer(kind=4), intent(in) :: k, itrc
+    real(kind=8), intent(in) :: FX(-1:nx+2,-1:ny+2), FE(-1:nx+2,-1:ny+2)
+    integer(kind=4) :: i, j
+    real(kind=8) :: cff, hzx, tl, tmx, tmn, pin, pout, fldn, adn, flup, aup
+    real(kind=8), parameter :: margin = 1._8 - 1.e-12_8
+    logical :: lowout
+
+    if (k == 1) lev_rlt = .false.
+    if (.not. lev_act(k)) then        ! MONO_WHERE_FADED: nothing to limit here
+      if (rdirty(k)) then
+        rmp(1:nx,1:ny,k) = 1._8; rmm(1:nx,1:ny,k) = 1._8
+        rdirty(k) = .false.
+      endif
+      return
+    endif
+    call mono_slab_lowh(k, itrc, FX, FE)
+    do j = 1, ny
+      do i = 1, nx
+        rmp(i,j,k) = 1._8; rmm(i,j,k) = 1._8
+        if (rmask(i,j) == 0._8) cycle
+        if (mono_where_faded) then
+          if (.not. cell_faded(i,j,k)) cycle
+        endif
+        call vlow(i, j, k-1, itrc, fldn, adn)
+        call vlow(i, j, k, itrc, flup, aup)
+        call bounds_tl(i, j, k, itrc, fldn, flup, tl, tmx, tmn, hzx, cff, lowout)
+        if (mono_do_check .and. lowout) mono_nlow(itrc) = mono_nlow(itrc) + 1
+        pin = cff*( max(sw_ax(i,j),0._8) - min(sw_ax(i+1,j),0._8)&
+        &+ max(sw_ae(i,j),0._8) - min(sw_ae(i,j+1),0._8)&
+        &+ max(adn,0._8) - min(aup,0._8) )
+        pout = cff*( max(sw_ax(i+1,j),0._8) - min(sw_ax(i,j),0._8)&
+        &+ max(sw_ae(i,j+1),0._8) - min(sw_ae(i,j),0._8)&
+        &+ max(aup,0._8) - min(adn,0._8) )
+        if (pin > (tmx-tl)*hzx) rmp(i,j,k) = max(0._8, (tmx-tl)*hzx/pin*margin)
+        if (pout > (tl-tmn)*hzx) rmm(i,j,k) = max(0._8, (tl-tmn)*hzx/pout*margin)
+        if (min(rmp(i,j,k), rmm(i,j,k)) < 1._8) then
+          lev_rlt(k) = .true.
+          if (mono_do_check) mono_nlim(itrc) = mono_nlim(itrc) + 1
+        endif
+      enddo
+    enddo
+    rdirty(k) = lev_rlt(k)
+  end subroutine mono_slab_ratio
+
+  subroutine mono_slab_exchange(itrc, istr, iend, jstr, jend, FC)
+    ! R halo (every slab tracer, every step: the exchange is paired between
+    ! neighbours), then which levels need scaling in sweep B: own R < 1 or R
+    ! < 1 in the halo ring. MONO_WHERE_FADED 0: every level, always.
+    integer(kind=4), intent(in) :: itrc, istr, iend, jstr, jend
+    real(kind=8), intent(inout) :: FC(istr-2:iend+2,0:nz)
+    integer(kind=4) :: i, j, k
+    if (.not. tile_act) then          ! sweep A skipped: reset what earlier tracers left
+      lev_rlt = .false.
+      do k = 1, nz
+        if (rdirty(k)) then
+          rmp(1:nx,1:ny,k) = 1._8; rmm(1:nx,1:ny,k) = 1._8
+          rdirty(k) = .false.
+        endif
+      enddo
+    endif
+    call exchange_xxx(rmp, rmm, exch_bf=1, do_corn=.false.)
+    if (WESTERN_EDGE) then
+      rmp(0,:,:) = 1._8; rmm(0,:,:) = 1._8
+    endif
+    if (EASTERN_EDGE) then
+      rmp(nx+1,:,:) = 1._8; rmm(nx+1,:,:) = 1._8
+    endif
+    if (SOUTHERN_EDGE) then
+      rmp(:,0,:) = 1._8; rmm(:,0,:) = 1._8
+    endif
+    if (NORTHERN_EDGE) then
+      rmp(:,ny+1,:) = 1._8; rmm(:,ny+1,:) = 1._8
+    endif
+    lev_lim = .false.
+    if (.not. mono_where_faded) then
+      lev_lim(1:nz) = .true.
+    else
+      do k = 1, nz
+        lev_lim(k) = lev_rlt(k)
+        if (lev_lim(k)) cycle
+        do j = 1, ny
+          if (min(rmp(0,j,k), rmm(0,j,k), rmp(nx+1,j,k), rmm(nx+1,j,k)) < 1._8) lev_lim(k) = .true.
+        enddo
+        do i = 1, nx
+          if (min(rmp(i,0,k), rmm(i,0,k), rmp(i,ny+1,k), rmm(i,ny+1,k)) < 1._8) lev_lim(k) = .true.
+        enddo
+      enddo
+    endif
+    slab_now(itrc) = any(lev_lim)
+    ! fc3 is needed by sweep B; sweep A made it only if the tile had cells to limit
+    if (slab_now(itrc) .and. .not. tile_act) call mono_slab_vflux(itrc, istr, iend, jstr, jend, FC)
+  end subroutine mono_slab_exchange
+
+  subroutine mono_slab_apply(k, itrc, FX, FE)
+    ! Sweep B at level k: scale the faces (FX, FE in place, sw_fup for the
+    ! vertical face k; sw_fdn holds face k-1) and update t(nnew); checks on
+    ! check steps. FX, FE and sw_fup/sw_fdn are left limited for diag_trc.
+    integer(kind=4), intent(in) :: k, itrc
+    real(kind=8), intent(inout) :: FX(-1:nx+2,-1:ny+2), FE(-1:nx+2,-1:ny+2)
+    integer(kind=4) :: i, j
+    real(kind=8) :: c, fl, a, cff, hzx, tl, tmx, tmn, tf, tol, fldn, adn, flup, aup
+    logical :: scale, lowout, chk
+
+    if (k == 1) then
+      do j = 1, ny
+        do i = 1, nx
+          sw_fdn(i,j) = fc3(i,j,0)
+        enddo
+      enddo
+    endif
+    scale = lev_lim(k-1) .or. lev_lim(k) .or. lev_lim(k+1)
+    chk = mono_do_check .and. scale
+    if (scale .or. chk) call mono_slab_lowh(k, itrc, FX, FE)
+    if (scale) then
+      do j = 1, ny
+        do i = 1, nx+1
+          a = sw_ax(i,j)
+          if (a > 0._8) then
+            c = min(rmp(i,j,k), rmm(i-1,j,k))
+          else
+            c = min(rmp(i-1,j,k), rmm(i,j,k))
+          endif
+          if (mono_do_check .and. (i <= nx .or. EASTERN_EDGE)) then
+            mono_cor(itrc) = mono_cor(itrc) + dt*abs((1._8-c)*a)
+            mono_anti(itrc) = mono_anti(itrc) + dt*abs(a)
+          endif
+          FX(i,j) = sw_flx(i,j) + c*a
+        enddo
+      enddo
+      do j = 1, ny+1
+        do i = 1, nx
+          a = sw_ae(i,j)
+          if (a > 0._8) then
+            c = min(rmp(i,j,k), rmm(i,j-1,k))
+          else
+            c = min(rmp(i,j-1,k), rmm(i,j,k))
+          endif
+          if (mono_do_check .and. (j <= ny .or. NORTHERN_EDGE)) then
+            mono_cor(itrc) = mono_cor(itrc) + dt*abs((1._8-c)*a)
+            mono_anti(itrc) = mono_anti(itrc) + dt*abs(a)
+          endif
+          FE(i,j) = sw_fle(i,j) + c*a
+        enddo
+      enddo
+      do j = 1, ny
+        do i = 1, nx
+          call vlow(i, j, k, itrc, fl, a)
+          if (k == nz) then
+            c = 1._8
+          elseif (a > 0._8) then
+            c = min(rmp(i,j,k+1), rmm(i,j,k))
+          else
+            c = min(rmp(i,j,k), rmm(i,j,k+1))
+          endif
+          if (mono_do_check) then
+            mono_cor(itrc) = mono_cor(itrc) + dt*abs((1._8-c)*a)
+            mono_anti(itrc) = mono_anti(itrc) + dt*abs(a)
+          endif
+          sw_fup(i,j) = fl + c*a
+        enddo
+      enddo
+    else
+      do j = 1, ny
+        do i = 1, nx
+          sw_fup(i,j) = fc3(i,j,k)
+        enddo
+      enddo
+    endif
+    do j = 1, ny
+      do i = 1, nx
+        if (chk) then
+          if (rmask(i,j) /= 0._8) then
+            if ((.not. mono_where_faded) .or. cell_faded(i,j,k)) then
+              call vlow(i, j, k-1, itrc, fldn, adn)
+              call vlow(i, j, k, itrc, flup, aup)
+              call bounds_tl(i, j, k, itrc, fldn, flup, tl, tmx, tmn, hzx, cff, lowout)
+              tf = (t(i,j,k,nnew,itrc) - cff*(FX(i+1,j)-FX(i,j)+FE(i,j+1)-FE(i,j)&
+              &+sw_fup(i,j)-sw_fdn(i,j)))/hzx
+              tol = 1.e-12_8*max(abs(tmx), abs(tmn), 1._8)
+              c = max(tf-tmx, tmn-tf)
+              if (c > tol) then
+                mono_nviol(itrc) = mono_nviol(itrc) + 1
+                mono_vmax(itrc) = max(mono_vmax(itrc), c)
+              endif
+              if (tf < 0._8 .and. tmn >= 0._8) mono_nneg(itrc) = mono_nneg(itrc) + 1
+            endif
+          endif
+        endif
+        t(i,j,k,nnew,itrc) = t(i,j,k,nnew,itrc) - dt*pm(i,j)*pn(i,j)*(&
+        &FX(i+1,j)-FX(i,j)+FE(i,j+1)-FE(i,j)+sw_fup(i,j)-sw_fdn(i,j))
+      enddo
+    enddo
+  end subroutine mono_slab_apply
+
+  subroutine mono_slab_next_level
+    ! After the update of level k (and the diagnostics): face k becomes the
+    ! lower face of level k+1
+    sw_fdn = sw_fup
+  end subroutine mono_slab_next_level
 
 !------------------------------------------------------------------------------
   subroutine init_tracer_adv_schemes
