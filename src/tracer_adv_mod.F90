@@ -90,6 +90,7 @@ module tracer_adv_mod
   public :: mono_nlim, mono_nviol, mono_nlow, mono_vmax, mono_nneg, mono_cor, mono_anti
   public :: mono_nlow_riv, mono_nlow_cfl, mono_nlow_oth, mono_lmax   ! diagnostic split of mono_nlow
   public :: mono_nlow_top, mono_vmis
+  public :: mono_nlow_deep, mono_ldeep, mono_ncfl_all, mono_cflmax, mono_cflinfo, mono_cfl_done
   public :: mono_do_check, fc3u
 
   integer(kind=4), parameter :: SCHEME_DEFAULT = 0
@@ -192,6 +193,14 @@ module tracer_adv_mod
   real(kind=8), allocatable :: mono_lmax(:)   ! largest relative excess of the upwind value, non-river cells
   integer(kind=8), allocatable :: mono_nlow_top(:)   ! of 'other', cells in the top level
   real(kind=8), allocatable :: mono_vmis(:)   ! largest relative volume mismatch, non-river flagged cells
+  integer(kind=8), allocatable :: mono_nlow_deep(:)  ! flagged, not river-adjacent, BELOW the top level
+  real(kind=8), allocatable :: mono_ldeep(:)         ! their largest relative excess
+  ! Outflow Courant number of ALL wet cells (transports only; the surface
+  ! freshwater term in Wi at the top face left out), once per checked step
+  integer(kind=8) :: mono_ncfl_all = 0
+  real(kind=8) :: mono_cflmax = 0._8
+  real(kind=8) :: mono_cflinfo(6) = 0._8    ! lon, lat, k, h, Hz, old thickness of the largest
+  logical :: mono_cfl_done = .false.
   real(kind=8), allocatable :: mono_vmax(:)
   integer(kind=4) :: mono_nstep = 0
 
@@ -332,6 +341,7 @@ contains
         allocate(mono_nlow_riv(nt), mono_nlow_cfl(nt), mono_nlow_oth(nt), mono_lmax(nt))
         mono_nlow_riv = 0; mono_nlow_cfl = 0; mono_nlow_oth = 0; mono_lmax = 0._8
         allocate(mono_nlow_top(nt), mono_vmis(nt)); mono_nlow_top = 0; mono_vmis = 0._8
+        allocate(mono_nlow_deep(nt), mono_ldeep(nt)); mono_nlow_deep = 0; mono_ldeep = 0._8
         mono_do_check = (mono_check_every == 1)
         if (diag_trc) then
           allocate(fc3u(1:nx,1:ny,0:nz)); fc3u = 0._8
@@ -658,16 +668,21 @@ contains
     &mpi_sum, mpi_max, mpi_in_place
 #endif
     integer(kind=4) :: itrc, ierr
-    integer(kind=8) :: ibuf(4*nt), jbuf(4*nt)
+    integer(kind=8) :: ibuf(4*nt), jbuf(5*nt), ncf
+    real(kind=8) :: cmx
     real(kind=8) :: rbuf(2*nt)
 
     mono_nstep = mono_nstep + 1
     if (mono_do_check) then
       ibuf = [mono_nlim, mono_nviol, mono_nlow, mono_nneg]
       rbuf = [mono_cor, mono_anti]
-      jbuf = [mono_nlow_riv, mono_nlow_cfl, mono_nlow_oth, mono_nlow_top]
+      jbuf = [mono_nlow_riv, mono_nlow_cfl, mono_nlow_oth, mono_nlow_top, mono_nlow_deep]
+      ncf = mono_ncfl_all; cmx = mono_cflmax
 #ifdef MPI
-      call mpi_allreduce(mpi_in_place, jbuf, 4*nt, mpi_integer8, mpi_sum, ocean_grid_comm, ierr)
+      call mpi_allreduce(mpi_in_place, jbuf, 5*nt, mpi_integer8, mpi_sum, ocean_grid_comm, ierr)
+      call mpi_allreduce(mpi_in_place, mono_ldeep, nt, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
+      call mpi_allreduce(mpi_in_place, ncf, 1, mpi_integer8, mpi_sum, ocean_grid_comm, ierr)
+      call mpi_allreduce(mpi_in_place, cmx, 1, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
       call mpi_allreduce(mpi_in_place, mono_vmis, nt, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
       call mpi_allreduce(mpi_in_place, mono_lmax, nt, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
       call mpi_allreduce(mpi_in_place, ibuf, 4*nt, mpi_integer8, mpi_sum, ocean_grid_comm, ierr)
@@ -686,12 +701,23 @@ contains
           &mono_nstep, ', ', trim(t_vname(itrc)), ': river-adjacent ', jbuf(itrc), ', outflow Courant > 1 ',&
           &jbuf(nt+itrc), ', other ', jbuf(2*nt+itrc), ' (top level ', jbuf(3*nt+itrc),&
           &'), max relative excess (not river) ', mono_lmax(itrc), ', max volume mismatch ', mono_vmis(itrc)
+          write(*,'(1x,A,I0,A,A,A,I0,A,ES10.3)') 'mono upwind deep, step ', mono_nstep, ', ',&
+          &trim(t_vname(itrc)), ': not river, below top level ', jbuf(4*nt+itrc), ', max relative excess ',&
+          &mono_ldeep(itrc)
         enddo
       endif
       mono_nlim = 0; mono_nviol = 0; mono_nlow = 0; mono_nneg = 0; mono_vmax = 0._8
       mono_cor = 0._8; mono_anti = 0._8
       mono_nlow_riv = 0; mono_nlow_cfl = 0; mono_nlow_oth = 0; mono_lmax = 0._8
+      if (mynode == 0) write(*,'(1x,A,I0,A,I0,A,F8.4)') 'mono outflow Courant, step ', mono_nstep,&
+      &': wet cells with explicit outflow > old volume ', ncf, ', largest ratio ', cmx
+      ! the rank that holds the largest writes where it is
+      if (mono_cflmax > 0._8 .and. mono_cflmax >= cmx) write(*,'(1x,A,I0,A,F9.3,A,F8.3,A,I0,A,F8.1,A,F8.3,A,F8.3)')&
+      &'mono outflow Courant, step ', mono_nstep, ': largest at lon ', mono_cflinfo(1), ' lat ', mono_cflinfo(2),&
+      &' k ', nint(mono_cflinfo(3)), ' h ', mono_cflinfo(4), ' Hz ', mono_cflinfo(5), ' old thickness ', mono_cflinfo(6)
       mono_nlow_top = 0; mono_vmis = 0._8
+      mono_nlow_deep = 0; mono_ldeep = 0._8
+      mono_ncfl_all = 0; mono_cflmax = 0._8; mono_cflinfo = 0._8; mono_cfl_done = .false.
     endif
     if (mono_check_every > 0) then
       mono_do_check = (mod(mono_nstep+1, max(mono_check_every,1)) == 0)

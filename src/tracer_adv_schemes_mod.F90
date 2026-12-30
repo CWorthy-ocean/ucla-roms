@@ -75,7 +75,7 @@ module tracer_adv_schemes_mod
 #include "set_global_definitions.h"
   use dimensions, only: nx, ny, nz, inode, jnode
   use param, only: np_xi, np_eta
-  use grid, only: pm, pn, rmask, umask, vmask, dm_u, dn_u, dm_v, dn_v, dm_r, dn_r
+  use grid, only: pm, pn, rmask, umask, vmask, dm_u, dn_u, dm_v, dn_v, dm_r, dn_r, lonr, latr, h
   use ocean_vars, only: FlxU, FlxV, We, Wi, Hz, z_r
   use scalars, only: dt, nstp, nnew
   use tracers, only: t
@@ -87,6 +87,7 @@ module tracer_adv_schemes_mod
   use tracer_adv_mod, only: mono_limit, fxl, fel, fcl, mono_c0, rmp, rmm, mono_mx, mono_mn,&
   &mono_nlim, mono_nviol, mono_nlow, mono_vmax, mono_nneg, mono_cor, mono_anti,&
   &mono_nlow_riv, mono_nlow_cfl, mono_nlow_oth, mono_lmax, mono_nlow_top, mono_vmis,&
+  &mono_nlow_deep, mono_ldeep, mono_ncfl_all, mono_cflmax, mono_cflinfo, mono_cfl_done,&
   &mono_do_check, fc3u   ! TEST ONLY
   use advection, only: t_vadv_cor, t_vadv_reset_cache
 
@@ -261,7 +262,7 @@ contains
     ! fluxes in fx3, fe3, fc3; nothing here changes t.
     integer(kind=4), intent(in) :: itrc
     integer(kind=4) :: i, j, k
-    real(kind=8) :: cff, hzx, tl, tmx, tmn, pin, pout, c, tf, tol, dq, dqi
+    real(kind=8) :: cff, hzx, tl, tmx, tmn, pin, pout, c, tf, tol, dq, dqi, aq, ai, hq
     real(kind=8), parameter :: margin = 1._8 - 1.e-12_8   ! rounding headroom on R
 
     ! Low-order fluxes; fx3, fe3, fc3 become the antidiffusive fluxes
@@ -314,6 +315,33 @@ contains
           endif
           cff = dt*pm(i,j)*pn(i,j)
           hzx = Hz(i,j,k) + cff*(Wi(i,j,k)-Wi(i,j,k-1))
+          if (mono_do_check .and. .not. mono_cfl_done) then
+            ! DIAGNOSTIC, every wet cell: explicit outflow of the step against the
+            ! old thickness implied by the transports alone (Wi at the top face,
+            ! which carries the surface freshwater flux, left out)
+            aq = cff*( max(FlxU(i+1,j,k),0._8) - min(FlxU(i,j,k),0._8)&
+            &+ max(FlxV(i,j+1,k),0._8) - min(FlxV(i,j,k),0._8) )
+            ai = cff*( max(FlxU(i,j,k),0._8) - min(FlxU(i+1,j,k),0._8)&
+            &+ max(FlxV(i,j,k),0._8) - min(FlxV(i,j+1,k),0._8) )
+            hq = Hz(i,j,k) - cff*Wi(i,j,k-1)
+            if (k < nz) then
+              aq = aq + cff*max(We(i,j,k),0._8); ai = ai - cff*min(We(i,j,k),0._8)
+              hq = hq + cff*Wi(i,j,k)
+            endif
+            if (k > 1) then
+              aq = aq - cff*min(We(i,j,k-1),0._8); ai = ai + cff*max(We(i,j,k-1),0._8)
+            endif
+            hq = hq + aq - ai          ! old thickness
+            if (hq > 0._8) then
+              if (aq > hq) mono_ncfl_all = mono_ncfl_all + 1
+              if (aq/hq > mono_cflmax) then
+                mono_cflmax = aq/hq
+                mono_cflinfo = [lonr(i,j), latr(i,j), real(k,8), h(i,j), Hz(i,j,k), hq]
+              endif
+            else
+              mono_ncfl_all = mono_ncfl_all + 1
+            endif
+          endif
           tl = (mono_c0(i,j,k) - cff*(fxl(i+1,j,k)-fxl(i,j,k)+fel(i,j+1,k)-fel(i,j,k)&
           &+fcl(i,j,k)-fcl(i,j,k-1)))/hzx
           tmx = t(i,j,k,nstp,itrc); tmn = tmx
@@ -374,6 +402,11 @@ contains
                 endif
                 mono_lmax(itrc) = max(mono_lmax(itrc),&
                 &max(tl-tmx, tmn-tl)/max(abs(tmx), abs(tmn), tmx-tmn, 1.e-30_8))
+                if (k < nz) then
+                  mono_nlow_deep(itrc) = mono_nlow_deep(itrc) + 1
+                  mono_ldeep(itrc) = max(mono_ldeep(itrc),&
+                  &max(tl-tmx, tmn-tl)/max(abs(tmx), abs(tmn), tmx-tmn, 1.e-30_8))
+                endif
               endif
             endif
           endif
@@ -394,6 +427,7 @@ contains
         enddo
       enddo
     enddo
+    if (mono_do_check) mono_cfl_done = .true.   ! all-cells Courant diagnostic: first limited tracer only
     call exchange_xxx(rmp, rmm, exch_bf=1, do_corn=.false.)
     if (WESTERN_EDGE) then
       rmp(0,:,:) = 1._8; rmm(0,:,:) = 1._8
