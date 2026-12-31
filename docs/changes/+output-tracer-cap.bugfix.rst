@@ -1,0 +1,1 @@
+A run with more than 164 tracers besides temperature and salinity (passive, CDR-LiTE and MARBL tracers together) no longer writes past the end of the table of output variable names, which could crash the run or corrupt its output files.

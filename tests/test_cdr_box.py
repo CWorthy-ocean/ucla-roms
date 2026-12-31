@@ -334,6 +334,53 @@ def test_nhmg_closed_box_runs(box_diag_conf, box_cdr_file, input_dir, tmp_path):
             assert ds[var].any(), var
 
 
+# More passive tracers than the output name table once held: it had a fixed 180 entries, with temp at
+# entry 10 and five mixing and boundary-layer names after the last tracer, so 164 besides temp and salt.
+N_MANY = 200
+# name: (long_name, units) of the history file; past entry 180 with N_MANY tracers
+MIXING_OUTPUT = {
+    "Akv": ("vertical viscosity coefficient", "meter2 second-1"),
+    "Akt": ("vertical thermal conductivity coefficient", "meter2 second-1"),
+    "AKs": ("salinity vertical diffusion coefficient", "meter2 second-1"),
+    "hbls": ("Thickness of KPP surface boundary layer", "meter"),
+    "hbbl": ("Thickness of KPP bottom boundary layer", "meter"),
+}
+
+
+def test_output_with_more_than_180_tracers(box_diag_conf, input_dir, tmp_path):
+    """With N_MANY passive tracers (no CDR release), a bounds-checked run writes its history,
+    average and restart files: the history and restart files hold every tracer, and the history
+    and average files the mixing and boundary-layer variables under their names and units."""
+    nml = box_namelist(input_dir, "")
+    nml["CDR_FRC_SETTINGS"]["cdr_source"] = False
+    nml["FORCING_FILES"] = {"frcfiles": ""}
+    nml["PARAM_SETTINGS"]["nt_passive"] = N_MANY
+    nml["TS_OUTPUT_SETTINGS"]["wrt_passive"] = True
+    nml["VERTICAL_MIXING_SETTINGS"].update({"vmix_scheme": "lmd", "lmd_kpp": True, "lmd_bkpp": True})
+    period = NSTEPS // 2 * DT
+    nml["BASIC_OUTPUT_SETTINGS"].update({
+        "wrt_file_his": True, "output_period_his": period, "nrpf_his": 1,
+        "wrt_file_avg": True, "output_period_avg": period, "nrpf_avg": 1,
+        "wrt_file_rst": True, "output_period_rst": period,
+    })
+    box_diag_conf.run(nml, cwd=tmp_path)
+
+    passive = [f"passive_tracer{n}" for n in range(1, N_MANY + 1)]
+    for kind, tracers, mixing_prefix in (("his", passive, ""), ("avg", [], "averaged "),
+                                         ("rst", ["temp", "salt"] + passive, None)):
+        prefixes = sorted({p.name.rsplit(".", 2)[0] for p in tmp_path.glob(f"roms_{kind}.*.0.nc")})
+        assert prefixes, f"no roms_{kind} output"
+        with xr.open_dataset(join_output(tmp_path, prefixes[-1]), decode_times=False) as ds:
+            missing = [v for v in tracers if v not in ds]
+            assert not missing, f"roms_{kind}: {len(missing)} tracers missing, such as {missing[:3]}"
+            if mixing_prefix is None:
+                continue
+            for name, (long_name, units) in MIXING_OUTPUT.items():
+                assert name in ds, f"roms_{kind}: no {name}"
+                got = (ds[name].attrs.get("long_name"), ds[name].attrs.get("units"))
+                assert got == (mixing_prefix + long_name, units), f"roms_{kind} {name}: {got}"
+
+
 PERIODIC = {"ew": (True, False), "ns": (False, True), "both": (True, True)}
 
 

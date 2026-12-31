@@ -99,7 +99,7 @@ module basic_output
   & indxAkt, indxAkv
   !]
 
-  character(len=42), public ::  vname(3, 180) ! DevinD 180 copied from old code only
+  character(len=42), allocatable, public :: vname(:,:)  ! name, long name, units; read_nml_basic_output sizes it
   integer(kind=4), parameter, public :: iaux=6           ! Length of netCDF variable "time_step"
 
   ! end old ncvars
@@ -144,6 +144,8 @@ contains                  !]
     indxHbls = ilast + 1
     ilast = indxHbls
     indxHbbl = ilast + 1
+    ilast = indxHbbl
+    allocate(vname(3, ilast))   ! up to the last index, past the tracers: grows with nt
 
     ! Read namelist
     call open_namelist_file(namelist_unit)
