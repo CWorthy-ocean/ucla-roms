@@ -1,0 +1,1 @@
+The restart file holds the forcing record pairs of every time-interpolated forcing variable, so an exact restart can be bit for bit with more than 128 of them; it kept 128 (MARBL runs with four open boundaries read more).

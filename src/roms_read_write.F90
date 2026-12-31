@@ -207,14 +207,16 @@ module roms_read_write
   ! the variables it reads; before each restart record, frc_slots_merge gathers those of all ranks into one
   ! table sorted by name (frc_tab), the same on every rank, and every rank's file holds that table. A variable's
   ! pair is the same on every rank that reads it (the record times are broadcast with the record).
-  integer(kind=4), parameter :: frc_nsl = 128, frc_nky = 64       ! variables, characters of a name
-  integer(kind=4), parameter :: frc_nrec = 1 + frc_nsl*(frc_nky+2)  ! length of a frc_slots record
+  ! The tables have no fixed size: they start with frc_nsl0 entries and double when a variable is noted past
+  ! their capacity (frc_slot_note, frc_tab_add). frc_tab holds the count, then its capacity of entries of
+  ! frc_nky+2 values (name codes, earlier and later record time), then one flag, 1 when the restart file's record
+  ! was too short for all entries (frc_rst_wrt_scal). Its capacity is the same on every rank.
+  integer(kind=4), parameter :: frc_nsl0 = 128, frc_nky = 64      ! initial variables of a table, characters of a name
   integer(kind=4) :: frc_nnow = 0, frc_nrst = 0                  ! pairs noted now, pairs read from the file
-  character(len=frc_nky) :: frc_nm_now(frc_nsl) = '', frc_nm_rst(frc_nsl) = ''
-  real(kind=8) :: frc_t_now(2,frc_nsl) = 0._8, frc_t_rst(2,frc_nsl) = 0._8
-  real(kind=8) :: frc_tab(frc_nrec+1) = 0._8      ! all ranks' pairs (a frc_slots record), then 1 if some were dropped
-  logical :: frc_cap_warned = .false.                            ! the warning that the table is full was printed
-  logical :: frc_merge_warned = .false.                          ! the same for the table of all ranks
+  character(len=frc_nky), allocatable :: frc_nm_now(:), frc_nm_rst(:)
+  real(kind=8), allocatable :: frc_t_now(:,:), frc_t_rst(:,:)
+  real(kind=8), allocatable :: frc_tab(:)      ! all ranks' pairs (a frc_slots record), then one unused element
+  logical :: frc_file_warned = .false.                           ! the warning that the restart file's table is short
   public :: frc_rst_def, frc_rst_wrt_scal, frc_rst_get, frc_slots_merge
 
   ! Forcing-file metadata cache of find_new_record. The record search used to
@@ -684,23 +686,31 @@ contains
     ! a forcing variable's slots were filled: note the times of the pair it holds (earlier,
     ! later), under its name (frc_nm_now, frc_t_now; for frc_slots_merge). Bookkeeping only: no forcing value
     ! depends on it. Every rank that reads the variable (the slot times are broadcast with the record).
+    ! The table doubles when it is full.
     !DIR$ ATTRIBUTES NOINLINE :: frc_slot_note
     implicit none
     character(len=*), intent(in) :: vn
     real(kind=8), dimension(2), intent(in) :: tt
+    character(len=frc_nky), allocatable :: nm(:)
+    real(kind=8), allocatable :: tm(:,:)
     integer(kind=4) :: k
+    if (.not. allocated(frc_nm_now)) then
+      allocate(frc_nm_now(frc_nsl0), frc_t_now(2,frc_nsl0))
+      frc_nm_now = ''
+      frc_t_now = 0._8
+    endif
     do k = 1, frc_nnow
       if (frc_nm_now(k) == vn) exit
     enddo
     if (k > frc_nnow) then
-      if (frc_nnow >= frc_nsl) then                ! more variables than the table holds: this one is not kept
-        if (.not. frc_cap_warned) then
-          if (mynode == 0) write(*,'(1x,A,I0,3A)') 'FRC_SLOTS WARNING: more than ', frc_nsl,&
-          &  ' time-interpolated forcing variables; ''', trim(vn), ''' and any later ones are not kept'&
-          &//' in the restart file, so an exact restart may not be bit for bit for them'
-          frc_cap_warned = .true.
-        endif
-        return
+      if (frc_nnow >= size(frc_nm_now)) then       ! full: double the table
+        allocate(nm(2*size(frc_nm_now)), tm(2,2*size(frc_nm_now)))
+        nm = ''
+        tm = 0._8
+        nm(1:frc_nnow) = frc_nm_now(1:frc_nnow)
+        tm(:,1:frc_nnow) = frc_t_now(:,1:frc_nnow)
+        call move_alloc(nm, frc_nm_now)
+        call move_alloc(tm, frc_t_now)
       endif
       frc_nnow = frc_nnow + 1
       k = frc_nnow
@@ -730,11 +740,15 @@ contains
 ! ----------------------------------------------------------------------
   subroutine frc_rst_def(ncid)  ![
     ! the restart file's frc_slots (per record): the number of variables, then per variable
-    ! its name (frc_nky character codes) and the times of its pair (earlier, later)
+    ! its name (frc_nky character codes) and the times of its pair (earlier, later). The record holds the
+    ! capacity of the merged table (frc_slots_merge runs before the file is created), at least frc_nsl0 variables,
+    ! so every rank's file has the same length.
     implicit none
     integer(kind=4), intent(in) :: ncid
-    integer(kind=4) :: varid, ierr
-    varid = nccreate(ncid,'frc_slots',[character(len=10) :: 'frc_nslval', dn_tm],(/1+frc_nsl*(frc_nky+2),0/),&
+    integer(kind=4) :: varid, ierr, cap
+    cap = frc_nsl0
+    if (allocated(frc_tab)) cap = (size(frc_tab)-2)/(frc_nky+2)
+    varid = nccreate(ncid,'frc_slots',[character(len=10) :: 'frc_nslval', dn_tm],(/1+cap*(frc_nky+2),0/),&
     &                nf90_double)
     ierr = nf90_put_att(ncid, varid, 'long_name', 'forcing record pairs held (count; per variable: name codes,'&
     &//' earlier and later record time) (roms_read_write frc_rst_def)')
@@ -742,33 +756,70 @@ contains
 ! ----------------------------------------------------------------------
   subroutine frc_rst_wrt_scal(ncid, rec)  ![
     ! frc_slots of record rec, the table of all ranks of frc_slots_merge (plain netCDF, as imex_rst_wrt_scal:
-    ! rank 0 with PARALLEL_IO, every rank's own file without)
+    ! rank 0 with PARALLEL_IO, every rank's own file without). The record has the length of the file's
+    ! frc_nslval dimension. A table that has outgrown it (a variable first read after the file was created)
+    ! keeps its first entries by name, and the flag at the end of frc_tab is set.
     use netcdf, only: nf90_put_var
     implicit none
     integer(kind=4), intent(in) :: ncid, rec
-    integer(kind=4) :: varid, ierr
+    real(kind=8), allocatable :: buf(:)
+    integer(kind=4) :: varid, ierr, dimids(2), flen, w, n, m
+    w = frc_nky+2
+    if (.not. allocated(frc_tab)) call frc_tab_init(frc_tab, frc_nsl0)
     ierr = nf90_inq_varid(ncid, 'frc_slots', varid)
-    if (ierr == nf90_noerr) ierr = nf90_put_var(ncid, varid, frc_tab(1:frc_nrec), start=(/1,rec/),&
-    &                                           count=(/frc_nrec,1/))
+    if (ierr /= nf90_noerr) return
+    ierr = nf90_inquire_variable(ncid, varid, dimids=dimids)
+    if (ierr == nf90_noerr) ierr = nf90_inquire_dimension(ncid, dimids(1), len=flen)
+    if (ierr /= nf90_noerr) return
+    n = nint(frc_tab(1))
+    m = max(0, min(n, (flen-1)/w))
+    allocate(buf(flen))
+    buf = 0._8
+    buf(1) = dble(m)
+    buf(2:1+m*w) = frc_tab(2:1+m*w)
+    if (m < n) then
+      if (.not. frc_file_warned) then
+        if (mynode == 0) write(*,'(1x,A,I0,A,I0,A)') 'FRC_SLOTS WARNING: ', n, ' time-interpolated forcing variables,'&
+        &//' but the restart file holds ', m, '; the restart file keeps the first by name, so an exact restart'&
+        &//' may not be bit for bit for the others'
+        frc_file_warned = .true.
+      endif
+    endif
+    ierr = nf90_put_var(ncid, varid, buf, start=(/1,rec/), count=(/flen,1/))
+    deallocate(buf)
   end subroutine frc_rst_wrt_scal  !]
+! ----------------------------------------------------------------------
+! ----------------------------------------------------------------------
+  subroutine frc_tab_init(tab, cap)  ![
+    ! an empty table with room for cap entries
+    implicit none
+    real(kind=8), allocatable, intent(inout) :: tab(:)
+    integer(kind=4), intent(in) :: cap
+    if (allocated(tab)) deallocate(tab)
+    allocate(tab(2+cap*(frc_nky+2)))
+    tab = 0._8
+  end subroutine frc_tab_init  !]
 ! ----------------------------------------------------------------------
   subroutine frc_slots_merge  ![
     ! every rank, before each restart record (collective): the pairs noted on all ranks, in one table sorted by
     ! name (frc_tab), for frc_rst_wrt_scal. Each rank's own pairs (frc_nm_now, frc_t_now) stay as they are.
     ! Rank 0 sends its table to every rank, the ranks send back the pairs it does not have (only ranks on
-    ! other open boundaries have any), and rank 0 adds them and sends the table to every rank.
+    ! other open boundaries have any), and rank 0 adds them and sends the table to every rank. The tables
+    ! grow as entries are added, so none is dropped: the table can need more entries than any one rank's.
+    ! Rank 0's table size is broadcast with the table, so every rank ends with the same size.
     use param, only: ocean_grid_comm
     use mpi_f08, only: MPI_Comm_rank, MPI_Comm_size, MPI_Bcast, MPI_Gather, MPI_Gatherv,&
     &MPI_DOUBLE_PRECISION, MPI_INTEGER
     implicit none
-    real(kind=8) :: own(frc_nrec+1), e(frc_nky+2)
+    real(kind=8), allocatable :: own(:)
+    real(kind=8) :: e(frc_nky+2)
     real(kind=8), allocatable :: xs(:), xall(:)
     integer(kind=4), allocatable :: cnt(:), dsp(:)
     integer(kind=4) :: k, j, w, n, nx, me, np, ierr
     w = frc_nky+2
     call MPI_Comm_rank(ocean_grid_comm, me, ierr)
     call MPI_Comm_size(ocean_grid_comm, np, ierr)
-    own = 0._8                                       ! this rank's pairs, sorted by name
+    call frc_tab_init(own, frc_nsl0)                 ! this rank's pairs, sorted by name
     do k = 1, frc_nnow
       do j = 1, frc_nky
         e(j) = dble(ichar(frc_nm_now(k)(j:j)))
@@ -776,8 +827,11 @@ contains
       e(frc_nky+1:frc_nky+2) = frc_t_now(:,k)
       call frc_tab_add(own, e)
     enddo
-    if (me == 0) frc_tab = own
-    call MPI_Bcast(frc_tab, frc_nrec+1, MPI_DOUBLE_PRECISION, 0, ocean_grid_comm, ierr)
+    if (me == 0) then
+      call frc_tab_init(frc_tab, (size(own)-2)/w)
+      frc_tab = own
+    endif
+    call frc_tab_bcast(me, ocean_grid_comm)
     n = nint(own(1))
     allocate(xs(max(1,n*w)))
     nx = 0                                           ! the pairs whose names rank 0 does not have
@@ -809,20 +863,33 @@ contains
         call frc_tab_add(frc_tab, xall(1+(k-1)*w:k*w))
       enddo
     endif
-    call MPI_Bcast(frc_tab, frc_nrec+1, MPI_DOUBLE_PRECISION, 0, ocean_grid_comm, ierr)
-    deallocate(xs, xall, cnt, dsp)
-    if (frc_tab(frc_nrec+1) > 0._8 .and. .not. frc_merge_warned) then
-      if (mynode == 0) write(*,'(1x,A,I0,A)') 'FRC_SLOTS WARNING: the ranks together read more than ', frc_nsl,&
-      &' time-interpolated forcing variables; the restart file keeps the first by name, so an exact restart'&
-      &//' may not be bit for bit for the others'
-      frc_merge_warned = .true.
-    endif
+    call frc_tab_bcast(me, ocean_grid_comm)
+    deallocate(xs, xall, cnt, dsp, own)
+  contains
+    subroutine frc_tab_bcast(me_, comm)
+      ! rank 0's frc_tab (size and values) to every rank
+      use mpi_f08, only: MPI_Comm
+      integer(kind=4), intent(in) :: me_
+      type(MPI_Comm), intent(in) :: comm
+      integer(kind=4) :: sz, ierr_
+      sz = 0
+      if (me_ == 0) sz = size(frc_tab)
+      call MPI_Bcast(sz, 1, MPI_INTEGER, 0, comm, ierr_)
+      if (me_ /= 0) then
+        if (.not. allocated(frc_tab)) then
+          call frc_tab_init(frc_tab, (sz-2)/w)
+        elseif (size(frc_tab) /= sz) then
+          call frc_tab_init(frc_tab, (sz-2)/w)
+        endif
+      endif
+      call MPI_Bcast(frc_tab, sz, MPI_DOUBLE_PRECISION, 0, comm, ierr_)
+    end subroutine frc_tab_bcast
   end subroutine frc_slots_merge  !]
 ! ----------------------------------------------------------------------
   logical function frc_tab_has(tab, e)  ![
     ! the table tab has an entry with e's name
     implicit none
-    real(kind=8), intent(in) :: tab(frc_nrec+1), e(frc_nky+2)
+    real(kind=8), intent(in) :: tab(:), e(frc_nky+2)
     integer(kind=4) :: k, o
     frc_tab_has = .false.
     do k = 1, nint(tab(1))
@@ -837,11 +904,12 @@ contains
   subroutine frc_tab_add(tab, e)  ![
     ! add the entry e (name codes, earlier and later record time) to the table tab, kept sorted by name codes.
     ! A name already there keeps the later of the two pairs (they are the same: every rank reads the same records).
-    ! A full table keeps the first frc_nsl names and sets its last element (some were dropped).
+    ! A full table doubles its capacity.
     implicit none
-    real(kind=8), intent(inout) :: tab(frc_nrec+1)
+    real(kind=8), allocatable, intent(inout) :: tab(:)
     real(kind=8), intent(in) :: e(frc_nky+2)
-    integer(kind=4) :: n, k, m, o, c, j, w
+    real(kind=8), allocatable :: big(:)
+    integer(kind=4) :: n, k, m, o, c, j, w, cap
     w = frc_nky+2
     n = nint(tab(1))
     c = 1
@@ -860,10 +928,12 @@ contains
       if (e(w) > tab(o+w) .or. (e(w) == tab(o+w) .and. e(w-1) > tab(o+w-1))) tab(o+1:o+w) = e
       return
     endif
-    if (n == frc_nsl) then
-      tab(frc_nrec+1) = 1._8
-      if (k > n) return                              ! e's name is after every kept one
-      n = n - 1                                      ! the last name is dropped
+    cap = (size(tab)-2)/w
+    if (n >= cap) then                               ! full: double the capacity
+      call frc_tab_init(big, 2*cap)
+      big(1:1+n*w) = tab(1:1+n*w)
+      big(size(big)) = tab(size(tab))
+      call move_alloc(big, tab)
     endif
     do m = n, k, -1                                  ! entries k..n move up one place
       o = 1 + (m-1)*w
@@ -876,28 +946,39 @@ contains
 ! ----------------------------------------------------------------------
   subroutine frc_rst_get(ncid, record, tindx)  ![
     ! get_init (tindx = 1, the record the run continues from), exact restart: the pairs of
-    ! frc_slots for find_new_record's first searches; a file without them leaves frc_restart_exact's rule alone
+    ! frc_slots for find_new_record's first searches; a file without them leaves frc_restart_exact's rule alone.
+    ! The record has the length of the file's frc_nslval dimension (8449 in files of release 0.18.0, longer when
+    ! a run had more variables); the count in its first value is bounded by what the record holds.
     use scalars, only: forw_start
     implicit none
     integer(kind=4), intent(in) :: ncid, record, tindx
-    real(kind=8) :: v(1+frc_nsl*(frc_nky+2))
-    integer(kind=4) :: varid, ierr, k, j, b
+    real(kind=8), allocatable :: v(:)
+    integer(kind=4) :: varid, ierr, k, j, b, dimids(2), flen, w, n
     if (tindx /= 1) return
     frc_nrst = 0
     if (forw_start /= 1) return
+    w = frc_nky+2
     ierr = nf90_inq_varid(ncid, 'frc_slots', varid)
     if (ierr /= nf90_noerr) then
       if (mynode == 0) write(*,'(1x,A)') 'FRC_SLOTS: no forcing record pairs in the initial file: the first record'&
       &//' searches as before'
       return
     endif
-    v = 0._8
-    ierr = nf90_get_var(ncid, varid, v, start=(/1,record/), count=(/size(v),1/))
+    ierr = nf90_inquire_variable(ncid, varid, dimids=dimids)
+    if (ierr == nf90_noerr) ierr = nf90_inquire_dimension(ncid, dimids(1), len=flen)
     if (ierr /= nf90_noerr) return
-    frc_nrst = max(0, min(frc_nsl, nint(v(1))))
+    allocate(v(flen))
+    v = 0._8
+    ierr = nf90_get_var(ncid, varid, v, start=(/1,record/), count=(/flen,1/))
+    if (ierr /= nf90_noerr) return
+    n = max(0, min((flen-1)/w, nint(v(1))))
+    if (allocated(frc_nm_rst)) deallocate(frc_nm_rst, frc_t_rst)
+    allocate(frc_nm_rst(max(1,n)), frc_t_rst(2,max(1,n)))
+    frc_nm_rst = ''
+    frc_t_rst = 0._8
+    frc_nrst = n
     do k = 1, frc_nrst
-      b = 1 + (k-1)*(frc_nky+2)
-      frc_nm_rst(k) = ''
+      b = 1 + (k-1)*w
       do j = 1, frc_nky
         frc_nm_rst(k)(j:j) = achar(nint(v(b+j)))
       enddo
@@ -906,6 +987,7 @@ contains
     enddo
     if (mynode == 0) write(*,'(1x,A,I4,A,I3)') 'FRC_SLOTS: forcing record pairs of', frc_nrst,&
     &' variables read from the initial file (exact restart), record', record
+    deallocate(v)
   end subroutine frc_rst_get  !]
 ! ----------------------------------------------------------------------
   subroutine set_frc_data_1d(nc,var1d,obry,interp)  ![
