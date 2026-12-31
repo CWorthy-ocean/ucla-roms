@@ -62,6 +62,36 @@ module tracer_adv_mod
   !                      posdef_tally in its own pass over R after
   !                      posdef_ratio, which is the same with it on or off.
   ! Nothing is allocated for it when it is off.
+  !
+  ! u3_fade_monotone: faded u3 plus a monotone limiter, for every tracer.
+  ! The upwind (dissipative, biharmonic-like) part of the corrector's u3
+  ! horizontal flux, (1/12)*(curv(i)-curv(i-1))*|FlxU|, acts along s-levels,
+  ! so where a level crosses density surfaces it mixes across them. It is
+  ! scaled at each u- and v-face by g = max(0.06, (1/S)**2), S the density
+  ! levels crossed per grid cell, outside the surface and bottom boundary
+  ! layers (u3_fade_factors in step3d_t_mod; factors in u3fade_u, u3fade_v).
+  ! The fade alone lets extrema grow, so it comes only together with a
+  ! monotone flux-corrected-transport limiter (Zalesak 1979; as WRF
+  ! advect_scalar_mono) of the corrector's horizontal and explicit vertical
+  ! fluxes of every tracer: low order is first-order upwind of t(nstp), the
+  ! bounds are the min/max of t(nstp) over the cell, its 6 wet neighbours and
+  ! the cell's own upwind value; exactly conservative (each face carries one
+  ! flux). For a tracer with passive_posdef_limit the monotone limiter
+  ! replaces the positivity limiter on the advective fluxes (its lower bound
+  ! is >= 0 for a non-negative field), which stays on the lateral diffusion
+  ! fluxes (t3dmix). The work is in tracer_adv_schemes_mod (monotone_*); R+
+  ! and R- (rmp, rmm) are 3-D with a halo of 1, exchanged once per tracer
+  ! and step. Off (default), nothing is allocated and the arithmetic of
+  ! every tracer is that of the code without it.
+  !   u3_fade_monotone_check  every that many steps (0: never, the default),
+  !                      a further pass counts, per tracer, the cells limited,
+  !                      the cells outside the bounds after limiting, the
+  !                      cells whose upwind value is outside the t(nstp)
+  !                      bounds, the negative cells with a non-negative lower
+  !                      bound, and sums the content the limiter removed; the
+  !                      log gets one "mono limiter, step" line per tracer
+  !                      (report_mono_limit). It only reads: the model state
+  !                      is the same with it on or off.
 
 #include "set_global_definitions.h"
   use namelist_open_mod, only: open_namelist_file
@@ -118,13 +148,13 @@ module tracer_adv_mod
                                               ! terms and the beta-ratio limiter
   ! Limiter diagnostic (see above): the daily report in the log
   logical           :: posdef_report = .false.
-  ! Faded u3 and monotone limiter on every tracer, and the step interval of
-  ! its bounds check in the log (0: none); not yet read from the namelist
+  ! Faded u3 and monotone limiter on every tracer (see above), and the step
+  ! interval of its bounds check in the log (0: none)
   logical           :: u3_fade_monotone = .false.
   integer(kind=4)   :: u3_fade_monotone_check = 0
   namelist /TRACER_ADVECTION_SETTINGS/ active_horizontal, active_vertical,&
   &passive_horizontal, passive_vertical, passive_posdef_limit, mpdata_iters, mpdata_plain,&
-  &posdef_report
+  &posdef_report, u3_fade_monotone, u3_fade_monotone_check
 
   integer(kind=4), allocatable :: scheme(:), vscheme(:)
   logical, allocatable :: split_flux(:), posdef_limit(:)
@@ -198,6 +228,8 @@ contains
     call add_setting('mpdata_iters', mpdata_iters)
     call add_setting('mpdata_plain', mpdata_plain)
     call add_setting('posdef_report', posdef_report)
+    call add_setting('u3_fade_monotone', u3_fade_monotone)
+    call add_setting('u3_fade_monotone_check', u3_fade_monotone_check)
   end subroutine record_tracer_adv_settings
 
 !------------------------------------------------------------------------------
@@ -231,8 +263,11 @@ contains
       if (vscheme(itrc) /= VSCHEME_SPLINE) first_thickness_aware = itrc
     enddo
 
+    ! With u3_fade_monotone the monotone limiter replaces the positivity
+    ! limiter on the advective fluxes, so a tracer is not split for it
     do itrc = 1, nt
-      split_flux(itrc) = (scheme(itrc) /= SCHEME_DEFAULT) .or. posdef_limit(itrc)
+      split_flux(itrc) = (scheme(itrc) /= SCHEME_DEFAULT) .or.&
+      &(posdef_limit(itrc) .and. .not. u3_fade_monotone)
     enddo
     any_split = any(split_flux)
     any_hsimt = any(scheme == SCHEME_HSIMT)
@@ -266,6 +301,62 @@ contains
         rlim = 1._8                     ! halo stays 1 at the domain edges
       endif
     endif
+    if (u3_fade_monotone_check < 0) then
+      call error_log%raise_global(context=module_name//"/"//sr_name,&
+      &info="TRACER_ADVECTION_SETTINGS: u3_fade_monotone_check must be >= 0 (0: no check)")
+    endif
+    if (u3_fade_monotone_check > 0 .and. .not. u3_fade_monotone) then
+      call error_log%raise_global(context=module_name//"/"//sr_name,&
+      &info="TRACER_ADVECTION_SETTINGS: u3_fade_monotone_check needs u3_fade_monotone = .true.")
+    endif
+    if (u3_fade_monotone) then
+      if (adv_isoneutral) then
+        call error_log%raise_global(context=module_name//"/"//sr_name,&
+        &info="TRACER_ADVECTION_SETTINGS: u3_fade_monotone fades the third-order upstream (u3) "//&
+        &"advection, which adv_isoneutral (NUMERICS_SETTINGS) replaces by C4 and isoneutral "//&
+        &"hyperdiffusion; use one of them, not both")
+      endif
+      if (any(scheme /= SCHEME_DEFAULT)) then
+        call error_log%raise_global(context=module_name//"/"//sr_name,&
+        &info="TRACER_ADVECTION_SETTINGS: u3_fade_monotone limits every tracer and needs "//&
+        &"active_horizontal = 'u3' and passive_horizontal = 'u3'")
+      endif
+      ! The CDR_LITE tracers must move exactly like differences of DIC; a
+      ! nonlinear limiter breaks that
+      if ((nt_cdr_oae + nt_cdr_dor) > 0) then
+        call error_log%raise_global(context=module_name//"/"//sr_name,&
+        &info="TRACER_ADVECTION_SETTINGS: u3_fade_monotone limits every tracer, and its limiter is "//&
+        &"nonlinear, so the CDR_LITE tracers (nt_cdr_oae, nt_cdr_dor in PARAM_SETTINGS) would no "//&
+        &"longer move like differences of DIC; run without CDR_LITE tracers or without u3_fade_monotone")
+      endif
+      if (do_upscale) then
+        call error_log%raise_global(context=module_name//"/"//sr_name,&
+        &info="TRACER_ADVECTION_SETTINGS: u3_fade_monotone does not work with do_upscale "//&
+        &"(UPSCALE_SETTINGS), whose code path it does not take")
+      endif
+      ! fc3: explicit vertical fluxes of the tracer being limited; fx3, fe3
+      ! and rlim: the positivity limiter of the lateral diffusion (t3dmix)
+      if (.not. allocated(fc3)) then
+        allocate(fc3(1:nx,1:ny,0:nz)); fc3 = 0._8
+      endif
+      if (any(posdef_limit) .and. .not. allocated(fx3)) then
+        allocate(fx3(1:nx+1,1:ny,nz), fe3(1:nx,1:ny+1,nz))
+        fx3 = 0._8; fe3 = 0._8
+        allocate(rlim(1-bf:nx+bf,1-bf:ny+bf,nz))
+        rlim = 1._8                     ! halo stays 1 at the domain edges
+      endif
+      allocate(u3fade_u(GLOBAL_2D_ARRAY,nz), u3fade_v(GLOBAL_2D_ARRAY,nz))
+      u3fade_u = 1._8; u3fade_v = 1._8  ! plain u3 where not set (masked and boundary faces)
+      allocate(rmp(1-bf:nx+bf,1-bf:ny+bf,nz), rmm(1-bf:nx+bf,1-bf:ny+bf,nz))
+      rmp = 1._8; rmm = 1._8            ! halo stays 1 at the domain edges
+      if (u3_fade_monotone_check > 0) then
+        allocate(mono_nlim(nt), mono_nviol(nt), mono_nlow(nt), mono_nneg(nt))
+        allocate(mono_vmax(nt), mono_cor(nt), mono_anti(nt))
+        mono_nlim = 0; mono_nviol = 0; mono_nlow = 0; mono_nneg = 0
+        mono_vmax = 0._8; mono_cor = 0._8; mono_anti = 0._8
+        mono_do_check = (u3_fade_monotone_check == 1)
+      endif
+    endif
     if (posdef_report .and. .not. passive_posdef_limit) then
       call error_log%raise_global(context=module_name//"/"//sr_name,&
       &info="TRACER_ADVECTION_SETTINGS: posdef_report needs passive_posdef_limit = .true.")
@@ -295,8 +386,18 @@ contains
         if (passive_posdef_limit) then
           write(*,'(3x,A)') 'passive tracers: positivity limiter on the advection '//&
           &'and lateral diffusion (tnu2, sponge) fluxes'
+          if (u3_fade_monotone) write(*,'(3x,A)') 'passive tracers: the monotone limiter '//&
+          &'(u3_fade_monotone) replaces the positivity limiter on the advection fluxes'
           if (posdef_report) write(*,'(3x,A)') 'positivity limiter: daily report (posdef_report)'
         endif
+      endif
+      if (u3_fade_monotone) then
+        write(*,'(3x,A)') 'all tracers (u3_fade_monotone): upwind part of the u3 horizontal '//&
+        &'advection faded where levels cross density surfaces (outside the boundary layers),'
+        write(*,'(3x,A)') '  monotone (FCT) limiter on the corrector advection (horizontal and '//&
+        &'explicit vertical), 3-D local bounds'
+        if (u3_fade_monotone_check > 0) write(*,'(3x,A,I0,A)') 'monotone limiter: bounds check '//&
+        &'every ', u3_fade_monotone_check, ' steps (u3_fade_monotone_check)'
       endif
       if (any_mpdata) then
         if (mpdata_plain) then

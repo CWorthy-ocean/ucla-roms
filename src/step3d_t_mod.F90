@@ -7,18 +7,24 @@ module step3d_t_mod
   private
 
   public :: step3d_t
+  ! u3_fade_monotone with diag_trc: limited explicit vertical flux of each
+  ! diagnosed tracer, for the row loop's bookkeeping; allocated on first use
+  real(kind=8), allocatable :: mono_fcd(:,:,:,:)
 contains
 ! The corrector's horizontal tracer advection is third-order upstream
 ! (UPSTREAM_TS in compute_horiz_tracer_fluxes.h), or, with adv_isoneutral
 ! (NUMERICS_SETTINGS), fourth-order centred plus the isoneutral
 ! hyperdiffusion, which always uses the switching-triad and stabilizing
-! algorithms.
+! algorithms. With u3_fade_monotone (TRACER_ADVECTION_SETTINGS) the upwind
+! part of u3 is faded (U3_FADE, u3_fade_factors) and every tracer goes
+! through the monotone limiter (tracer_adv_schemes_mod, monotone_*).
 
   ! Note that arrays A2d(1,1:4) within
   subroutine step3d_t(tile,tstep)   ! the list of agruments in call below
 
     use param, only: ieast, iwest, jnorth, jsouth, nsub_e, nsub_x
     use private_scratch, only: a2d, a3d
+    use tracer_adv_mod, only: u3_fade_monotone
 
     implicit none               ! are repeated to use the same memory
     integer(kind=4) tile                ! for vertical and horizontal scratch
@@ -26,6 +32,8 @@ contains
     integer(kind=4), intent(in) :: tstep ! the current time-step in the model run
 
 # include "compute_tile_bounds.h"
+
+    if (u3_fade_monotone) call u3_fade_factors(istr,iend,jstr,jend)
 
     call step3d_t_iso_tile( istr,iend,jstr,jend,&
     &A2d(1,1), A2d(1,2), A2d(1,3), A2d(1,4),&
@@ -201,8 +209,11 @@ contains
   use advection, only: t_vadv_pre, t_vadv_cor, t_vadv_reset_cache
   use tracer_adv_mod, only: split_flux, fx3, fe3, scheme, SCHEME_DEFAULT, SCHEME_HSIMT,&
   &any_hsimt, any_mpdata, any_split
+  use tracer_adv_mod, only: u3_fade_monotone, u3fade_u, u3fade_v, fc3
   use tracer_adv_schemes_mod, only: prepare_schemes_step, hsimt_hflux, upstream_hflux,&
   &apply_split_corrector
+  use tracer_adv_schemes_mod, only: monotone_vflux, monotone_ratio, monotone_exchange,&
+  &monotone_apply, monotone_next_level, sw_fup
 #ifdef MARBL
   use marbl_driver, only: marbldrv_column_physics, iALK, iDIC,&
   &is_marbl_step, marbldrv_impose_constant_fe
@@ -785,6 +796,22 @@ contains
     endif   !<-- k > 0
   enddo      !<-- k
 
+    else if (u3_fade_monotone) then
+    ! Faded u3 with the monotone limiter (tracer_adv_schemes_mod): explicit
+    ! vertical high-order fluxes into fc3, then sweep A (R+ and R- of each
+    ! level from the fluxes of the unchanged flux code, with the fade) and
+    ! the R exchange; sweep B applies the limited fluxes after the sources
+    call monotone_vflux(itrc, istr, iend, jstr, jend, FC)
+    do k=1,nz
+# define UPSTREAM_TS
+# define U3_FADE
+# include "compute_horiz_tracer_fluxes.h"
+# undef U3_FADE
+# undef UPSTREAM_TS
+      call monotone_ratio(k, itrc, FX, FE)
+    enddo
+    call monotone_exchange
+
     else   ! third-order upstream horizontal advection
     do k=1,nz
 # define UPSTREAM_TS
@@ -858,9 +885,57 @@ contains
 ! exactly as without split tracers.
   if (split_flux(itrc)) call apply_split_corrector(itrc, istr, iend, jstr, jend, FC)
 
+! u3_fade_monotone, sweep B, after the sources as the split corrector: the
+! horizontal fluxes recomputed by the same code (same values as in sweep A),
+! limited and applied together with the limited explicit vertical fluxes.
+! Diagnostics (diag_trc): advx, advy = C4 (diag_t_adv_hc4); mixx, mixy =
+! limited - C4 (faded upwind part plus the limiter's change); advz = the
+! unlimited explicit vertical flux; the limited one is kept in mono_fcd,
+! so that the limiter's change of it ends up in mixz (row loop).
+  if (u3_fade_monotone) then
+    if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
+      if (.not. allocated(mono_fcd)) then
+        allocate(mono_fcd(1:nx,1:ny,0:nz,size(Tdiag,5))); mono_fcd = 0._8
+      endif
+      do j=1,ny
+        do i=1,nx
+          mono_fcd(i,j,0,td(itrc)) = fc3(i,j,0)
+        enddo
+      enddo
+    endif
+    do k=1,nz
+# define UPSTREAM_TS
+# define U3_FADE
+# include "compute_horiz_tracer_fluxes.h"
+# undef U3_FADE
+# undef UPSTREAM_TS
+      call monotone_apply(k, itrc, FX, FE)
+      if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
+        call diag_t_adv_hc4(k,itrc)
+        do j=1,ny
+          do i=1,nx+1
+            Tdiag(i,j,k,tmixx,td(itrc)) = FX(i,j) - Tdiag(i,j,k,tadvx,td(itrc))
+          enddo
+        enddo
+        do j=1,ny+1
+          do i=1,nx
+            Tdiag(i,j,k,tmixy,td(itrc)) = FE(i,j) - Tdiag(i,j,k,tadvy,td(itrc))
+          enddo
+        enddo
+        do j=1,ny
+          do i=1,nx
+            Tdiag(i,j,k,tadvz,td(itrc)) = fc3(i,j,k)
+            mono_fcd(i,j,k,td(itrc)) = sw_fup(i,j)
+          enddo
+        enddo
+      endif
+      call monotone_next_level
+    enddo
+  endif
+
 enddo     !<-- itrc (horizontal advection and sources)
 
-  if (any_split) call t_vadv_reset_cache   ! the split corrector used the cache
+  if (any_split .or. u3_fade_monotone) call t_vadv_reset_cache   ! the split corrector used the cache
 
 ! Vertical advection, surface fluxes and implicit vertical mixing. The tracer
 ! loop sits inside the row loop so the row's Hz, Akt, Wi and We stay in cache
@@ -869,22 +944,33 @@ enddo     !<-- itrc (horizontal advection and sources)
   do j=jstr,jend
   do itrc=1,nt
 
-    if (.not. split_flux(itrc)) then   ! split tracers: fluxes done above
+    if (.not. (split_flux(itrc) .or. u3_fade_monotone)) then   ! split tracers: fluxes done above
 # include "compute_vert_tracer_fluxes.h"
     endif
 
     if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
+      if (u3_fade_monotone) then
+        ! Limited explicit vertical flux (mono_fcd) applied already: the
+        ! content before it, as for the other tracers
+        do k=1,nz
+          do i=1,nx
+            VFlxD(i,k) = t(i,j,k,nnew,itrc) +dt*pm(i,j)*pn(i,j)&
+            &*(mono_fcd(i,j,k,td(itrc))-mono_fcd(i,j,k-1,td(itrc)))
+          enddo
+        enddo
+      else
       do k=1,nz
         do i=1,nx
           Tdiag(i,j,k,tadvz,td(itrc)) = FC(i,k)
           VFlxD(i,k) = t(i,j,k,nnew,itrc)
         enddo
       enddo
+      endif
     endif
 
 
 
-    if (.not. split_flux(itrc)) then   ! split tracers: already applied
+    if (.not. (split_flux(itrc) .or. u3_fade_monotone)) then   ! split tracers: already applied
       do k=1,nz
         do i=istr,iend
           t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc) -dt*pm(i,j)*pn(i,j)&
