@@ -284,7 +284,6 @@
 ! Misc:
 ! Improve scaling of writing.
 ! Create module and move sections into subroutines.
-! guess_nnodes variable needs a better choice.
 ! Memory demand is higher on expanse than it was for ncjoin. All the auxiliary variables
 ! are using up too much memory, I need to streamline this.
 ! change all netcdf calls to nf90.

@@ -85,7 +85,7 @@ c--#include "netcdf.inc"
       integer           :: nfailed=0      ! number of sets that were not joined
       logical           :: no_set_left    ! the arguments ended with no partial files of an unfinished set
       logical           :: other_set      ! a file of another set came before the set was complete
-      integer           :: guess_nnodes   ! guessed number of input nodes (files) linked to mpi proc for storage array size
+      integer           :: guess_nnodes   ! size of the lists of input nodes (files) linked to an mpi proc: nnodes
       integer           :: deflate_level  ! compression level for joined file
       logical           :: shuffle        ! shuffle on for extra compression (nc3to4z had this).
       integer           :: s_rho          ! vertical rho levels
@@ -1647,10 +1647,12 @@ c**           endif
             ! This will need a smarter algorithm to chose a reasonable array size,
             ! for now do some crude hacks.
             ! If using few cores, then ok to use nnodes. If not then use smaller value. !]
-            if (n_procs<=8) then
-              guess_nnodes=nnodes
-            else if (n_procs<=20) then
-              guess_nnodes=nnodes/4    ! hybrid number > guess_nnodes but < nnodes
+            guess_nnodes=nnodes          ! A proc links at most all nnodes files, and the
+            if (allocated(lnodes_in_proc)) then  ! lists are small. A set with another
+              if (ubound(lnodes_in_proc,1) /= nnodes) then  ! number of files needs
+                deallocate(lnodes_in_proc, start_in, count_in,  ! new ones.
+     &            data_x_in_str, data_x_in_end, data_y_in_str, data_y_in_end)
+              endif
             endif
 #ifdef MPIVERBOSE
             if(my_rank==0) print *,'No. of local MPI arrays copies= ', n_procs
@@ -1662,10 +1664,10 @@ c**           endif
      &        allocate(lnodes_in_proc(guess_nnodes)) ! All nodes if using single proc, as all partitions relevant to 1 proc...
             lnodes_in_proc=-1                        ! Set to safe value
             if (.not. allocated(start_in))
-     &        allocate(start_in(4,guess_nnodes))     ! In theory for a new set of partial files
+     &        allocate(start_in(4,guess_nnodes))     ! For a new set of partial files
             if (.not. allocated(count_in))           ! these arrays should be deallocated and
-     &        allocate(count_in(4,guess_nnodes))     ! reallocated. But since the size if based on
-            start_in(1:2,:)=-1                       ! fixed 'guess_nnodes', should be fine to leave.
+     &        allocate(count_in(4,guess_nnodes))     ! reallocated (above) when the
+            start_in(1:2,:)=-1                       ! number of files changes.
             count_in(1:2,:)=-1  ! set x & y to safe (wrong) value
             start_in(3,:)=1     ! set z
             count_in(3,:)=n_z   ! if 2D variable n_z is set to 1
@@ -1795,13 +1797,6 @@ c**           endif
 
             end do   ! <- nodes
             nnodes_in_proc=p_in_nodes
-            if (nnodes_in_proc > guess_nnodes) then                   ! ERROR: must recomplie ncjoin_mpi
-              write(*,'(/1x,A,I3,2A,I3,A/)') 'ERROR:: guess_nnodes =',  !        with increased guess_nnodes
-     &          guess_nnodes, ' is too low. Must be just >= ',
-     &          'nnodes_in_proc = ', nnodes_in_proc,
-     &          '. Increase guess_nnodes just enough, and recompile!'
-              error stop 'ERROR: guess_nnodes<nnodes_in_proc. See log.'
-            endif
 
 #ifdef MPIVERBOSE
             do p_indx=0,n_procs-1 ![
