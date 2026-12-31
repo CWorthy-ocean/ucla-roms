@@ -85,7 +85,9 @@ module tracer_adv_mod
   public :: SCHEME_DEFAULT, SCHEME_MPDATA, SCHEME_HSIMT
   public :: VSCHEME_U3, VSCHEME_C4, VSCHEME_SPLINE
   public :: any_split, any_hsimt, any_mpdata, fx3, fe3, fc3, rlim
-  public :: u3fade_u, u3fade_v
+  public :: u3_fade_monotone, u3fade_u, u3fade_v, rmp, rmm, report_mono_limit
+  public :: mono_do_check, mono_nlim, mono_nviol, mono_nlow, mono_nneg, mono_vmax,&
+  &mono_cor, mono_anti
 
   integer(kind=4), parameter :: SCHEME_DEFAULT = 0
   integer(kind=4), parameter :: SCHEME_MPDATA  = 1
@@ -116,6 +118,10 @@ module tracer_adv_mod
                                               ! terms and the beta-ratio limiter
   ! Limiter diagnostic (see above): the daily report in the log
   logical           :: posdef_report = .false.
+  ! Faded u3 and monotone limiter on every tracer, and the step interval of
+  ! its bounds check in the log (0: none); not yet read from the namelist
+  logical           :: u3_fade_monotone = .false.
+  integer(kind=4)   :: u3_fade_monotone_check = 0
   namelist /TRACER_ADVECTION_SETTINGS/ active_horizontal, active_vertical,&
   &passive_horizontal, passive_vertical, passive_posdef_limit, mpdata_iters, mpdata_plain,&
   &posdef_report
@@ -141,6 +147,15 @@ module tracer_adv_mod
   ! u- and v-faces, set once per step by u3_fade_factors (step3d_t_mod); 1 at
   ! masked and physical-boundary faces.
   real(kind=8), allocatable :: u3fade_u(:,:,:), u3fade_v(:,:,:)
+  ! Zalesak R+ (rmp) and R- (rmm) of each cell, halo of 1 (ghosts at the
+  ! domain edge stay 1)
+  real(kind=8), allocatable :: rmp(:,:,:), rmm(:,:,:)
+  ! u3_fade_monotone_check: true on a checked step; per-tracer sums of the
+  ! checked steps (report_mono_limit), allocated only with the check on
+  logical :: mono_do_check = .false.
+  integer(kind=8), allocatable :: mono_nlim(:), mono_nviol(:), mono_nlow(:), mono_nneg(:)
+  real(kind=8), allocatable :: mono_vmax(:), mono_cor(:), mono_anti(:)
+  integer(kind=4) :: mono_nstep = 0
 
   ! posdef_report: sums since the last report, (.., itrc, path): cells with
   ! R < 1 per third of the levels (1 top, 2 middle, 3 bottom; kband(k)), of
@@ -550,6 +565,46 @@ contains
     lim_rmin = 1._8
 
   end subroutine report_posdef_limit
+
+!------------------------------------------------------------------------------
+  subroutine report_mono_limit
+    ! u3_fade_monotone_check: after a checked step (mono_do_check), sum the
+    ! limiter's counts over the ranks, print them (master) and reset them;
+    ! then decide whether the next step is checked. Collective: every rank
+    ! calls it once per step (main, after t3dmix). No-op without the check.
+#ifdef MPI
+    use mpi_f08, only: mpi_allreduce, mpi_integer8, mpi_double_precision,&
+    &mpi_sum, mpi_max, mpi_in_place
+#endif
+    integer(kind=4) :: itrc, ierr
+    integer(kind=8) :: ibuf(4*nt)
+    real(kind=8) :: rbuf(2*nt)
+
+    if (.not. allocated(mono_nlim)) return
+    mono_nstep = mono_nstep + 1
+    if (mono_do_check) then
+      ibuf = [mono_nlim, mono_nviol, mono_nlow, mono_nneg]
+      rbuf = [mono_cor, mono_anti]
+#ifdef MPI
+      call mpi_allreduce(mpi_in_place, ibuf, 4*nt, mpi_integer8, mpi_sum, ocean_grid_comm, ierr)
+      call mpi_allreduce(mpi_in_place, rbuf, 2*nt, mpi_double_precision, mpi_sum, ocean_grid_comm, ierr)
+      call mpi_allreduce(mpi_in_place, mono_vmax, nt, mpi_double_precision, mpi_max, ocean_grid_comm, ierr)
+#endif
+      if (mynode == 0) then
+        do itrc = 1, nt
+          write(*,'(1x,A,I0,A,A,A,I0,A,I0,A,I0,A,I0,A,ES9.2,A,ES10.3,A,ES10.3)') 'mono limiter, step ',&
+          &mono_nstep, ', ', trim(t_vname(itrc)), ': limited cells ', ibuf(itrc), ', outside bounds ',&
+          &ibuf(nt+itrc), ', upwind outside t(n) bounds ', ibuf(2*nt+itrc), ', negative ',&
+          &ibuf(3*nt+itrc), ', max excess ', mono_vmax(itrc), ', removed ', rbuf(itrc),&
+          &' of antidiffusive ', rbuf(nt+itrc)
+        enddo
+      endif
+      mono_nlim = 0; mono_nviol = 0; mono_nlow = 0; mono_nneg = 0; mono_vmax = 0._8
+      mono_cor = 0._8; mono_anti = 0._8
+    endif
+    mono_do_check = (mod(mono_nstep+1, u3_fade_monotone_check) == 0)
+
+  end subroutine report_mono_limit
 
 !------------------------------------------------------------------------------
   subroutine exchange_posdef_ratio
