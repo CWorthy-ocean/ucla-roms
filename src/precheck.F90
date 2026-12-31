@@ -37,6 +37,7 @@ module precheck
   &wrt_cdr_avg, cdr_monthly_averages
 #endif
 #ifdef MARBL
+  use scalars, only: period_is_whole
   use scalars, only: dt
   use marbl_driver, only: marbl_timestep_ratio
 #endif
@@ -181,7 +182,7 @@ contains
     if (.not. avg_enabled) return
 
     marbl_dt = dt*marbl_timestep_ratio
-    if (mod(avg_period, marbl_dt) /= 0) then
+    if (.not. period_is_whole(avg_period, marbl_dt)) then
       write(error_info,*) trim(label)//" = ", avg_period,&
       &" s is not a whole multiple of the MARBL timestep ROMS uses",&
       &" (marbl_timestep rounded to a multiple of dt) = ", marbl_dt,&

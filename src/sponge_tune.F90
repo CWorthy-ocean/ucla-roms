@@ -12,6 +12,7 @@ module sponge_tune
   &nf90_open, nf90_put_att, nf90_close,&
   &nf90_redef, nf90_enddef
   use nc_read_write, only: nccreate, ncread, ncwrite, nc_fill_record
+  use scalars, only: period_reached
   use scalars, only: iic, tdays, time, dt
   use dimensions, only: nx, ny, npx, npy
   use calc_pflx_mod, only: up, vp
@@ -373,7 +374,7 @@ contains
 
     output_time = output_time + dt
     call calc_spn_avg
-    if (output_time>=output_period_sponge .and. wrt_sponge) then
+    if (period_reached(output_time, output_period_sponge) .and. wrt_sponge) then
       call write_sp_tune
       output_time = 0
     endif

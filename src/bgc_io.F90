@@ -41,6 +41,7 @@ module bgc_io
   use netcdf, only:&
   &nf90_write, nf90_open, nf90_close, nf90_redef, nf90_enddef,&
   &nf90_double, nf90_put_att
+  use scalars, only: period_is_whole, period_reached
   use scalars, only: nt, time, nz, dt, iic, nnew, tdays
   use dimensions, only: i0, i1, j0, j1, xi_rho, eta_rho&
   &, ds_xr, ds_yr, ds_zr, ds_xu, ds_yv, ds_zw
@@ -172,7 +173,7 @@ contains
     integer(kind=4)                :: itrc, itavg, ierr
     logical,save           :: first_step_his=.true.
 
-    if (wrt_bgc_his .and. mod(output_period_bgc_his, dt) /= 0) then
+    if (wrt_bgc_his .and. .not. period_is_whole(output_period_bgc_his, dt)) then
       write(error_info, *)&
       &"dt (", dt, ") is not a factor of ",&
       &"output_period_bgc_his (",&
@@ -183,7 +184,7 @@ contains
       &info=error_info)
     endif
 
-    if (wrt_bgc_avg .and. mod(output_period_bgc_avg,dt) /= 0) then
+    if (wrt_bgc_avg .and. .not. period_is_whole(output_period_bgc_avg, dt)) then
       write(error_info, *)&
       &"dt (", dt, ") is not a factor of ",&
       &"output_period_bgc_avg (",&
@@ -209,7 +210,7 @@ contains
 !     &       'period =', output_period_bgc_avg, 'rec =', record_avg
 !        endif
 
-      if (output_time_avg>=output_period_bgc_avg) then  ! time for an output
+      if (period_reached(output_time_avg, output_period_bgc_avg)) then  ! time for an output
         if (mod(record_avg,nrpf_bgc_avg)==0) then
           if (mynode == 0) then
             call create_bgc_file(fname_avg,avg)
@@ -266,7 +267,7 @@ contains
 !     &       'period =', output_period_bgc_his, 'rec =', record_his
 !        endif
 
-      if (output_time_his>=output_period_bgc_his .or.&
+      if (period_reached(output_time_his, output_period_bgc_his) .or.&
       &output_time_his==0                 ) then  ! time for an output
         if (mod(record_his,nrpf_bgc_his)==0) then
           if (mynode == 0) then
@@ -321,7 +322,7 @@ contains
 !     &       'period =', output_period_bgc_avg, 'rec =', record_avg
 !        endif
 
-      if (output_time_avg>=output_period_bgc_avg) then  ! time for an output
+      if (period_reached(output_time_avg, output_period_bgc_avg)) then  ! time for an output
         if (mod(record_avg,nrpf_bgc_avg)==0) then
           call create_bgc_file(fname_avg,avg)
           record_avg = 0
@@ -365,7 +366,7 @@ contains
 !     &       'period =', output_period_bgc_his, 'rec =', record_his
 !        endif
 
-      if (output_time_his>=output_period_bgc_his .or.&
+      if (period_reached(output_time_his, output_period_bgc_his) .or.&
       &output_time_his==0                 ) then  ! time for an output
         if (mod(record_his,nrpf_bgc_his)==0) then
           call create_bgc_file(fname_his,avg)
@@ -409,7 +410,7 @@ contains
     integer(kind=4)                :: itrc, ierr, idiag
     logical,save           :: first_step_dia_his=.true.
 
-    if (wrt_bgc_dia_his .and. mod(output_period_bgc_dia_his, dt) /= 0) then
+    if (wrt_bgc_dia_his .and. .not. period_is_whole(output_period_bgc_dia_his, dt)) then
       write(error_info, *)&
       &"dt (", dt, ") is not a factor of ",&
       &"output_period_bgc_dia_his (",&
@@ -420,7 +421,7 @@ contains
       &info=error_info)
     endif
 
-    if (wrt_bgc_dia_avg .and. mod(output_period_bgc_dia_avg,dt) /= 0) then
+    if (wrt_bgc_dia_avg .and. .not. period_is_whole(output_period_bgc_dia_avg, dt)) then
       write(error_info, *)&
       &"dt (", dt, ") is not a factor of ",&
       &"output_period_bgc_dia_avg (",&
@@ -442,7 +443,7 @@ contains
         if (is_marbl_step(iic)) call accumulate_dia_bgc
       endif
 
-      if (output_time_dia_avg>=output_period_bgc_dia_avg) then  ! time for an output
+      if (period_reached(output_time_dia_avg, output_period_bgc_dia_avg)) then  ! time for an output
         call finalize_dia_bgc                            ! sums -> averages
         if (mod(record_dia_avg,nrpf_bgc_dia_avg)==0) then
           if (mynode == 0) then
@@ -499,7 +500,7 @@ contains
         if (is_marbl_step(iic)) call accumulate_dia_bgc
       endif
 
-      if (output_time_dia_avg>=output_period_bgc_dia_avg) then  ! time for an output
+      if (period_reached(output_time_dia_avg, output_period_bgc_dia_avg)) then  ! time for an output
         call finalize_dia_bgc                            ! sums -> averages
         if (mod(record_dia_avg,nrpf_bgc_dia_avg)==0) then
           call create_bgc_dia_file(fname_avg,.true.)
@@ -544,7 +545,7 @@ contains
       endif
       first_step_dia_his=.false.
 
-      if (output_time_dia_his>=output_period_bgc_dia_his .or.&
+      if (period_reached(output_time_dia_his, output_period_bgc_dia_his) .or.&
       &output_time_dia_his==0                     ) then  ! time for an output
         if (mod(record_dia_his,nrpf_bgc_dia_his)==0) then
           if (mynode == 0) then
@@ -599,7 +600,7 @@ contains
       endif
       first_step_dia_his=.false.
 
-      if (output_time_dia_his>=output_period_bgc_dia_his .or.&
+      if (period_reached(output_time_dia_his, output_period_bgc_dia_his) .or.&
       &output_time_dia_his==0                     ) then  ! time for an output
         if (mod(record_dia_his,nrpf_bgc_dia_his)==0) then
           call create_bgc_dia_file(fname_his,.false.)

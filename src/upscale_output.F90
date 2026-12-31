@@ -29,6 +29,7 @@ module upscale_output
 #endif
   use ocean_vars, only: hz
   use basic_output, only: vn=>vname
+  use scalars, only: period_reached
   use scalars, only: nz, dt, time
   use pio_roms, only: pio_gtype
 #ifdef PARALLEL_IO
@@ -583,7 +584,7 @@ contains
     call calc_average
     otime = otime + dt
 
-    if (otime>=output_period_upscale) call wrt_upscale_record(time+dt)
+    if (period_reached(otime, output_period_upscale)) call wrt_upscale_record(time+dt)
 
   end subroutine wrt_upscale  !]
 !----------------------------------------------------------------------

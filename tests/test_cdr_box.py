@@ -338,6 +338,26 @@ def test_nhmg_closed_box_runs(box_diag_conf, box_cdr_file, input_dir, tmp_path):
             assert ds[var].any(), var
 
 
+def test_dt_not_exact_in_binary(box_conf, box_cdr_file, input_dir, tmp_path):
+    """A dt that is not exact in binary (7.2) is accepted when an output period is a whole
+    number of steps. mod(360, 7.2) is not 0 in floating point, so ROMS refused the run
+    ("dt is not a factor of output_period_his"), and the sum of 50 steps of 7.2 falls short
+    of 360, so with the factor check passed the record came a step late (at 367.2 s).
+    Records come at steps 50 and 100 (and the initial one), 360 s apart."""
+    nml = box_namelist(input_dir, box_cdr_file)
+    nml["TIME_STEPPING"].update({"dt": 7.2, "ntimes": 100})
+    nml["BASIC_OUTPUT_SETTINGS"].update({"output_period_his": 360, "nrpf_his": 10})
+    log = box_conf.run(nml, cwd=tmp_path, capture_output=True)
+    assert "is not a factor of" not in log
+    times = []
+    for piece in sorted(tmp_path.glob("roms_his.*.0.nc")):
+        with xr.open_dataset(piece, decode_times=False) as ds:
+            times += [float(t) for t in ds["ocean_time"].values]
+    times.sort()
+    assert len(times) == 3, times       # the initial state, steps 50 and 100
+    assert np.allclose(np.diff(times), 360.0, rtol=0, atol=1e-6), times
+
+
 PERIODIC = {"ew": (True, False), "ns": (False, True), "both": (True, True)}
 
 

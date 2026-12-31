@@ -18,6 +18,7 @@ module surf_flux
   use netcdf, only:&
   &nf90_global, nf90_write, nf90_nofill,&
   &nf90_open, nf90_put_att, nf90_close, nf90_set_fill, nf90_redef
+  use scalars, only: period_reached
   use scalars, only: dt, iic, nt, tdays, time, day2sec
   use pio_roms, only: pio_gtype
 #ifdef PARALLEL_IO
@@ -623,7 +624,7 @@ subroutine wrt_sflux  ![
 
   if (sflx_avg) call calc_sflx_avg
 
-  if (output_time>=output_period_sflx) then  ! time for an output
+  if (period_reached(output_time, output_period_sflx)) then  ! time for an output
     output_time = 0
     navg_sflx   = 0
 

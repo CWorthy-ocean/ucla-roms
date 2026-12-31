@@ -18,6 +18,7 @@ module frc_output
   use netcdf, only:&
   &nf90_double, nf90_noerr, nf90_write, nf90_put_att,&
   &nf90_open, nf90_close, nf90_redef, nf90_enddef
+  use scalars, only: period_reached
   use scalars, only: nz, dt, iic, tdays, time
 #ifdef MARBL
   use marbl_driver, only: iALK, iDIC, iALK_alt, iDIC_alt
@@ -225,7 +226,7 @@ contains
     if (wrt_frc_avg) call calc_average
     output_time = output_time + dt
 
-    if (output_time>=output_period_frc) then
+    if (period_reached(output_time, output_period_frc)) then
 #ifdef PARALLEL_IO
       record = record+1
       if (mynode == 0) then

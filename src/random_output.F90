@@ -16,6 +16,7 @@ module random_output
   &nf90_noerr, nf90_write, nf90_open,&
   &nf90_put_att, nf90_close, nf90_double,&
   &nf90_set_fill, nf90_fill, nf90_def_var_fill, nf90_redef
+  use scalars, only: period_reached
   use scalars, only: dt, iic, knew, nnew, tdays, time
   use ocean_vars, only: zeta, u, v, Hz
   use error_handling_mod, only: error_log
@@ -135,7 +136,7 @@ contains
 
     output_time = output_time + dt
 
-    if (output_time>=output_period_random) then
+    if (period_reached(output_time, output_period_random)) then
 
       ! Start a new file when the current one is full (nrpf_random records),
       ! then write this record. Previously the whole write sat inside the

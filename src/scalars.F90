@@ -161,6 +161,10 @@ module scalars
   ! tnu2 and akt_bak lists may hold values for this many tracers, as in the GPU code
   integer(kind=4), parameter :: max_nml_tracers = 512
   public read_nml_scalars, check_ndtfast
+  real(kind=8), parameter :: period_tol = 1.e-9_8   ! relative tolerance of period_is_whole and period_reached
+  interface period_reached
+    module procedure period_reached_r, period_reached_i
+  end interface period_reached
 contains
 
   subroutine read_nml_scalars
@@ -443,5 +447,32 @@ contains
     ana_vmix_on = vmix_scheme == 'analytical'
   end subroutine read_vertical_mixing
 
+  logical function period_is_whole(period, step)  ![
+    ! the period is a whole number of steps of length step, to a relative 1e-9: a dt that is not exact in
+    ! binary (7.2) has no exact whole multiples, so mod(period, dt) is not 0 for a period of 100 steps
+    implicit none
+    real(kind=8), intent(in) :: period, step
+    real(kind=8) :: r
+    r = period/step
+    period_is_whole = abs(r - anint(r)) <= period_tol*max(1._8, r)   ! anint: no integer overflow for long periods
+  end function period_is_whole  !]
+
+  logical function period_reached_r(otime, period)  ![
+    ! an output timer (otime accumulates dt every step, and is reset after each output) has reached its
+    ! period. With a dt not exact in binary the sum of a whole number of steps can fall a rounding error
+    ! short of the period, so the test allows 1e-9 of the period or of a step: a period that is not a
+    ! whole number of steps is reached at the first step past it, as before.
+    implicit none
+    real(kind=8), intent(in) :: otime, period
+    period_reached_r = otime >= period - period_tol*max(abs(period), dt)
+  end function period_reached_r  !]
+
+  logical function period_reached_i(otime, period)  ![
+    ! as period_reached_r, for a period read as an integer (output_period_diag)
+    implicit none
+    real(kind=8), intent(in) :: otime
+    integer(kind=4), intent(in) :: period
+    period_reached_i = period_reached_r(otime, dble(period))
+  end function period_reached_i  !]
 
 end module scalars

@@ -22,6 +22,7 @@ module basic_output
   use sponge_tune, only:  wrt_rst_ub, apply_sponge_tune
   use calc_pflx_mod, only: wrt_rst_diag_slow, calc_pflx
   use implicit_fs_mod, only: fs_rst_def, fs_rst_wrt, fs_rst_wrt_scal
+  use scalars, only: period_is_whole, period_reached
   use scalars, only:&
   &NT, iic, knew, nstp, time,&
   &nz, dt, nnew, tdays,&
@@ -176,7 +177,7 @@ contains                  !]
     character(len=1024) :: error_info
 
 
-    if (wrt_file_his .and. mod(output_period_his, dt) /= 0) then
+    if (wrt_file_his .and. .not. period_is_whole(output_period_his, dt)) then
       write(error_info, *)&
       &"dt (", dt, ") is not a factor of ",&
       &"output_period_his (",&
@@ -187,7 +188,7 @@ contains                  !]
       &info=error_info)
     endif
 
-    if (wrt_file_avg .and. mod(output_period_avg,dt) /= 0) then
+    if (wrt_file_avg .and. .not. period_is_whole(output_period_avg, dt)) then
       write(error_info, *)&
       &"dt (", dt, ") is not a factor of ",&
       &"output_period_avg (",&
@@ -392,7 +393,7 @@ contains                  !]
       endif
 
 
-      if (output_time_his>=output_period_his.or.present(special) ) then
+      if (period_reached(output_time_his, output_period_his).or.present(special) ) then
 
         if (initial) then
           if (mynode==0) print *,'Writing initial history file'
@@ -608,7 +609,7 @@ contains                  !]
 
       output_time_avg = output_time_avg + dt
 
-      if (output_time_avg>=output_period_avg) then
+      if (period_reached(output_time_avg, output_period_avg)) then
 
         ! save info to netcdf
         avg_output = ''
@@ -793,12 +794,12 @@ contains                  !]
 !     first_step=.false.                                             ! as first step the ocean_vars values are for t=0
         output_time_rst = output_time_rst + dt
 
-        if (output_time_rst    >=output_period_rst&
+        if (period_reached(output_time_rst, output_period_rst)&
         &.or.&
-        &output_time_rst+dt >=output_period_rst&         ! timestep before
+        &period_reached(output_time_rst+dt, output_period_rst)&         ! timestep before
         &) then
           call wrt_restart_file
-          if (output_time_rst>=output_period_rst) then
+          if (period_reached(output_time_rst, output_period_rst)) then
             output_time_rst=0                             ! catch for exact restart to not
           endif                                             ! reset the time
         endif ! it output_time > output_period

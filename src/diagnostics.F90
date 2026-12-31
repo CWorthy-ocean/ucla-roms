@@ -13,6 +13,7 @@ module diagnostics
   &nf90_redef, nf90_enddef
   use tracers, only: wrt_t_dia, t_vname, t
   use ocean_vars, only: flxu, flxv, u, v, z_w, hz, wi, we
+  use scalars, only: period_reached
   use scalars, only: nt
   use scalars, only:&
   &dt, iic, tdays, time, nrhs, nz, nnew
@@ -605,7 +606,7 @@ contains
 
     output_time = output_time + dt
 
-    if (output_time>=output_period_diag) then  ! time for an output
+    if (period_reached(output_time, output_period_diag)) then  ! time for an output
 
       ! store averaging timescale in diagnostic output file
       if (diag_avg) then

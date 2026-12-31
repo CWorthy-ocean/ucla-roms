@@ -71,7 +71,7 @@ module extract_data
   &nf90_def_var, nf90_inq_dimid, nf90_noerr, nf90_redef, nf90_enddef
   use tracers, only: t, t_vname, t_lname, t_units, iTandS  ! need to get names of tracers
   use ocean_vars, only: zeta, ubar, vbar, u, v, hz, hz_u
-  use scalars, only: dt, knew, nnew, time, tdays, pi
+  use scalars, only: dt, knew, nnew, time, tdays, pi, period_reached
   use param, only: isalt, nt, itemp, isw_corn, jsw_corn, use_marbl,&
   &nt_passive, mynode, lm, mm, nz, ocean_grid_comm, nt_cdr_oae, nt_cdr_dor,&
   &max_extract_chd, max_name_size, salinity
@@ -1042,7 +1042,7 @@ contains
 
     otime = otime + dt
 
-    if (otime>=output_period_extract) then
+    if (period_reached(otime, output_period_extract)) then
 
       if (obj(1)%record==nrpf_extract) then
         call close_extract_files
