@@ -1,0 +1,1 @@
+``ncjoin_mpi`` copies time-dependent variables that are not split across ranks, such as ``time_step``, of any numeric type: integer and single-precision ones overran a buffer, which could corrupt them or crash, and byte and short ones were not read from the input.

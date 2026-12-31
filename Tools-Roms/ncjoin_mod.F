@@ -1903,17 +1903,12 @@ c**           endif
                   endif
                   size=size*count(j)
                 enddo
-                if (vartype(i) .eq. nf90_char .or.
-     &              vartype(i) .eq. nf90_byte) then
-                  size=size*1
-                elseif (vartype(i) .eq. nf90_short) then
-                  size=size*2
-                elseif (vartype(i) .eq. nf90_int .or.
-     &                  vartype(i) .eq. nf90_float) then
-                  size=size*4
-                elseif (vartype(i) .eq. nf90_double) then
-                  size=size*8
-                else
+                if (vartype(i) .ne. nf90_char  .and.
+     &              vartype(i) .ne. nf90_byte  .and.
+     &              vartype(i) .ne. nf90_short .and.
+     &              vartype(i) .ne. nf90_int   .and.
+     &              vartype(i) .ne. nf90_float .and.
+     &              vartype(i) .ne. nf90_double) then
                   lvar=lenstr(vname(i))
                   write(*,'(/8x,3A/)')  '### ERROR: variable ''',
      &                  vname(i)(1:lvar), ''' has unknown type.'
@@ -1921,23 +1916,15 @@ c**           endif
                 endif
 !                if (size .gt. 8*max_buff_size) then ! DevinD uncommented quick fix
                   if (allocated(buff)) deallocate(buff)
-                  max_buff_size=(size+7)/8
-                  allocate(buff(max_buff_size))
+                  max_buff_size=size       ! elements: nf90_get_var converts
+                  allocate(buff(max_buff_size))  ! every type to buff (real*8)
 #ifdef MPIVERBOSE
                   if(my_rank==0) write(*,*)
      &              '1D var: allocated "buff" with max_buff_size =', max_buff_size
 #endif
 !                endif
 
-                if (vartype(i) .eq. nf90_char) then
-
-                elseif (vartype(i) .eq. nf90_int) then
-                  ierr=nf90_get_var(ncid(0),vid(i,0),buff,
-     &                                    start,count)
-                elseif (vartype(i) .eq. nf90_float) then
-                  ierr=nf90_get_var(ncid(0), vid(i,0),buff,
-     &                                    start,count)
-                elseif (vartype(i) .eq. nf90_double) then
+                if (vartype(i) .ne. nf90_char) then
                   ierr=nf90_get_var(ncid(0), vid(i,0),buff,
      &                                    start,count)
                 endif
