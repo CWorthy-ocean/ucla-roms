@@ -68,7 +68,7 @@ module tracer_adv_mod
   use error_handling_mod, only: error_log
   use scalars, only: nt, dt
   use tracers, only: t_vname, iTandS
-  use param, only: mynode, np_xi, np_eta, ocean_grid_comm, nt_cdr_oae, nt_cdr_dor
+  use param, only: mynode, np_xi, np_eta, ocean_grid_comm, nt_cdr_oae, nt_cdr_dor, lm, mm
   use dimensions, only: nx, ny, nz, bf, inode, jnode
   use grid, only: pm, pn, rmask
   use roms_mpi, only: exchange_xxx
@@ -85,6 +85,7 @@ module tracer_adv_mod
   public :: SCHEME_DEFAULT, SCHEME_MPDATA, SCHEME_HSIMT
   public :: VSCHEME_U3, VSCHEME_C4, VSCHEME_SPLINE
   public :: any_split, any_hsimt, any_mpdata, fx3, fe3, fc3, rlim
+  public :: u3fade_u, u3fade_v
 
   integer(kind=4), parameter :: SCHEME_DEFAULT = 0
   integer(kind=4), parameter :: SCHEME_MPDATA  = 1
@@ -135,6 +136,11 @@ module tracer_adv_mod
   ! Limiting factor of each cell, with a halo of 1 for the donor lookup of
   ! the faces on the tile edge (shape expected by exchange_xxx: 1-bf:n+bf).
   real(kind=8), allocatable :: rlim(:,:,:)
+
+  ! u3_fade_monotone only. Fade factor of the upwind part of the u3 flux at
+  ! u- and v-faces, set once per step by u3_fade_factors (step3d_t_mod); 1 at
+  ! masked and physical-boundary faces.
+  real(kind=8), allocatable :: u3fade_u(:,:,:), u3fade_v(:,:,:)
 
   ! posdef_report: sums since the last report, (.., itrc, path): cells with
   ! R < 1 per third of the levels (1 top, 2 middle, 3 bottom; kband(k)), of

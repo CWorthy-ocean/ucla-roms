@@ -37,6 +37,149 @@ contains
     &)
   end subroutine step3d_t
 
+  subroutine u3_fade_factors(istr,iend,jstr,jend)
+! u3_fade_monotone (TRACER_ADVECTION_SETTINGS): fade of the dissipative
+! (upwind) part of the third-order upstream (u3) horizontal tracer flux where
+! model levels cross density surfaces steeply. Always together with the
+! monotone limiter (tracer_adv_schemes_mod), which keeps the faded u3 bounded.
+!
+! u3 = C4 + D, where D = (1/12)*(curv(i)-curv(i-1))*|FlxU| acts as a
+! biharmonic diffusion along s-levels with coefficient B ~ |u| dx^3/12.
+! Along a level that crosses S density levels per grid cell, the cross-
+! density part of that along-s flux scales as B*S^2 (S in units of the mean
+! per-level density step). So with D -> g*D and
+!     g = max(U3F_GMIN, min(1, (U3F_S0/S)**2)),
+! the cross-density flux is held at about B*S0^2 for S0 < S < S0/sqrt(GMIN)
+! and is GMIN*B*S^2 beyond. With S0 = 1, GMIN = 0.06: B for 1 < S < 4.1,
+! then 0.06*B*S^2.
+!
+! S at a face = |along-s adiabatic density difference across the face| /
+! (mean of max(rho(k)-rho(k+1),0) + rho0*f^2*dz/g over the two columns and
+! the w-levels max(k-1,1)..min(k,nz-1)); the numerator is the elementary
+! difference of prsgrd (unsmoothed, no f^2 term), with the same EOS
+! handling as the adv_isoneutral slopes. Not applied in the surface and
+! bottom boundary layers: g_eff = 1 - tp*(1-g), tp = cfs*(2-cfs)*cfb*(2-cfb),
+! cfs = min(1, depth/max(50 m, hbls)), cfb = min(1, height/max(50 m, hbbl)).
+! Masked faces and the faces of physical (open or closed) boundaries keep
+! g = 1 (set at allocation, tracer_adv_mod). Inputs are valid in the halo:
+! rho1, qp1, rho, z_r, z_w (extended bounds), f, hbls, hbbl (exchanged).
+    use tracer_adv_mod, only: u3fade_u, u3fade_v
+    use mixing, only:&
+    &hbls,&     ! lmd_kpp only
+    &hbbl       ! lmd_bkpp only
+    use eos_vars, only: qp2, qp1, rho1   ! eos = 'nonlinear'
+    use eos_vars, only: rho              ! eos = 'linear'
+    use numerics_settings_mod, only: nonlin_eos
+    use grid, only: umask, vmask, f
+    use ocean_vars, only: z_r, z_w
+    use scalars, only: nz, g, rho0, lmd_kpp, lmd_bkpp
+    use roms_mpi, only: exchange_xxx
+    use dimensions, only: inode, jnode
+    use param, only: np_eta, np_xi
+    implicit none
+    integer(kind=4), intent(in) :: istr,iend,jstr,jend
+    real(kind=8), parameter :: U3F_S0=1._8     ! levels crossed per cell at full u3
+    real(kind=8), parameter :: U3F_GMIN=0.06_8 ! floor of g
+    real(kind=8), parameter :: U3F_HMIN=50._8  ! minimum boundary-layer thickness [m]
+    integer(kind=4) i,j,k, kw, kwa,kwb
+    real(kind=8) r0g, dpth, dRz, dRs, num, den, gf, tp, cfs, cfb, hsl, hbl, cnt
+    real(kind=8) dRzc(istr-1:iend+1,jstr-1:jend+1)   ! per-column stratification at level k
+
+# include "compute_auxiliary_bounds.h"
+
+    if (nz < 2) return   ! no stratification measure: plain u3
+    r0g=rho0/g
+    do k=1,nz
+      kwa=max(k-1,1)
+      kwb=min(k,nz-1)
+      cnt=1._8/real(kwb-kwa+1,8)
+      do j=jstrV-1,jend          ! columns of the u- and v-faces set below
+        do i=istrU-1,iend
+          dRzc(i,j)=0._8
+          do kw=kwa,kwb
+            if (nonlin_eos) then
+              dpth=-0.5_8*(z_r(i,j,kw+1)+z_r(i,j,kw))
+              dRz=rho1(i,j,kw)-rho1(i,j,kw+1)+(qp1(i,j,kw)-qp1(i,j,kw+1))&
+              &*dpth*(1._8-2._8*qp2*dpth)
+            else
+              dRz=rho(i,j,kw)-rho(i,j,kw+1)
+            endif
+            dRzc(i,j)=dRzc(i,j)+max(dRz,0._8)+r0g*f(i,j)**2&
+            &*(z_r(i,j,kw+1)-z_r(i,j,kw))
+          enddo
+          dRzc(i,j)=dRzc(i,j)*cnt
+        enddo
+      enddo
+
+      do j=jstr,jend             ! u-faces; istr (west) and iend+1 (east)
+        do i=istrU,iend          ! of a physical boundary keep 1
+          gf=1._8
+          if (umask(i,j) > 0.5_8) then
+            if (nonlin_eos) then
+              dpth=-0.5_8*(z_r(i,j,k)+z_r(i-1,j,k))
+              dRs=rho1(i,j,k)-rho1(i-1,j,k)+(qp1(i,j,k)-qp1(i-1,j,k))&
+              &*dpth*(1._8-qp2*dpth)
+            else
+              dRs=rho(i,j,k)-rho(i-1,j,k)
+            endif
+            num=(U3F_S0*0.5_8*(dRzc(i-1,j)+dRzc(i,j)))**2
+            den=dRs**2
+            if (den > num) then  ! S > S0; den > 0, no division by zero
+              gf=max(U3F_GMIN, num/den)
+              hsl=U3F_HMIN
+              hbl=U3F_HMIN
+              if (lmd_kpp)  hsl=max(U3F_HMIN, 0.5_8*(hbls(i-1,j)+hbls(i,j)))
+              if (lmd_bkpp) hbl=max(U3F_HMIN, 0.5_8*(hbbl(i-1,j)+hbbl(i,j)))
+              cfs=min(1._8, 0.5_8*(z_w(i-1,j,nz)+z_w(i,j,nz)&
+              &-z_r(i-1,j,k)-z_r(i,j,k))/hsl)
+              cfb=min(1._8, 0.5_8*(z_r(i-1,j,k)+z_r(i,j,k)&
+              &-z_w(i-1,j,0)-z_w(i,j,0))/hbl)
+              tp=cfs*(2._8-cfs)*cfb*(2._8-cfb)
+              gf=1._8-tp*(1._8-gf)
+            endif
+          endif
+          u3fade_u(i,j,k)=gf
+        enddo
+      enddo
+
+      do j=jstrV,jend            ! v-faces; jstr (south) and jend+1 (north)
+        do i=istr,iend           ! of a physical boundary keep 1
+          gf=1._8
+          if (vmask(i,j) > 0.5_8) then
+            if (nonlin_eos) then
+              dpth=-0.5_8*(z_r(i,j,k)+z_r(i,j-1,k))
+              dRs=rho1(i,j,k)-rho1(i,j-1,k)+(qp1(i,j,k)-qp1(i,j-1,k))&
+              &*dpth*(1._8-qp2*dpth)
+            else
+              dRs=rho(i,j,k)-rho(i,j-1,k)
+            endif
+            num=(U3F_S0*0.5_8*(dRzc(i,j-1)+dRzc(i,j)))**2
+            den=dRs**2
+            if (den > num) then
+              gf=max(U3F_GMIN, num/den)
+              hsl=U3F_HMIN
+              hbl=U3F_HMIN
+              if (lmd_kpp)  hsl=max(U3F_HMIN, 0.5_8*(hbls(i,j-1)+hbls(i,j)))
+              if (lmd_bkpp) hbl=max(U3F_HMIN, 0.5_8*(hbbl(i,j-1)+hbbl(i,j)))
+              cfs=min(1._8, 0.5_8*(z_w(i,j-1,nz)+z_w(i,j,nz)&
+              &-z_r(i,j-1,k)-z_r(i,j,k))/hsl)
+              cfb=min(1._8, 0.5_8*(z_r(i,j-1,k)+z_r(i,j,k)&
+              &-z_w(i,j-1,0)-z_w(i,j,0))/hbl)
+              tp=cfs*(2._8-cfs)*cfb*(2._8-cfb)
+              gf=1._8-tp*(1._8-gf)
+            endif
+          endif
+          u3fade_v(i,j,k)=gf
+        enddo
+      enddo
+    enddo
+
+    ! The fluxes use u-faces istr..iend+1 and v-faces jstr..jend+1: the
+    ! eastern and northern ones of an interior subdomain come from the
+    ! neighbour (one halo cell, no corners needed)
+    call exchange_xxx(u3fade_u, u3fade_v, exch_bf=1, do_corn=.false.)
+  end subroutine u3_fade_factors
+
   subroutine step3d_t_iso_tile( istr,iend,jstr,jend, WC,FC,CF,DC&
   &,  FX,FE, wrk1&
   &, FSC,dTdz,dTdx,dTde&
