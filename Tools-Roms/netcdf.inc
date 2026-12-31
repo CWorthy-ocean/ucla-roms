@@ -9,7 +9,8 @@
      &   nf_netcdf4=4096,   nf_nowrite=0,   nf_write=1,   nf_chunked=0,
      &   nf_nofill=256, nf_unlimited=0, nf_global=0,
      &   nf_format_classic=1,  nf_format_64bit=2, nf_format_netcdf4=3,
-     &   nf_format_netcdf4_classic=4,  nf_enameinuse=-42,  nf_noerr=0
+     &   nf_format_netcdf4_classic=4,  nf_enameinuse=-42,  nf_noerr=0,
+     &   nf_int64=10
 
       integer, external :: nf_open, nf_inq, nf_inq_format,
      &   nf_inq_ndims,    nf_inq_nvars, nf_inq_unlimdim, nf_inq_dim,
@@ -40,6 +41,8 @@
      &   nf_put_var1_int,  nf_put_var1_real, nf_put_var1_double,
      &   nf_put_vara_text, nf_put_vara_int1, nf_put_vara_int2,
      &   nf_put_vara_int,  nf_put_vara_real, nf_put_vara_double,
+     &   nf_get_var_int64, nf_get_vara_int64,
+     &   nf_put_var_int64, nf_put_vara_int64,
      &   nf_sync,          nf_close
 
       character(len=80), external :: nf_strerror

@@ -96,10 +96,11 @@ c--#define VERBOSE
 ! Buffer arrays for reading and writing, and their allocated sizes
 
       integer size, size_cbfr,  size_ibfr1, size_ibfr2,
-     &              size_ibffr, size_bffr4, size_bffr8
+     &              size_ibffr, size_bffr4, size_bffr8, size_ibfr64
 
       integer :: alloc_cbfr=0,  alloc_ibfr1=0, alloc_ibfr2=0,
-     &           alloc_ibffr=0, alloc_bffr4=0, alloc_bffr8=0
+     &           alloc_ibffr=0, alloc_bffr4=0, alloc_bffr8=0,
+     &           alloc_ibfr64=0
 
       character(len=1), allocatable, dimension(:) :: cbfr
       integer(kind=1),  allocatable, dimension(:) :: ibfr1
@@ -107,13 +108,16 @@ c--#define VERBOSE
       integer(kind=4),  allocatable, dimension(:) :: ibffr
       real(kind=4), allocatable, dimension(:) :: bffr4
       real(kind=8), allocatable, dimension(:) :: bffr8
+      integer(kind=8),  allocatable, dimension(:) :: ibfr64
 
 #ifdef FAST_MODE
       integer size1, size_cbf_in,  size_ibf1_in, size_ibf2_in,
-     &               size_ibff_in, size_bff4_in, size_bff8_in
+     &               size_ibff_in, size_bff4_in, size_bff8_in,
+     &               size_ibf64_in
 
       integer :: allc_cbf_in=0,  allc_ibf1_in=0, allc_ibf2_in=0,
-     &           allc_ibff_in=0, allc_bff4_in=0, allc_bff8_in=0
+     &           allc_ibff_in=0, allc_bff4_in=0, allc_bff8_in=0,
+     &           allc_ibf64_in=0
 
       character(len=1), allocatable, dimension(:) :: cbf_in
       integer(kind=1),  allocatable, dimension(:) :: ibf1_in
@@ -121,6 +125,7 @@ c--#define VERBOSE
       integer(kind=4),  allocatable, dimension(:) :: ibff_in
       real(kind=4), allocatable, dimension(:) :: bff4_in
       real(kind=8), allocatable, dimension(:) :: bff8_in
+      integer(kind=8),  allocatable, dimension(:) :: ibf64_in
 #endif
 #ifdef TIMING
       real(kind=4) tstart, run_time
@@ -672,9 +677,11 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
 
   1     size_cbfr=0     ; size_ibfr1=0    ; size_ibfr2=0
         size_ibffr=0    ; size_bffr4=0    ; size_bffr8=0
+        size_ibfr64=0
 #ifdef FAST_MODE
         size_cbf_in=0   ; size_ibf1_in=0  ; size_ibf2_in=0
         size_ibff_in=0  ; size_bff4_in=0  ; size_bff8_in=0
+        size_ibf64_in=0
 #endif
 
         do i=1,nvars
@@ -722,6 +729,8 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
                 size_bffr4=max(size_bffr4,size)
               elseif (vtype(i) == nf_double) then
                 size_bffr8=max(size_bffr8,size)
+              elseif (vtype(i) == nf_int64) then
+                size_ibfr64=max(size_ibfr64,size)
               else
                 write(*,'(/8x,3A/)')  '### ERROR: Variable ''',
      &              vname(i)(1:lvar), ''' is of unknown type.'
@@ -751,6 +760,8 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
               size_bff4_in=max(size_bff4_in,size1)
             elseif (vtype(i) == nf_double) then
               size_bff8_in=max(size_bff8_in,size1)
+            elseif (vtype(i) == nf_int64) then
+              size_ibf64_in=max(size_ibf64_in,size1)
             endif
           endif
 #endif
@@ -786,6 +797,11 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
           allocate(bffr8(size_bffr8)) ; alloc_bffr8=size_bffr8
           write(*,*)'allocated nf_double workspace',size_bffr8
         endif
+        if (size_ibfr64 > alloc_ibfr64) then
+          if (allocated(ibfr64)) deallocate(ibfr64)
+          allocate(ibfr64(size_ibfr64)) ; alloc_ibfr64=size_ibfr64
+          write(*,*)'allocated nf_int64 workspace',size_ibfr64
+        endif
 
 #ifdef FAST_MODE
         if (size_cbf_in > allc_cbf_in) then
@@ -817,6 +833,12 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
           if (allocated(bff8_in)) deallocate(bff8_in)
           allocate(bff8_in(size_bff8_in)) ; allc_bff8_in=size_bff8_in
             write(*,*) 'allocated nf_double workspace', size_bff8_in
+        endif
+        if (size_ibf64_in > allc_ibf64_in) then
+          if (allocated(ibf64_in)) deallocate(ibf64_in)
+          allocate(ibf64_in(size_ibf64_in))
+          allc_ibf64_in=size_ibf64_in
+          write(*,*) 'allocated nf_int64 workspace', size_ibf64_in
         endif
 #endif
 
@@ -880,6 +902,8 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
                 vtypsize=4
               elseif (vtype(i) == nf_double) then
                 vtypsize=8
+              elseif (vtype(i) == nf_int64) then
+                vtypsize=8
               endif
 #endif
               if (part_type(i) == 0 .and. .not.series(i)) then
@@ -908,6 +932,8 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
                   ierr=chk_alloc(size, alloc_bffr4, 'nf_float')
                 elseif (vtype(i) == nf_double) then
                   ierr=chk_alloc(size,alloc_bffr8, 'nf_double')
+                elseif (vtype(i) == nf_int64) then
+                  ierr=chk_alloc(size,alloc_ibfr64, 'nf_int64')
                 else
                   write(*,'(/1x,4A/)')  '### ERROR: Unknown type ',
      &                 'of variable ''', vname(i)(1:lvar), '''.'
@@ -927,6 +953,8 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
                   ierr=nf_get_var_real   (ncsrc, i, bffr4)
                 elseif (vtype(i) == nf_double) then
                   ierr=nf_get_var_double (ncsrc, i, bffr8)
+                elseif (vtype(i) == nf_int64) then
+                  ierr=nf_get_var_int64 (ncsrc, i, ibfr64)
                 endif
 
                 if (ierr /= nf_noerr) then
@@ -967,6 +995,9 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
                     elseif (vtype(i) == nf_double) then
                       ierr=nf_put_var_double(ncid(node),vid(i,node),
      &                                                       bffr8)
+                    elseif (vtype(i) == nf_int64) then
+                      ierr=nf_put_var_int64(ncid(node),vid(i,node),
+     &                                                       ibfr64)
                     endif
 
                     if (ierr /= nf_noerr) then
@@ -1024,6 +1055,8 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
                   ierr=chk_alloc(size, alloc_bffr4,  'nf_float')
                 elseif (vtype(i) == nf_double) then
                   ierr=chk_alloc(size, alloc_bffr8, 'nf_double')
+                elseif (vtype(i) == nf_int64) then
+                  ierr=chk_alloc(size, alloc_ibfr64, 'nf_int64')
                 else
                   write(*,'(/1x,4A/)')   '### ERROR: Unknown ',
      &            'type of variable ''',vname(i)(1:lvar),'''.'
@@ -1043,6 +1076,8 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
                   ierr=nf_get_vara_real  (ncsrc, i, start,count, bffr4)
                 elseif (vtype(i) == nf_double) then
                   ierr=nf_get_vara_double(ncsrc, i, start,count, bffr8)
+                elseif (vtype(i) == nf_int64) then
+                  ierr=nf_get_vara_int64(ncsrc, i, start,count, ibfr64)
                 endif
 
                 if (ierr /= nf_noerr) then
@@ -1084,6 +1119,9 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
                     elseif (vtype(i) == nf_double) then
                       ierr=nf_put_vara_double(ncid(node), vid(i,node),
      &                                            start,count, bffr8)
+                    elseif (vtype(i) == nf_int64) then
+                      ierr=nf_put_vara_int64(ncid(node), vid(i,node),
+     &                                            start,count, ibfr64)
                   endif
 
                     if (ierr /= nf_noerr) then
@@ -1153,6 +1191,8 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
                   ierr=chk_alloc(size1, allc_bff4_in,  'nf_float')
                 elseif (vtype(i) == nf_double) then
                   ierr=chk_alloc(size1, allc_bff8_in, 'nf_double')
+                elseif (vtype(i) == nf_int64) then
+                  ierr=chk_alloc(size1, allc_ibf64_in, 'nf_int64')
                 else
                   write(*,'(/1x,4A/)')   '### ERROR: Unknown ',
      &            'type of variable ''',vname(i)(1:lvar),'''.'
@@ -1178,6 +1218,9 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
                 elseif (vtype(i) == nf_double) then
                   ierr=nf_get_vara_double (ncsrc, i, start1,count1,
      &                                                    bff8_in)
+                elseif (vtype(i) == nf_int64) then
+                  ierr=nf_get_vara_int64 (ncsrc, i, start1,count1,
+     &                                                    ibf64_in)
                 endif
 
                 if (ierr /= nf_noerr) then
@@ -1268,6 +1311,8 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
                       ierr=chk_alloc(size, alloc_bffr4,  'nf_float')
                     elseif (vtype(i) == nf_double) then
                       ierr=chk_alloc(size, alloc_bffr8, 'nf_double')
+                    elseif (vtype(i) == nf_int64) then
+                      ierr=chk_alloc(size, alloc_ibfr64, 'nf_int64')
                     else
                       write(*,'(/1x,4A/)')   '### ERROR: Unknown ',
      &                'type of variable ''',vname(i)(1:lvar),'''.'
@@ -1293,6 +1338,9 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
      &                                              count1, vdims(i))
                     elseif (vtype(i) == nf_double) then
                       call extract_double(bff8_in, bffr8, start,count,
+     &                                              count1, vdims(i))
+                    elseif (vtype(i) == nf_int64) then
+                      call extract_int64(ibf64_in, ibfr64, start,count,
      &                                              count1, vdims(i))
                     endif
 # ifdef TIMING
@@ -1322,6 +1370,9 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
                     elseif (vtype(i) == nf_double) then
                       ierr=nf_get_vara_double (ncsrc, i, start,count,
      &                                                         bffr8)
+                    elseif (vtype(i) == nf_int64) then
+                      ierr=nf_get_vara_int64 (ncsrc, i, start,count,
+     &                                                         ibfr64)
                     endif
 
                     if (ierr /= nf_noerr) then
@@ -1364,6 +1415,9 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
                     elseif (vtype(i) == nf_double) then
                       ierr=nf_put_vara_double(ncid(node), vid(i,node),
      &                                          start1, count, bffr8)
+                    elseif (vtype(i) == nf_int64) then
+                      ierr=nf_put_vara_int64(ncid(node), vid(i,node),
+     &                                          start1, count, ibfr64)
                     endif
 
                     if (ierr /= nf_noerr) then
@@ -1611,7 +1665,7 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
       endif
       end
 
-! The following six routines extract rectangular block of data "buff"
+! The following seven routines extract rectangular block of data "buff"
 ! from the whole-grid array "bfr_in"; all the routines have common core
 ! and differ only by type declarations.
 
@@ -1657,6 +1711,13 @@ c**         write(*,*) 'new_dimids:',    (start(j),j=1,vdims(i))
      &                                      count1, vdims)
       implicit none
       real(kind=8) :: bfr_in(*), bffr(*)
+# include "copy_subarray.h"
+      end
+
+      subroutine extract_int64 (bfr_in, bffr, start,count,
+     &                                      count1, vdims)
+      implicit none
+      integer(kind=8) :: bfr_in(*), bffr(*)
 # include "copy_subarray.h"
       end
 #endif
