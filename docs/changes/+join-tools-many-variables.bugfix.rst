@@ -1,0 +1,1 @@
+``ncjoin``, ``ncjoin_mpi`` and ``extract_data_join`` join files with any number of variables: they refused files with more than 350 and 220 variables, and ``extract_data_join`` stopped or wrote past its tables beyond 256 per set, limits that runs with many tracers reach.

@@ -56,8 +56,8 @@
       implicit none
 
       ! XDATA VARS:
-      integer,parameter :: max_sets=64                               ! max number of expected sets - need check for not exceeded!!!
-      integer,parameter :: max_evars=256                              ! max vars per set - z,S,T,ub,u,up,vb,v,vp - need check (9x4=36)
+      integer,parameter :: max_sets=64                               ! max number of sets (checked in xdata_preprocess_lists)
+      integer,parameter :: init_evars=256                             ! initial vars per set; xdata_grow_set enlarges it as needed
       integer :: nsets=0                                             ! count of sets (root name)
       logical :: found
       logical :: new_var                                             ! trigger reading start and count for new variable
@@ -339,6 +339,11 @@
             enddo
           endif
           if (.not. found) then                            ! new set, allocate new set variables
+            if (nsets>=max_sets) then
+              write(*,'(/1x,A,I4,A/)') '### ERROR: more than', max_sets,
+     &                      ' sets (root names) in the extract files.'
+              error stop 'extract_data_join: too many sets (max_sets)'
+            endif
             nsets=nsets+1
             s(nsets)%sname=name(1:istart-1)
             print *, 'found set =',s(nsets)%sname
@@ -347,17 +352,17 @@
             s(nsets)%nstr=istart+1
             allocate ( s(nsets)%nvars )
             s(nsets)%nvars=0
-            allocate(character(50) :: s(nsets)%vname( max_evars) )
-            allocate(character(50) :: s(nsets)%dname( max_evars) )
-            allocate(character(90) :: s(nsets)%lname( max_evars) )
-            allocate(character(30) :: s(nsets)%uname( max_evars) )
-            allocate( s(nsets)%vndims( max_evars ))
-            allocate( s(nsets)%dsize(  max_evars ))
-            allocate( s(nsets)%nmax(   max_evars ))
-            allocate( s(nsets)%nsubs(  max_evars ))
+            allocate(character(50) :: s(nsets)%vname( init_evars) )
+            allocate(character(50) :: s(nsets)%dname( init_evars) )
+            allocate(character(90) :: s(nsets)%lname( init_evars) )
+            allocate(character(30) :: s(nsets)%uname( init_evars) )
+            allocate( s(nsets)%vndims( init_evars ))
+            allocate( s(nsets)%dsize(  init_evars ))
+            allocate( s(nsets)%nmax(   init_evars ))
+            allocate( s(nsets)%nsubs(  init_evars ))
             s(nsets)%nsubs=0
-            allocate( s(nsets)%lsubs( nnodes, max_evars )) ! space for all sub-domains (could reduce this?)
-            allocate( s(nsets)%vid_out( max_evars ))
+            allocate( s(nsets)%lsubs( nnodes, init_evars )) ! space for all sub-domains (could reduce this?)
+            allocate( s(nsets)%vid_out( init_evars ))
 
             ierr=nf90_inq_dimid(ncid(node), 's_rho', sdimid)
             ierr=nf90_inquire_dimension(ncid(node), sdimid, len=s(nsets)%s_rho)  ! store s_rho dimension
@@ -378,6 +383,7 @@
           endif
           if (s_nv>0 .and. vndims==1) found=.true.         ! ignore additional time variables as redundant
           if (.not. found) then                            ! new variable, store details
+            if (s_nv>=ubound(s(g)%vname,1)) call xdata_grow_set(g)
             s_nv=s_nv+1
             iv=s_nv                                        ! need iv later as used if (found) above
             s(g)%vname(s_nv)=name
@@ -461,6 +467,43 @@
 !      endif
 
       end subroutine xdata_preprocess_lists  !]
+
+!----------------------------------------------------------------------
+      subroutine xdata_grow_set(gs)  ![
+      ! double the room for variables in set gs, keeping what is stored
+      implicit none
+      integer,intent(in) :: gs
+      integer :: n, newn
+      character(len=:),dimension(:),allocatable :: ctmp
+      integer,dimension(:),allocatable   :: itmp
+      integer,dimension(:,:),allocatable :: jtmp
+
+      n=ubound(s(gs)%vname,1)
+      newn=2*n
+
+      allocate(character(len(s(gs)%vname)) :: ctmp(newn))
+      ctmp(1:n)=s(gs)%vname;  call move_alloc(ctmp, s(gs)%vname)
+      allocate(character(len(s(gs)%dname)) :: ctmp(newn))
+      ctmp(1:n)=s(gs)%dname;  call move_alloc(ctmp, s(gs)%dname)
+      allocate(character(len(s(gs)%lname)) :: ctmp(newn))
+      ctmp(1:n)=s(gs)%lname;  call move_alloc(ctmp, s(gs)%lname)
+      allocate(character(len(s(gs)%uname)) :: ctmp(newn))
+      ctmp(1:n)=s(gs)%uname;  call move_alloc(ctmp, s(gs)%uname)
+
+      allocate(itmp(newn)); itmp=0
+      itmp(1:n)=s(gs)%vndims; call move_alloc(itmp, s(gs)%vndims)
+      allocate(itmp(newn)); itmp=0
+      itmp(1:n)=s(gs)%dsize;  call move_alloc(itmp, s(gs)%dsize)
+      allocate(itmp(newn)); itmp=0
+      itmp(1:n)=s(gs)%nmax;   call move_alloc(itmp, s(gs)%nmax)
+      allocate(itmp(newn)); itmp=0
+      itmp(1:n)=s(gs)%nsubs;  call move_alloc(itmp, s(gs)%nsubs)
+      allocate(itmp(newn)); itmp=0
+      itmp(1:n)=s(gs)%vid_out; call move_alloc(itmp, s(gs)%vid_out)
+      allocate(jtmp(nnodes,newn)); jtmp=0
+      jtmp(:,1:n)=s(gs)%lsubs; call move_alloc(jtmp, s(gs)%lsubs)
+
+      end subroutine xdata_grow_set  !]
 
 ! ----------------------------------------------------------------------
       subroutine xdata_create_joined_empty_file  ![

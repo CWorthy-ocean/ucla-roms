@@ -381,6 +381,77 @@ def test_output_with_more_than_180_tracers(box_diag_conf, input_dir, tmp_path):
                 assert got == (mixing_prefix + long_name, units), f"roms_{kind} {name}: {got}"
 
 
+N_OVER_NCJOIN_LIMIT = 360  # restart file: 360 tracers + temp, salt, ... > 350 variables (the old limit)
+
+
+def test_ncjoin_many_variables_and_exit_status(box_diag_conf, input_dir, tmp_path):
+    """ncjoin has no fixed limit on the variables of a file: a run with
+    N_OVER_NCJOIN_LIMIT passive tracers (restart file over 350 variables, the old
+    maxvars) is joined with every tracer in the history and the restart file.
+    When a set cannot be joined (inconsistent, or a rank's file missing) ncjoin
+    exits non-zero, says ERROR and writes no joined file; it used to exit 0. A
+    file that is not a partial file, after a joined set, is ignored: exit 0 and
+    no other file (it used to start a set of -1 files and write a stray file)."""
+    nml = box_namelist(input_dir, "")
+    nml["CDR_FRC_SETTINGS"]["cdr_source"] = False
+    nml["FORCING_FILES"] = {"frcfiles": ""}
+    nml["PARAM_SETTINGS"]["nt_passive"] = N_OVER_NCJOIN_LIMIT
+    nml["TS_OUTPUT_SETTINGS"]["wrt_passive"] = True
+    period = NSTEPS // 2 * DT
+    nml["BASIC_OUTPUT_SETTINGS"].update({
+        "wrt_file_his": True, "output_period_his": period, "nrpf_his": 1,
+        "wrt_file_rst": True, "output_period_rst": period,
+    })
+    box_diag_conf.run(nml, cwd=tmp_path)
+
+    passive = [f"passive_tracer{n}" for n in range(1, N_OVER_NCJOIN_LIMIT + 1)]
+    for kind, tracers in (("his", passive), ("rst", ["temp", "salt"] + passive)):
+        prefixes = sorted({p.name.rsplit(".", 2)[0] for p in tmp_path.glob(f"roms_{kind}.*.0.nc")})
+        assert prefixes, f"no roms_{kind} output"
+        with xr.open_dataset(join_output(tmp_path, prefixes[-1]), decode_times=False) as ds:
+            missing = [v for v in tracers if v not in ds]
+            assert not missing, f"roms_{kind}: {len(missing)} tracers missing, such as {missing[:3]}"
+            if kind == "rst":
+                assert len(ds.variables) > 350
+
+    # An inconsistent set: one rank's file has an extra dimension
+    bad = tmp_path / "inconsistent"
+    bad.mkdir()
+    for path in tmp_path.glob(f"{prefixes[-1]}.?.nc"):
+        shutil.copy(path, bad / path.name)
+    with netCDF4.Dataset(bad / f"{prefixes[-1]}.1.nc", "a") as ds:
+        ds.createDimension("extra_dimension", 3)
+    result = subprocess.run(f"ncjoin {prefixes[-1]}.?.nc", cwd=bad, shell=True, check=False,
+                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    assert "different number of dimensions" in result.stdout, result.stdout[-2000:]
+    assert "ERROR" in result.stdout
+    assert result.returncode != 0, "ncjoin exited 0 although the set was not joined"
+    assert not (bad / f"{prefixes[-1]}.nc").exists()
+
+    # An incomplete set: the last rank's file is missing
+    incomplete = tmp_path / "incomplete"
+    incomplete.mkdir()
+    for path in sorted(tmp_path.glob(f"{prefixes[-1]}.?.nc"))[:-1]:
+        shutil.copy(path, incomplete / path.name)
+    result = subprocess.run(f"ncjoin {prefixes[-1]}.?.nc", cwd=incomplete, shell=True, check=False,
+                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    assert "Incomplete set" in result.stdout, result.stdout[-2000:]
+    assert result.returncode != 0, "ncjoin exited 0 on an incomplete set"
+    assert not (incomplete / f"{prefixes[-1]}.nc").exists()
+
+    # A joined file after the set (as a wildcard can match): joined, exit 0, nothing else written
+    trailing = tmp_path / "trailing"
+    trailing.mkdir()
+    for path in tmp_path.glob(f"{prefixes[-1]}.?.nc"):
+        shutil.copy(path, trailing / path.name)
+    shutil.copy(tmp_path / f"{prefixes[-1]}.nc", trailing / "zz_joined.nc")
+    before = {p.name for p in trailing.iterdir()}
+    result = subprocess.run(f"ncjoin {prefixes[-1]}.?.nc zz_joined.nc", cwd=trailing, shell=True,
+                            check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    assert result.returncode == 0, result.stdout[-2000:]
+    assert {p.name for p in trailing.iterdir()} == before | {f"{prefixes[-1]}.nc"}
+
+
 PERIODIC = {"ew": (True, False), "ns": (False, True), "both": (True, True)}
 
 

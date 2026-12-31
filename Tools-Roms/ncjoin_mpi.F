@@ -334,6 +334,7 @@ c--#define MPIVERBOSE
 
       nnodes=-1       ! DevinD repeated to get 'goto' outside of master only region, as called by all procs. ! used to be 11 marker here
       mayday=.false.  ! reset mayday flag
+      no_set_left=.false.
 
       if(my_rank==0) then  ! MPI MASTER ONLY: PRE-PROCESSING. i.e. check input files, creating output file, etc.
                            ! Extract a set of files which cover the whole physical grid.
@@ -389,6 +390,8 @@ c--#define MPIVERBOSE
             goto 97
           endif
         enddo  !<-- node=0,nnodes-1
+
+        call finish_var_catalog  ! inventory complete: size tables to nvars
 
 #ifdef VERBOSE
         if(my_rank==0) then
@@ -474,6 +477,7 @@ c--#define MPIVERBOSE
           goto 98
         endif
   97    clean_set=.false.  ! most errors arrive here
+        if (my_rank==0 .and. .not.no_set_left) nfailed=nfailed+1
 
   98    call close_file_set                                            ! PART 10
 
@@ -483,6 +487,12 @@ c--#define MPIVERBOSE
       call display_timing_summary                                      ! PART 11
 
       call MPI_Finalize (ierr) ! cleanup MPI
+
+      if (nfailed .gt. 0) then   ! counted on rank 0: some failures reach 97 there only
+        if (my_rank==0) write(*,'(/1x,A,1x,I0,1x,A/)') '### ERROR:',
+     &          nfailed, 'set(s) of partial files were not joined.'
+        stop 1
+      endif
 
       end
 

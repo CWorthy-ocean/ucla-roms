@@ -406,9 +406,9 @@ def test_pressure_fluxes(tmp_path, extract_conf, input_dir, pio_input_dir, nesti
     )
 
 
-def _passive_ini(conf, input_dir, pio_input_dir, out: Path) -> Path:
-    """The test initial conditions with passive_tracer1 = temp, joined (for
-    PIO) or as the four per-rank pieces; returns the namelist name."""
+def _passive_ini(conf, input_dir, pio_input_dir, out: Path, n_tracers: int = 1) -> Path:
+    """The test initial conditions with passive_tracer1 ... passive_tracer<n_tracers>
+    = temp, joined (for PIO) or as the four per-rank pieces; returns the namelist name."""
     name = "example_input_bgc_initial_conditions"
     if conf.pio:
         pieces = [(pio_input_dir / f"{name}.nc", out / "ini_passive.nc")]
@@ -417,7 +417,8 @@ def _passive_ini(conf, input_dir, pio_input_dir, out: Path) -> Path:
     for source, target in pieces:
         with xr.open_dataset(source, decode_cf=False) as ds:
             ds = ds.load()
-        ds["passive_tracer1"] = ds["temp"]
+        for n in range(1, n_tracers + 1):
+            ds[f"passive_tracer{n}"] = ds["temp"]
         ds.to_netcdf(target, format="NETCDF3_64BIT")
     return out / "ini_passive.nc"
 
@@ -531,6 +532,37 @@ def test_long_child_name(tmp_path, extract_conf, input_dir, pio_input_dir, nesti
         for v in variables:
             for bnd in bnds:
                 assert ds[f"{v}_{bnd}"].dims[-1] == _boundary_dim(v, bnd), f"{v}_{bnd}"
+        _assert_all_written({n: ds[n].values for n in ds.data_vars if n != "bry_time"})
+
+
+N_EXTRACT_TRACERS = 60  # 1 time variable + 4 * (7 + 60) = 269 variables for the child, over the old 256
+
+
+def test_many_variables_per_child(tmp_path, extract_conf, input_dir, pio_input_dir, nesting_files):
+    """extract_data_join held no more than 256 variables per set, so child
+    A with N_EXTRACT_TRACERS passive tracers (269 variables in its extract files)
+    wrote past its arrays. Now the joined <child>_bry file holds every tracer on
+    all four boundaries, written."""
+    conf = extract_conf
+    if conf.pio:
+        pytest.skip("extract_data_join joins the per-rank build's files only")
+    ini = _passive_ini(conf, input_dir, pio_input_dir, tmp_path, N_EXTRACT_TRACERS)
+    child = dict(_child(conf, nesting_files, "A"), file=nesting_files["A_long"], root=LONG_NAME)
+    nml = _nml(conf, input_dir, pio_input_dir, [child])
+    nml["PARAM_SETTINGS"]["nt_passive"] = N_EXTRACT_TRACERS
+    nml["INITIAL_CONDITIONS"]["inifile"] = str(ini)
+    conf.run(nml, cwd=tmp_path)
+
+    ext_files = sorted(tmp_path.glob("roms_ext.*.nc"))
+    assert ext_files
+    subprocess.run(["extract_data_join", *(p.name for p in ext_files)], cwd=tmp_path, check=True)
+
+    (path,) = tmp_path.glob(f"{LONG_NAME}_bry.*.nc")
+    bnds = ("south", "north", "east", "west")
+    tracers = {f"passive_tracer{n}_{bnd}" for n in range(1, N_EXTRACT_TRACERS + 1) for bnd in bnds}
+    with xr.open_dataset(path, decode_cf=False) as ds:
+        missing = sorted(tracers - set(ds.data_vars))
+        assert not missing, f"{len(missing)} variables missing, such as {missing[:3]}"
         _assert_all_written({n: ds[n].values for n in ds.data_vars if n != "bry_time"})
 
 

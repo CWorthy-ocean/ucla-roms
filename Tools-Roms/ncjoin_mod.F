@@ -23,9 +23,9 @@ c--#include "netcdf.inc"
 
       ![ DECLARATION OF VARIABLES:
 
-      ! maxvars and maxdims should be low for memory management
+      ! maxdims should be low for memory management. The variable tables
+      ! (vname, vid, ...) have no fixed limit: they grow with the files.
       integer, parameter :: maxdims=32  ! max allowed dimensions in file (change as required)
-      integer, parameter :: maxvars=220 ! max allowed vars. BGC has 201 vars in restart file
 
       integer :: n_x=1, n_y=1, n_z=1 ! number of gpoints in x, y & z (temporarily 1)
 
@@ -82,11 +82,13 @@ c--#include "netcdf.inc"
       character(len=1)  :: char_in        ! Text read in. I.e. scalar 'spherical' variable
       character(len=15) :: var_name_debug ! debug. should delete when confirmed collective/independent I/O
       logical           :: mayday         ! flag to break out of subroutine with error
+      integer           :: nfailed=0      ! number of sets that were not joined
+      logical           :: no_set_left    ! the arguments ended with no partial files of an unfinished set
       integer           :: guess_nnodes   ! guessed number of input nodes (files) linked to mpi proc for storage array size
       integer           :: deflate_level  ! compression level for joined file
       logical           :: shuffle        ! shuffle on for extra compression (nc3to4z had this).
       integer           :: s_rho          ! vertical rho levels
-      integer           :: nmax(maxvars)  ! vertical levels of current variable
+      integer, dimension(:), allocatable :: nmax  ! vertical levels of current variable
       integer, dimension(:), allocatable :: int_1D   ! variable for joining 1D integers
       real,    dimension(:), allocatable :: real_1D  ! variable for joining 1D reals (float or double)
 
@@ -106,7 +108,8 @@ c--#include "netcdf.inc"
       character(len=8)          :: sffx, sffx_bak
       integer, parameter        :: vname_size=32                    ! need for MPI exchange size
       integer, parameter        :: fname_size=128
-      character(len=vname_size) :: vname(maxvars), dimname(maxdims) ! variable and dimension names
+      character(len=vname_size) :: dimname(maxdims)                 ! dimension names
+      character(len=vname_size), dimension(:), allocatable :: vname ! variable names
       character(len=fname_size) :: nctestname, nctargname, root, root_bak, string
       character(len=fname_size), dimension(:), allocatable :: ncname
 
@@ -115,10 +118,10 @@ c--#include "netcdf.inc"
       logical, dimension(:),   allocatable :: western_edge,  eastern_edge,
      &                                        southern_edge, northern_edge
 
-      logical series(maxvars)
-      integer, dimension(maxvars) :: varid, vnode, vdims, vartype, part_type
+      logical, dimension(:), allocatable :: series
+      integer, dimension(:), allocatable :: varid, vnode, vdims, vartype, part_type
       integer, dimension(maxdims) :: dimid, ldim,  ibuff, start1  ! DevinD I doubt start1 is still needed
-      integer, dimension(maxdims,maxvars) :: dimids=1 ! DevinD set to value for /=tsize to work
+      integer, dimension(:,:), allocatable :: dimids ! (maxdims,nvars), set to 1 for /=tsize to work
       integer max_buff_size, alloc_buff_size
       real*8, allocatable, dimension(:) :: buff       ! DevinD now just using for 1D arrays
 
@@ -168,6 +171,7 @@ c--#include "netcdf.inc"
       net_rmcmd_clk=0
 # endif
 #endif
+      complete=.false.                 ! was undefined until a set was read
       ntest=-1                         ! initialize sizes of buffer
       maxnodes=-1                      ! arrays to be allocated. Here
       max_buff_size=0                  ! "max_*" means the needed size,
@@ -272,7 +276,6 @@ c--#include "netcdf.inc"
                     maxnodes=nnodes
                     if (allocated(ncid)) then              ! for join_child_bry this is likely allocating
                       deallocate(dimsize)                  ! a lot of unused variables? Would need to check.
-                      deallocate(vid)
                       deallocate(northern_edge)
                       deallocate(southern_edge)
                       deallocate(eastern_edge)
@@ -290,7 +293,6 @@ c--#include "netcdf.inc"
                     allocate (eastern_edge(0:nnodes-1))
                     allocate (southern_edge(0:nnodes-1))
                     allocate (northern_edge(0:nnodes-1))
-                    allocate (vid(maxvars,0:nnodes-1))
                     allocate (dimsize(maxdims,0:nnodes))
                   endif
                                           ! Reset variables defining
@@ -319,7 +321,7 @@ c--#include "netcdf.inc"
                   write(*,'(/1x,2A,I4,1x,A)') '### ERROR: netCDF ID ',
      &                         'for file corresponding to MPI-node =',
      &                                   node,  'is already in use.'
-                  stop
+                  stop 1
                 endif
 
 
@@ -481,6 +483,7 @@ c--#include "netcdf.inc"
               goto 2             ! -> next file
             else
               write(*,'(/1x,A/)') 'Final file. Terminating ncjoin_mpi.'
+              call end_of_arguments
               complete=.false.   ! Probably not needed anymore... Use this to skip parallel read/write section of code.
               mayday=.true.; return ! goto 23            ! goto end of mater only pre-processing.
             endif
@@ -541,14 +544,27 @@ c--#include "netcdf.inc"
       elseif (arg.lt.nargs) then
         goto 1
       else
-        write(*,*) 'stop at 466'
-        stop
+        call end_of_arguments
+        complete=.false.
+        mayday=.true.; return
       endif
 
 !     print *,'testing!'
 !     stop
 
       end subroutine check_partial_file_set  !]
+! ----------------------------------------------------------------------
+      subroutine end_of_arguments  ![
+                                   ! The arguments ended before a
+      implicit none                ! complete set: an error if files
+                                   ! of an unfinished set were read.
+      if (nnodes.gt.0) then
+        write(*,'(/1x,2A/)') '### ERROR: Incomplete set of ',
+     &        'partial files: some files of the set are missing.'
+      else
+        no_set_left=.true.
+      endif
+      end subroutine end_of_arguments  !]
 
 ! ----------------------------------------------------------------------
       subroutine check_ndims_nvars_natts( node )  ![
@@ -574,12 +590,6 @@ c--#include "netcdf.inc"
      &         'number of dimensions', ibuff(1), 'in netCDF file ''',
      &          ncname(node)(1:lncn),    '''',   'exceeds limit.  ',
      &             'Increase parameter maxdims in file "ncjoin_mod.F".'
-              mayday=.true.; return ! goto 97 ! can't have goto out of subroutine
-            elseif (ibuff(2) .gt. maxvars) then
-              write(*,'(/1x,2A,I4,1x,3A/12x,2A/)')   '### ERROR: ',
-     &         'number of variables',  ibuff(2), 'in netCDF file ''',
-     &          ncname(node)(1:lncn),  '''',      'exceeds limit. ',
-     &             'Increase parameter maxvars in file "ncjoin_mod.F".'
               mayday=.true.; return ! goto 97 ! can't have goto out of subroutine
             elseif (node.eq.0) then
               ndims=ibuff(1)
@@ -655,6 +665,71 @@ c**           endif
 
       end subroutine check_ndims_nvars_natts  !]
 ! ----------------------------------------------------------------------
+      subroutine grow_catalog(need, exact)  ![
+                                            ! Make the variable catalog
+      implicit none                         ! (vname, vnode, vdims, vid)
+                                            ! hold "need" entries, keeping
+      integer, intent(in) :: need           ! its contents. exact=.false.:
+      logical, intent(in) :: exact          ! only grow, with spare room;
+                                            ! exact=.true.: size it to
+                                            ! exactly "need" (vid is sent
+                                            ! to the other procs as is).
+      integer :: cap, newcap, ncopy
+      character(len=vname_size), dimension(:), allocatable :: ctmp
+      integer, dimension(:),   allocatable :: itmp
+      integer, dimension(:,:), allocatable :: jtmp
+
+      cap=0
+      if (allocated(vname)) cap=ubound(vname,1)
+      newcap=cap
+      if (exact) then
+        newcap=need
+      elseif (cap.lt.need) then
+        newcap=max(need, 2*cap, 64)
+      endif
+      if (.not.allocated(vname) .or. newcap.ne.cap) then
+        ncopy=min(cap,newcap)
+        allocate(ctmp(newcap))
+        if (ncopy.gt.0) ctmp(1:ncopy)=vname(1:ncopy)
+        call move_alloc(ctmp, vname)
+        allocate(itmp(newcap))
+        if (ncopy.gt.0) itmp(1:ncopy)=vnode(1:ncopy)
+        call move_alloc(itmp, vnode)
+        allocate(itmp(newcap))
+        if (ncopy.gt.0) itmp(1:ncopy)=vdims(1:ncopy)
+        call move_alloc(itmp, vdims)
+      endif
+      if (allocated(vid)) then
+        if (ubound(vid,1).ne.newcap) then
+          ncopy=min(ubound(vid,1),newcap)
+          allocate(jtmp(newcap,0:nnodes-1))
+          jtmp=0
+          jtmp(1:ncopy,:)=vid(1:ncopy,:)
+          call move_alloc(jtmp, vid)
+        endif
+      else
+        allocate(vid(newcap,0:nnodes-1))
+        vid=0
+      endif
+
+      end subroutine grow_catalog  !]
+! ----------------------------------------------------------------------
+      subroutine finish_var_catalog  ![
+                                     !  Once nvars is known (on rank 0
+      implicit none                  !  after the inventory, on the other
+                                     !  procs after the exchange of nvars):
+                                     !  size all variable tables to nvars.
+      call grow_catalog(nvars, .true.)
+      if (allocated(series)) then
+        deallocate(series, varid, vartype, part_type, dimids, nmax)
+      endif
+      allocate(series(nvars), varid(nvars), vartype(nvars),
+     &         part_type(nvars), nmax(nvars))
+      allocate(dimids(maxdims,nvars))
+      dimids=1  ! DevinD set to value for /=tsize to work
+
+      end subroutine finish_var_catalog  !]
+! ----------------------------------------------------------------------
       subroutine create_catalog_of_var_names_IDs_ranks( node )  ![
 
       ![Create catalog of variable names, IDs, and ranks (number of
@@ -678,7 +753,11 @@ c**           endif
 
       integer, intent(in) :: node
 
-            if (node.eq.0) nvars=0
+            if (node.eq.0) then
+              nvars=0
+              if (allocated(vid)) deallocate(vid)  ! nnodes may differ
+            endif
+            call grow_catalog(nvars+ibuff(2), .false.)
             do i=1,ibuff(2)
               ierr=nf90_inquire_variable(ncid(node), i, string)
               if (ierr .eq. nf90_noerr) then
@@ -1323,9 +1402,10 @@ c**           endif
         allocate(p_chunks_x(nvars))   ! for the master proc. Hence need to do again
         allocate(p_chunks_y(nvars))   ! for all other procs.
 
+        if (allocated(vid)) deallocate(vid)    ! rebuilt for this set
+        call finish_var_catalog                ! vname, vid, series, ...
         if (allocated(ncid)) then
           deallocate(dimsize)
-          deallocate(vid)
           deallocate(northern_edge)
           deallocate(southern_edge)
           deallocate(eastern_edge)
@@ -1343,13 +1423,12 @@ c**           endif
         allocate (eastern_edge(0:nnodes-1))
         allocate (southern_edge(0:nnodes-1))
         allocate (northern_edge(0:nnodes-1))
-        allocate (vid(maxvars,0:nnodes-1))
         allocate (dimsize(maxdims,0:nnodes))
       endif  ! <- my_rank /= 0
 
       call MPI_BCAST(tsize,           1, MPI_INT, 0, MPI_COMM_WORLD, ierr)
       if(ierr/=0) print *, 'POOR MPI EXCHANGE'
-      call MPI_BCAST(part_type, maxvars, MPI_INT, 0, MPI_COMM_WORLD, ierr)
+      call MPI_BCAST(part_type,   nvars, MPI_INT, 0, MPI_COMM_WORLD, ierr)
       if(ierr/=0) print *, 'POOR MPI EXCHANGE'
       call MPI_BCAST(chunksize_x,     nvars, MPI_INT, 0, MPI_COMM_WORLD, ierr)
       if(ierr/=0) print *, 'POOR MPI EXCHANGE'
@@ -1362,16 +1441,16 @@ c**           endif
 
       call MPI_BCAST(dimsize, maxdims*(nnodes+1), MPI_INT, 0, MPI_COMM_WORLD, ierr)
       if(ierr/=0) print *, 'POOR MPI EXCHANGE'
-      call MPI_BCAST(dimids,     maxdims*maxvars, MPI_INT, 0, MPI_COMM_WORLD, ierr)
+      call MPI_BCAST(dimids,     maxdims*nvars, MPI_INT, 0, MPI_COMM_WORLD, ierr)
       if(ierr/=0) print *, 'POOR MPI EXCHANGE'
-      call MPI_BCAST(varid,              maxvars, MPI_INT, 0, MPI_COMM_WORLD, ierr)
+      call MPI_BCAST(varid,                nvars, MPI_INT, 0, MPI_COMM_WORLD, ierr)
       if(ierr/=0) print *, 'POOR MPI EXCHANGE'
-      call MPI_BCAST(vid,         maxvars*nnodes, MPI_INT, 0, MPI_COMM_WORLD, ierr)
+      call MPI_BCAST(vid,           nvars*nnodes, MPI_INT, 0, MPI_COMM_WORLD, ierr)
       if(ierr/=0) print *, 'POOR MPI EXCHANGE'
-      call MPI_BCAST(vdims,              maxvars, MPI_INT, 0, MPI_COMM_WORLD, ierr)
+      call MPI_BCAST(vdims,                nvars, MPI_INT, 0, MPI_COMM_WORLD, ierr)
       if(ierr/=0) print *, 'POOR MPI EXCHANGE'
 
-      call MPI_BCAST(vname, maxvars*vname_size, MPI_CHAR, 0, MPI_COMM_WORLD, ierr)
+      call MPI_BCAST(vname,   nvars*vname_size, MPI_CHAR, 0, MPI_COMM_WORLD, ierr)
       if(ierr/=0) print *, 'POOR MPI EXCHANGE'
       call MPI_BCAST(nctargname, fname_size, MPI_CHAR, 0, MPI_COMM_WORLD, ierr)
       if(ierr/=0) print *, 'POOR MPI EXCHANGE'
@@ -1386,10 +1465,10 @@ c**           endif
       if(ierr/=0) print *, 'POOR MPI EXCHANGE'
       call MPI_BCAST(northern_edge, nnodes, MPI_LOGICAL, 0, MPI_COMM_WORLD, ierr)
       if(ierr/=0) print *, 'POOR MPI EXCHANGE'
-      call MPI_BCAST(series,       maxvars, MPI_LOGICAL, 0, MPI_COMM_WORLD, ierr)
+      call MPI_BCAST(series,         nvars, MPI_LOGICAL, 0, MPI_COMM_WORLD, ierr)
       if(ierr/=0) print *, 'POOR MPI EXCHANGE'
 
-      call MPI_BCAST(vartype,  maxvars, MPI_INT, 0, MPI_COMM_WORLD, ierr)
+      call MPI_BCAST(vartype,    nvars, MPI_INT, 0, MPI_COMM_WORLD, ierr)
       if(ierr/=0) print *, 'POOR MPI EXCHANGE'
       call MPI_BCAST(xi_start,  nnodes, MPI_INT, 0, MPI_COMM_WORLD, ierr)
       if(ierr/=0) print *, 'POOR MPI EXCHANGE'

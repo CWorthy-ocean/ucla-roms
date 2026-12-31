@@ -81,7 +81,7 @@ c--#define VERBOSE
 
       integer, dimension(4) :: chunk_sizes ! DevinD: chunksize debugging
 
-      integer, parameter :: maxdims=32, maxvars=350 ! BGC has 201 vars in restart file
+      integer, parameter :: maxdims=32
       integer, parameter :: part_XI=1,  part_ETA=2, part_2D=3
 
       logical complete, clean_set,  digit, var_mask,    lnewvar
@@ -90,10 +90,12 @@ c--#define VERBOSE
      &        ierr,  maxnodes,size_S,   tsize,  unlimdimid, rec,
      &        ntest, nctarg,  ndims,    size,   code_size,  lvar,
      &        nvars, ngatts,  varatts,  size1,  code_size_bak,
-     &        i,j,k, is,ie,   lncn,     ltrg,   lstr, lbak, lenstr
+     &        i,j,k, is,ie,   lncn,     ltrg,   lstr, lbak, lenstr,
+     &        nfailed
 
       character(len=8) sffx, sffx_bak
-      character(len=32) vname(maxvars), dimname(maxdims)
+      character(len=32) dimname(maxdims)
+      character(len=32), dimension(:), allocatable :: vname
       character(len=256) :: nctestname, nctargname, root, root_bak, string
       character(len=256), dimension(:), allocatable :: ncname
       character(len=1) :: buff_char ! DevinD added as Expanse complained about putting
@@ -104,12 +106,12 @@ c--#define VERBOSE
       logical, dimension(:), allocatable :: western_edge,
      &         eastern_edge, southern_edge, northern_edge
 
-      logical series(maxvars)
-      integer, dimension(maxvars) :: varid,   vnode,  vdims,
-     &                               vartype, part_type
+      logical, dimension(:), allocatable :: series
+      integer, dimension(:), allocatable :: varid,   vnode,  vdims,
+     &                                      vartype, part_type
       integer, dimension(maxdims) :: dimid,   ldim,   ibuff,
      &                               start,   count,  start1
-      integer, dimension(maxdims,maxvars) :: dimids
+      integer, dimension(:,:), allocatable :: dimids
       integer*8 max_buff_size, alloc_buff_size
       real*8, allocatable, dimension(:) :: buff
 #ifdef FAST_MODE
@@ -185,6 +187,8 @@ c--#define VERBOSE
       max_bfr_out=0                    ! the actually allocated array.
       alloc_bfr_out=0
 #endif
+      nfailed=0                        ! number of sets not joined
+      complete=.false.                 ! was undefined until a set was read
       nargs=iargc()
       arg=0
 
@@ -192,6 +196,7 @@ c--#define VERBOSE
 ! Extract a set of files which cover the whole physical grid.
 
   1   nnodes=-1                        ! Reset variables which
+      complete=.false.
       root_bak(1:1)=' '                ! define the file set.
       sffx_bak(1:1)=' '
       code_size_bak=-1
@@ -234,7 +239,6 @@ c--#define VERBOSE
                     maxnodes=nnodes
                     if (allocated(ncid)) then
                       deallocate(dimsize)
-                      deallocate(vid)
                       deallocate(northern_edge)
                       deallocate(southern_edge)
                       deallocate(eastern_edge)
@@ -252,7 +256,6 @@ c--#define VERBOSE
                     allocate (eastern_edge(0:nnodes-1))
                     allocate (southern_edge(0:nnodes-1))
                     allocate (northern_edge(0:nnodes-1))
-                    allocate (vid(maxvars,0:nnodes-1))
                     allocate (dimsize(maxdims,0:nnodes))
                   endif
                                           ! Reset variables defining
@@ -281,7 +284,7 @@ c--#define VERBOSE
                   write(*,'(/1x,2A,I4,1x,A)') '### ERROR: netCDF ID ',
      &                         'for file corresponding to MPI-node =',
      &                                   node,  'is already in use.'
-                  stop
+                  stop 1
                 endif
 
 
@@ -491,9 +494,13 @@ c--#define VERBOSE
 
       elseif (arg.lt.nargs) then
         goto 1
-      else
-        write(*,*) 'stop at 466'
-        stop
+      else                     ! The arguments ended without a set:
+        if (nnodes.gt.0) then  ! files of an unfinished set were read.
+          write(*,'(/1x,2A/)') '### ERROR: Incomplete set of ',
+     &        'partial files: some files of the set are missing.'
+          nfailed=nfailed+1
+        endif
+        goto 99
       endif
 
 
@@ -541,12 +548,6 @@ c--#define VERBOSE
      &         'number of dimensions', ibuff(1), 'in netCDF file ''',
      &          ncname(node)(1:lncn),    '''',   'exceeds limit.  ',
      &             'Increase parameter maxdims in file "ncjoin.F".'
-              goto 97
-            elseif (ibuff(2) .gt. maxvars) then
-              write(*,'(/1x,2A,I4,1x,3A/12x,2A/)')   '### ERROR: ',
-     &         'number of variables',  ibuff(2), 'in netCDF file ''',
-     &          ncname(node)(1:lncn),  '''',      'exceeds limit. ',
-     &             'Increase parameter maxvars in file "ncjoin.F".'
               goto 97
             elseif (node.eq.0) then
               ndims=ibuff(1)
@@ -635,7 +636,11 @@ c**           endif
 !                 of boundary forcing variable in inner MPI node,
 !                 where it is not needed).
 
-            if (node.eq.0) nvars=0
+            if (node.eq.0) then
+              nvars=0
+              if (allocated(vid)) deallocate(vid)  ! nnodes may differ
+            endif
+            call grow_catalog(nvars+ibuff(2))
             do i=1,ibuff(2)
               ierr=nf_inq_varname (ncid(node), i, string)
               if (ierr .eq. nf_noerr) then
@@ -692,6 +697,18 @@ c**           endif
             goto 97
           endif
         enddo  !<-- node=0,nnodes-1
+
+! The inventory is complete: size the tables used from here on.
+
+        if (allocated(series)) then      ! keep the tables of an earlier
+          if (ubound(series,1).ne.nvars) then   ! set of the same size
+            deallocate(series, varid, vartype, part_type, dimids)
+          endif
+        endif
+        if (.not.allocated(series)) then
+          allocate(series(nvars), varid(nvars), vartype(nvars),
+     &             part_type(nvars), dimids(maxdims,nvars))
+        endif
 
 #ifdef VERBOSE
         write(*,'(/1x,A,I3)') 'Inventory of variables: nvars =',nvars
@@ -1770,6 +1787,7 @@ c--#endif
           goto 98
         endif
   97    clean_set=.false.
+        nfailed=nfailed+1
 
 ! Close all files                        ! At this moment open/closed
                                          ! status of partial files
@@ -1886,7 +1904,49 @@ c--#endif
      &   'Elapsed wall-clock time:', inc_clk/dble(clk_rate), 'sec'
       endif
 #endif
+  99  if (nfailed .gt. 0) then
+        write(*,'(/1x,A,1x,I0,1x,A/)') '### ERROR:', nfailed,
+     &                   'set(s) of partial files were not joined.'
+        stop 1
+      endif
       stop
+
+      contains
+
+! Make the variable catalog (name, rank, lowest node and netCDF ID per
+! node) hold at least "need" entries, keeping what is already in it.
+
+      subroutine grow_catalog(need)
+      integer, intent(in) :: need
+      integer :: cap, newcap
+      character(len=32), dimension(:), allocatable :: ctmp
+      integer, dimension(:), allocatable :: itmp
+      integer, dimension(:,:), allocatable :: jtmp
+      cap=0
+      if (allocated(vname)) cap=ubound(vname,1)
+      newcap=max(need, 2*cap, 64)
+      if (cap.lt.need) then
+        allocate(ctmp(newcap))
+        if (cap.gt.0) ctmp(1:cap)=vname(1:cap)
+        call move_alloc(ctmp, vname)
+        allocate(itmp(newcap))
+        if (cap.gt.0) itmp(1:cap)=vnode(1:cap)
+        call move_alloc(itmp, vnode)
+        allocate(itmp(newcap))
+        if (cap.gt.0) itmp(1:cap)=vdims(1:cap)
+        call move_alloc(itmp, vdims)
+      endif
+      if (allocated(vid)) then
+        if (ubound(vid,1).lt.need) then
+          allocate(jtmp(newcap,0:nnodes-1))
+          jtmp(1:ubound(vid,1),:)=vid(:,:)
+          call move_alloc(jtmp, vid)
+        endif
+      else
+        allocate(vid(newcap,0:nnodes-1))
+      endif
+      end subroutine grow_catalog
+
       end
 
 #endif   /* EXCLUDE_MAIN */
@@ -1984,7 +2044,7 @@ c--#endif
         write(*,'(/1x,2A/12x,A/)')   '### ERROR: Exceeding limit of ',
      &                           '4 dimensions for partitioned array',
      &                        '[unlimited dimension does not count].'
-        stop
+        stop 1
       endif
 
 c*    write(*,'(1x,A,2I3,3(3x,A,4I4))')  'ndims,vdims =', ndims,
