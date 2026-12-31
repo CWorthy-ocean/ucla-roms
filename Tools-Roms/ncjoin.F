@@ -85,6 +85,7 @@ c--#define VERBOSE
       integer, parameter :: part_XI=1,  part_ETA=2, part_2D=3
 
       logical complete, clean_set,  digit, var_mask,    lnewvar
+      logical other_set
       integer nargs, nnodes,  size_XI,  XI_rho, id_xi_rho,  id_xi_u,
      &        arg,   node,    size_ETA, ETA_rho,id_eta_rho, id_eta_v,
      &        ierr,  maxnodes,size_S,   tsize,  unlimdimid, rec,
@@ -197,6 +198,7 @@ c--#define VERBOSE
 
   1   nnodes=-1                        ! Reset variables which
       complete=.false.
+      other_set=.false.
       root_bak(1:1)=' '                ! define the file set.
       sffx_bak(1:1)=' '
       code_size_bak=-1
@@ -275,7 +277,8 @@ c--#define VERBOSE
      &                 ''' contradicts that from the initial',
      &                 'file in the sequence, nnodes =',      nnodes,
      &                                   ' ==> The file is ignored.'
-                  arg=arg-1
+                  arg=arg-1               ! The file starts the
+                  other_set=.true.        ! next set.
                   goto 5
                 endif
 
@@ -421,7 +424,8 @@ c--#define VERBOSE
 
                   if (ierr.ne.nf_noerr) goto 97
                 else
-                  arg=arg-1
+                  arg=arg-1               ! The file starts the
+                  other_set=.true.        ! next set.
                   goto 5
                 endif
               else
@@ -459,6 +463,11 @@ c--#define VERBOSE
             if (ncid(node).lt.0) complete=.false.
           enddo
         endif
+        if (other_set .and. .not.complete) then  ! A file of another
+          write(*,'(/1x,2A/)') '### ERROR: Incomplete set of ',
+     &        'partial files: some files of the set are missing.'
+          goto 97                        ! set came before this set
+        endif                            ! was complete.
       if (.not.complete .and. arg.lt.nargs) goto 2  !--> next file
 
 #ifdef VERBOSE

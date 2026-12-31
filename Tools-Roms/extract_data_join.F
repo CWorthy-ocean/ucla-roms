@@ -381,7 +381,10 @@
               endif
             enddo
           endif
-          if (s_nv>0 .and. vndims==1) found=.true.         ! ignore additional time variables as redundant
+          if (s_nv>0 .and. vndims==1 .and. .not.found) then ! additional time variables are
+            found=.true.                                   ! redundant: they count as the
+            iv=1                                           ! set's time, its variable 1
+          endif
           if (.not. found) then                            ! new variable, store details
             if (s_nv>=ubound(s(g)%vname,1)) call xdata_grow_set(g)
             s_nv=s_nv+1
@@ -575,6 +578,7 @@
 
         nnodes=-1                                          ! repeated to get 'goto' outside of master only region, as called by all procs. ! used to be 11 marker here
         mayday=.false.                                     ! reset mayday flag
+        no_set_left=.false.
 
         if(my_rank==0) then                                ! leave here incase make mpi version MPI MASTER ONLY: PRE-PROCESSING. i.e. check input files, creating output file, etc.
                                                            ! Extract a set of files which cover the whole physical grid.
@@ -670,12 +674,18 @@
           goto 98
         endif
   97    clean_set=.false.                                  ! most errors arrive here
+        if (.not.no_set_left) nfailed=nfailed+1
 
   98    call close_file_set
 
       enddo          !<- do while (arg .lt. nargs)
 
       call display_timing_summary
+      if (nfailed .gt. 0) then
+        write(*,'(/1x,A,1x,I0,1x,A/)') '### ERROR:', nfailed,
+     &                   'set(s) of partial files were not joined.'
+        stop 1
+      endif
 
       end program extract_data_join  !]
 

@@ -84,6 +84,7 @@ c--#include "netcdf.inc"
       logical           :: mayday         ! flag to break out of subroutine with error
       integer           :: nfailed=0      ! number of sets that were not joined
       logical           :: no_set_left    ! the arguments ended with no partial files of an unfinished set
+      logical           :: other_set      ! a file of another set came before the set was complete
       integer           :: guess_nnodes   ! guessed number of input nodes (files) linked to mpi proc for storage array size
       integer           :: deflate_level  ! compression level for joined file
       logical           :: shuffle        ! shuffle on for extra compression (nc3to4z had this).
@@ -236,6 +237,8 @@ c--#include "netcdf.inc"
       implicit none                      !  set of partial files to join
 
   1     nnodes=-1
+        complete=.false.
+        other_set=.false.
         root_bak(1:1)=' '  ! Reset variables which
         sffx_bak(1:1)=' '  ! define the file set.
         code_size_bak=-1
@@ -312,7 +315,8 @@ c--#include "netcdf.inc"
      &                 ''' contradicts that from the initial',
      &                 'file in the sequence, nnodes =',      nnodes,
      &                                   ' ==> The file is ignored.'
-                  arg=arg-1
+                  arg=arg-1               ! The file starts the
+                  other_set=.true.        ! next set.
                   goto 5
                 endif
 
@@ -461,7 +465,8 @@ c--#include "netcdf.inc"
                     mayday=.true.; return ! goto 97 can't have go to
                   endif
                 else
-                  arg=arg-1
+                  arg=arg-1               ! The file starts the
+                  other_set=.true.        ! next set.
                   goto 5
                 endif
               else
@@ -511,6 +516,11 @@ c--#include "netcdf.inc"
           enddo
         endif
 
+        if (other_set .and. .not.complete) then  ! A file of another
+          write(*,'(/1x,2A/)') '### ERROR: Incomplete set of ',
+     &        'partial files: some files of the set are missing.'
+          mayday=.true.; return          ! set came before this set
+        endif                            ! was complete.
       if (.not.complete .and. arg.lt.nargs) goto 2  !--> next file
 
 

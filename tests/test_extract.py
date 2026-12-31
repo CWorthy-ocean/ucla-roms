@@ -33,6 +33,7 @@ name of 20 characters, the most C-Star allows, names the boundary file and
 its variables and dimensions in full in both builds.
 """
 import hashlib
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -43,6 +44,7 @@ import xarray as xr
 
 from ._assertions import assert_output_matches_reference
 from ._helpers import (
+    ROMS_ROOT,
     ROMSConfiguration,
     assert_run_rejected,
     create_test_namelist_dict,
@@ -535,14 +537,17 @@ def test_long_child_name(tmp_path, extract_conf, input_dir, pio_input_dir, nesti
         _assert_all_written({n: ds[n].values for n in ds.data_vars if n != "bry_time"})
 
 
-N_EXTRACT_TRACERS = 60  # 1 time variable + 4 * (7 + 60) = 269 variables for the child, over the old 256
+N_EXTRACT_TRACERS = 100  # 1 time variable + 4 * (7 + 100) = 429 variables for the child, over the old 256
 
 
 def test_many_variables_per_child(tmp_path, extract_conf, input_dir, pio_input_dir, nesting_files):
     """extract_data_join held no more than 256 variables per set, so child
-    A with N_EXTRACT_TRACERS passive tracers (269 variables in its extract files)
+    A with N_EXTRACT_TRACERS passive tracers (429 variables in its extract files)
     wrote past its arrays. Now the joined <child>_bry file holds every tracer on
-    all four boundaries, written."""
+    all four boundaries, written. A bounds-checked build of extract_data_join
+    joins the same files (past about 80 tracers it wrote past the time-only
+    set's tables, which a regular build may not show). With one rank's file
+    missing, extract_data_join exits non-zero; it used to exit 0."""
     conf = extract_conf
     if conf.pio:
         pytest.skip("extract_data_join joins the per-rank build's files only")
@@ -564,6 +569,35 @@ def test_many_variables_per_child(tmp_path, extract_conf, input_dir, pio_input_d
         missing = sorted(tracers - set(ds.data_vars))
         assert not missing, f"{len(missing)} variables missing, such as {missing[:3]}"
         _assert_all_written({n: ds[n].values for n in ds.data_vars if n != "bry_time"})
+
+    # The same join with a bounds-checked copy of the tool (BUILD_MODE=debug: -fcheck=all with gnu)
+    tools = tmp_path / "debug_tools"
+    shutil.copytree(ROMS_ROOT / "Tools-Roms", tools / "Tools-Roms",
+                    ignore=shutil.ignore_patterns("*.o", "*.mod", "*.fpp", "*.f", "extract_data_join"))
+    (tools / "src").mkdir()
+    shutil.copy(ROMS_ROOT / "src" / "Makedefs.inc", tools / "src")
+    subprocess.run(["make", "BUILD_MODE=debug", "extract_data_join"], cwd=tools / "Tools-Roms", check=True,
+                   stdout=subprocess.DEVNULL)
+    checked = tmp_path / "checked"
+    checked.mkdir()
+    for p in ext_files:
+        (checked / p.name).symlink_to(p)
+    result = subprocess.run([str(tools / "Tools-Roms" / "extract_data_join"), *(p.name for p in ext_files)],
+                            cwd=checked, check=False, text=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, timeout=300)
+    assert result.returncode == 0, result.stdout[-2000:]
+    assert list(checked.glob(f"{LONG_NAME}_bry.*.nc"))
+
+    incomplete = tmp_path / "incomplete"
+    incomplete.mkdir()
+    for p in ext_files[:-1]:  # the last rank's file is missing (and 4 names are the least it takes)
+        (incomplete / p.name).symlink_to(p)
+    result = subprocess.run(["extract_data_join", *(p.name for p in ext_files)], cwd=incomplete,
+                            check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            timeout=120)
+    assert "Incomplete set" in result.stdout, result.stdout[-2000:]
+    assert result.returncode != 0, "extract_data_join exited 0 on an incomplete set"
+    assert not list(incomplete.glob(f"{LONG_NAME}_bry.*.nc"))
 
 
 def test_parent_angle_wrap(tmp_path, extract_conf, input_dir, pio_input_dir, nesting_files):

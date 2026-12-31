@@ -389,7 +389,8 @@ def test_ncjoin_many_variables_and_exit_status(box_diag_conf, input_dir, tmp_pat
     N_OVER_NCJOIN_LIMIT passive tracers (restart file over 350 variables, the old
     maxvars) is joined with every tracer in the history and the restart file.
     When a set cannot be joined (inconsistent, or a rank's file missing) ncjoin
-    exits non-zero, says ERROR and writes no joined file; it used to exit 0. A
+    exits non-zero, says ERROR and writes no joined file; it used to exit 0, or loop
+    forever when a set with another number of ranks followed an incomplete one. A
     file that is not a partial file, after a joined set, is ignored: exit 0 and
     no other file (it used to start a set of -1 files and write a stray file)."""
     nml = box_namelist(input_dir, "")
@@ -438,6 +439,20 @@ def test_ncjoin_many_variables_and_exit_status(box_diag_conf, input_dir, tmp_pat
     assert "Incomplete set" in result.stdout, result.stdout[-2000:]
     assert result.returncode != 0, "ncjoin exited 0 on an incomplete set"
     assert not (incomplete / f"{prefixes[-1]}.nc").exists()
+
+    # The incomplete set followed by a set with another number of ranks (the joined
+    # file, marked as a set of one): the error, then the next set is joined. ncjoin
+    # used to read the next file over and over, hence the timeout.
+    shutil.copy(tmp_path / f"{prefixes[-1]}.nc", incomplete / "zz_one.0.nc")
+    with netCDF4.Dataset(incomplete / "zz_one.0.nc", "a") as ds:
+        ds.setncattr("partition", np.array([0, 1, 1, 1], dtype="i4"))
+    result = subprocess.run(f"ncjoin {prefixes[-1]}.?.nc zz_one.0.nc", cwd=incomplete, shell=True,
+                            check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            timeout=60)
+    assert "Incomplete set" in result.stdout, result.stdout[-2000:]
+    assert result.returncode != 0, "ncjoin exited 0 on an incomplete set"
+    assert not (incomplete / f"{prefixes[-1]}.nc").exists()
+    assert (incomplete / "zz_one.nc").exists(), result.stdout[-2000:]
 
     # A joined file after the set (as a wildcard can match): joined, exit 0, nothing else written
     trailing = tmp_path / "trailing"
