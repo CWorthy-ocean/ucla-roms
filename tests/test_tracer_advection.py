@@ -23,6 +23,11 @@ or check the output directly.
   limiter, which acts here under every scheme.
 - The limiter's log report (posdef_report) leaves the model output
   bit-identical.
+- u3_fade_monotone (faded u3 and a monotone limiter on every tracer): the
+  front tracer stays within its initial range [0, 1]; the inventory of the
+  closed box is conserved; the bounds check (u3_fade_monotone_check) reports
+  no cell outside the bounds and no negative cell, and leaves the output
+  bit-identical.
 - Settings that cannot work stop ROMS at start-up.
 """
 import shutil
@@ -56,6 +61,8 @@ SCHEMES = {
     "mpdata_posdef_limit": {"passive_horizontal": "mpdata", "passive_posdef_limit": True},
     "c4": {"active_vertical": "c4", "passive_vertical": "c4"},
     "ts_hsimt": {"active_horizontal": "hsimt"},
+    "u3_fade_monotone": {"u3_fade_monotone": True},
+    "u3_fade_monotone_posdef_limit": {"u3_fade_monotone": True, "passive_posdef_limit": True},
 }
 
 
@@ -113,6 +120,7 @@ def test_empty_group_is_no_group(tmp_path, tadv_conf, input_dir):
     assert "passive_posdef_limit=.true." in settings
     assert "passive_vertical='c4'" in settings
     assert "active_horizontal='u3'" in settings
+    assert "u3_fade_monotone=.false." in settings
 
 
 def _variable_hashes(conf, nml: dict, run_dir: Path) -> dict:
@@ -168,7 +176,8 @@ def _repoint(value, old: str, new: str):
 # exchanges of the intermediate field and the antidiffusive velocities between passes
 TILING = {
     **{name: SCHEMES[name] for name in
-       ("hsimt", "mpdata", "mpdata_plain", "posdef_limit", "mpdata_posdef_limit", "ts_hsimt")},
+       ("hsimt", "mpdata", "mpdata_plain", "posdef_limit", "mpdata_posdef_limit", "ts_hsimt",
+        "u3_fade_monotone", "u3_fade_monotone_posdef_limit")},
     "mpdata_iters_2": {"passive_horizontal": "mpdata", "mpdata_iters": 2},
 }
 
@@ -232,7 +241,8 @@ def _front_ini(input_dir: Path, out: Path) -> Path:
     return out / "ini_front.nc"
 
 
-def _front_minimum(tadv_conf, input_dir, run_dir: Path, settings: dict) -> float:
+def _front_range(tadv_conf, input_dir, run_dir: Path, settings: dict) -> tuple:
+    """(min, max) of the front tracer at the end of a physics-only run, and the log."""
     run_dir.mkdir()
     nml = create_test_namelist_dict(input_dir)  # physics only: use_marbl = .false.
     nml["PARAM_SETTINGS"]["nt_passive"] = 1
@@ -242,20 +252,34 @@ def _front_minimum(tadv_conf, input_dir, run_dir: Path, settings: dict) -> float
     nml["BASIC_OUTPUT_SETTINGS"]["output_period_his"] = 400
     nml["HORIZONTAL_MIXING_SETTINGS"]["tnu2"] = [0.0, 0.0, 50.0]  # lateral diffusion of the passive tracer
     _with_settings(nml, settings)
-    tadv_conf.run(nml, cwd=run_dir)
+    log = tadv_conf.run(nml, cwd=run_dir, capture_output=True)
     summary = get_summary_value(run_dir, prefix="roms_his.20100101000000")
     with xr.open_dataset(summary.path) as ds:
-        return float(ds["passive_tracer1"].min())
+        return float(ds["passive_tracer1"].min()), float(ds["passive_tracer1"].max()), log
 
 
 def test_limiter_keeps_tracer_non_negative(tmp_path, tadv_conf, input_dir):
     """The default scheme undershoots below zero at the fronts; the limiter does
     not, with lateral diffusion on as well."""
-    default_min = _front_minimum(tadv_conf, input_dir, tmp_path / "default", {})
-    limited_min = _front_minimum(tadv_conf, input_dir, tmp_path / "limited",
-                                 {"passive_posdef_limit": True})
+    default_min, _, _ = _front_range(tadv_conf, input_dir, tmp_path / "default", {})
+    limited_min, _, _ = _front_range(tadv_conf, input_dir, tmp_path / "limited",
+                                     {"passive_posdef_limit": True})
     assert default_min < 0, f"the default scheme should undershoot here (min {default_min})"
     assert limited_min >= 0, f"the limited tracer went negative (min {limited_min})"
+
+
+def test_u3_fade_monotone_bounds(tmp_path, tadv_conf, input_dir):
+    """With u3_fade_monotone the front tracer (0 and 1) stays within [0, 1], where the
+    default scheme undershoots, and the bounds check, on every step, finds no cell
+    outside the limiter's bounds and no negative cell."""
+    tmin, tmax, log = _front_range(tadv_conf, input_dir, tmp_path / "monotone",
+                                   {"u3_fade_monotone": True, "u3_fade_monotone_check": 1})
+    # the limiter's own tolerance: 1e-12 of the bound (rounding of the update)
+    assert 0.0 <= tmin and tmax <= 1.0 + 1e-12, f"the front tracer left [0, 1]: [{tmin}, {tmax}]"
+    lines = [ln for ln in log.splitlines() if "mono limiter, step" in ln]
+    assert lines, "no bounds-check lines in the log"
+    for ln in lines:
+        assert ", outside bounds 0," in ln and ", negative 0," in ln, ln
 
 
 def test_limiter_diagnostics(tmp_path, tadv_conf, input_dir):
@@ -270,6 +294,20 @@ def test_limiter_diagnostics(tmp_path, tadv_conf, input_dir):
     assert on == off
 
 
+def test_u3_fade_monotone_check_leaves_output(tmp_path, tadv_conf, input_dir):
+    """The bounds check of u3_fade_monotone only reads: the history and BGC output
+    are bit-identical with it on every step, and the key changes the output."""
+    default = _variable_hashes(tadv_conf, _marbl_nml(input_dir), tmp_path / "default")
+    monotone = {"u3_fade_monotone": True}
+    off = _variable_hashes(tadv_conf, _with_settings(_marbl_nml(input_dir), monotone),
+                           tmp_path / "off")
+    on = _variable_hashes(tadv_conf, _with_settings(_marbl_nml(input_dir),
+                                                    {**monotone, "u3_fade_monotone_check": 1}),
+                          tmp_path / "on")
+    assert on == off
+    assert off["roms_his:temp"] != default["roms_his:temp"]
+
+
 # name: settings of the conservation test (the limiter acts on the passive tracers)
 BOX_SCHEMES = {
     "default": {},
@@ -279,6 +317,7 @@ BOX_SCHEMES = {
     "hsimt_posdef_limit": {"passive_horizontal": "hsimt", "passive_posdef_limit": True},
     "mpdata": {"passive_horizontal": "mpdata"},
     "mpdata_posdef_limit": {"passive_horizontal": "mpdata", "passive_posdef_limit": True},
+    "u3_fade_monotone": {"u3_fade_monotone": True},
 }
 N_PASSIVE = 2
 
@@ -392,6 +431,20 @@ STOPS = {
                          ["CDR_LITE"]),
     "cdr_lite_mpdata": ({"passive_horizontal": "mpdata"}, {"PARAM_SETTINGS": {"nt_cdr_oae": 1}},
                         ["CDR_LITE"]),
+    "u3_fade_monotone_adv_isoneutral": ({"u3_fade_monotone": True},
+                                        {"NUMERICS_SETTINGS": {"adv_isoneutral": True}},
+                                        ["u3_fade_monotone fades", "adv_isoneutral"]),
+    "u3_fade_monotone_hsimt": ({"u3_fade_monotone": True, "passive_horizontal": "hsimt"}, {},
+                               ["u3_fade_monotone limits every tracer and needs"]),
+    "u3_fade_monotone_cdr_lite": ({"u3_fade_monotone": True}, {"PARAM_SETTINGS": {"nt_cdr_oae": 1}},
+                                  ["u3_fade_monotone", "CDR_LITE"]),
+    "u3_fade_monotone_do_upscale": ({"u3_fade_monotone": True},
+                                    {"UPSCALE_SETTINGS": {"do_upscale": True}},
+                                    ["u3_fade_monotone does not work with do_upscale"]),
+    "u3_fade_monotone_check_alone": ({"u3_fade_monotone_check": 10}, {},
+                                     ["u3_fade_monotone_check needs u3_fade_monotone"]),
+    "u3_fade_monotone_check_negative": ({"u3_fade_monotone": True, "u3_fade_monotone_check": -1}, {},
+                                        ["u3_fade_monotone_check must be >= 0"]),
 }
 
 
