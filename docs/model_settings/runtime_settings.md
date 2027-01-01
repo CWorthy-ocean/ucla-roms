@@ -706,6 +706,8 @@ Output of the carbonate sensitivities `ddic_dco2` (beta) and `ddic_dalk` (eta), 
 | `full_seed` | `.true.`: seed particles at the constant density `ppm3`; `.false.` (default): `np` particles at random |
 | `pmin` | Minimum of allocated space for particle array (default `200`) |
 
+When the particle output comes as one `_part` file per rank, `Tools-Roms/particle_join` joins each set into one file (`particle_join roms_part.*.nc`; `-d` deletes the partial files of each set it joins). The joined file lists every particle once, by tag: `ptag`, `ocean_time`, and `particles(time, tag, six)` with x, y, z, u, v and w as in the partial files. A record in which a particle was not in the domain holds the fill value, and a set without particles (all have left the domain) gives an empty `tag` dimension. It exits 1 when a set is not joined, also when a tag is in two places in one record.
+
 ### `OFFLINE_SETTINGS`
 (read by module `offline_settings_mod.F90`; optional, an absent group means `offline = .false.`)
 

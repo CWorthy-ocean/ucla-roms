@@ -544,6 +544,155 @@ def test_ncjoin_exits_1_when_no_set_is_joined(tmp_path):
         assert expect in result.stdout, (args, result.stdout[-1000:])
 
 
+PARTICLE_FILL = netCDF4.default_fillvals["f8"]
+
+
+def _write_particle_set(path, prefix, tiles, tracks, nrec, npart=3, cells=8):
+    """Partial particle files laid out as ROMS writes them: particles(time, seven, npart) with the
+    tag first, and the fill value in the rows after a record's particles. tracks maps each tag to
+    {record: node}, or {record: (node, node)} for a tag in two places; a particle's x, y, z, u, v,
+    w follow from its tag and the record."""
+    npx, npy = tiles
+    for node in range(npx * npy):
+        ix, iy = node % npx, node // npx
+        nx = cells // npx + (2 if npx == 1 else 1)
+        ny = cells // npy + (2 if npy == 1 else 1)
+        with netCDF4.Dataset(path / f"{prefix}.{node}.nc", "w", format="NETCDF3_64BIT_DATA") as ds:
+            ds.createDimension("time", None)
+            for dim, size in (("xi_rho", nx), ("xi_u", nx - 1), ("eta_rho", ny), ("eta_v", ny - 1),
+                              ("npart", npart), ("seven", 7)):
+                ds.createDimension(dim, size)
+            ds.partition = np.array([node, npx * npy, 1 + ix * nx, 1 + iy * ny], "i4")
+            time = ds.createVariable("ocean_time", "f8", ("time",))
+            time.units, time.long_name = "second", "Time since 2000/01/01"
+            values = np.full((nrec, 7, npart), PARTICLE_FILL)
+            for rec in range(nrec):
+                here = sorted((t for t in tracks for n in np.atleast_1d(tracks[t].get(rec, [])) if n == node),
+                              key=lambda t: (t % 7, t))
+                for row, tag in enumerate(here):           # not in tag order
+                    values[rec, :, row] = [tag] + [tag * 100 + rec * 10 + c for c in range(1, 7)]
+            time[:] = 60.0 * np.arange(nrec)
+            ds.createVariable("particles", "f8", ("time", "seven", "npart"))[:] = values
+
+
+def _particle_join_problems(joined, pieces) -> list:
+    """What a joined particle file gets wrong: every particle of every record of every piece must be
+    in it under its tag, each tag once and in order, a record without a tag's particle must keep
+    the fill value, and ocean_time must be that of the pieces."""
+    with netCDF4.Dataset(joined) as ds:
+        ds.set_auto_mask(False)
+        tags, part, time = ds["ptag"][:], ds["particles"][:], ds["ocean_time"][:]
+        time_atts = {a: ds["ocean_time"].getncattr(a) for a in ds["ocean_time"].ncattrs()}
+    problems, seen, found = [], np.zeros(part.shape[:2], bool), set()
+    for k, piece in enumerate(pieces):
+        with netCDF4.Dataset(piece) as ds:
+            ds.set_auto_mask(False)
+            values = ds["particles"][:]
+            if not np.array_equal(time, ds["ocean_time"][:]):
+                problems.append(f"ocean_time of piece {k}")
+            if time_atts != {a: ds["ocean_time"].getncattr(a) for a in ds["ocean_time"].ncattrs()}:
+                problems.append(f"ocean_time attributes of piece {k}")
+        for rec in range(values.shape[0]):
+            for row in values[rec].T:
+                if not row[0] < 1e30:
+                    break                                  # the fill value after the particles
+                found.add(row[0])
+                i = np.searchsorted(tags, row[0])
+                if i == len(tags) or tags[i] != row[0]:
+                    problems.append(f"tag {row[0]} missing")
+                elif not np.array_equal(part[rec, i], row[1:]):
+                    problems.append(f"tag {row[0]}, record {rec}")
+                else:
+                    seen[rec, i] = True
+    if list(tags) != sorted(found):
+        problems.append(f"ptag has {len(tags)} entries for {len(found)} particles")
+    if not np.all(part[~seen] == PARTICLE_FILL):
+        problems.append("records without a particle hold values")
+    return problems
+
+
+def test_particle_join(tmp_path):
+    """particle_join joins partial particle files: on 2x2 tiles with particles that cross tiles (2
+    and 11, so two tiles list them), a tile that sees 5 particles over the records with room for 3
+    at a time, and a particle that leaves (3); a set from one tile, alone and after the first set in
+    one call; a set without particles (all have left), which gets an empty tag dimension. It did
+    not compile; its list of a tile's particles had room for one record only, and a set of one file
+    crashed it. A set it cannot join (a tile with a record less; a tag in two places in a record,
+    which kept the last one written) exits 1, and -d deletes the partial files of the joined sets
+    only. The copy used here is built with bounds checking, as writing past the end of a list can
+    go unnoticed in a regular build."""
+    tools = tmp_path / "tools"
+    shutil.copytree(ROMS_ROOT / "Tools-Roms", tools / "Tools-Roms",
+                    ignore=shutil.ignore_patterns("*.o", "*.mod", "*.fpp", "*.f", "particle_join"))
+    (tools / "src").mkdir()
+    shutil.copy(ROMS_ROOT / "src" / "Makedefs.inc", tools / "src")
+    subprocess.run(f'{MAKE_CMD} particle_join USER_FFLAGS="{BOUNDS_CHECK_FFLAGS}"', cwd=tools / "Tools-Roms",
+                   shell=True, check=True, stdout=subprocess.DEVNULL)
+    particle_join = str(tools / "Tools-Roms" / "particle_join")
+    tracks = {1: {0: 0, 1: 0, 2: 0, 3: 0}, 2: {0: 0, 1: 0, 2: 1, 3: 1}, 3: {0: 0, 1: 0},
+              10: {0: 1, 1: 1}, 11: {0: 1, 1: 1, 2: 1, 3: 0}, 12: {1: 1, 2: 1, 3: 1}, 13: {3: 1},
+              20: {0: 2, 1: 2, 2: 2, 3: 2}, 30: {0: 3, 1: 3, 2: 3, 3: 3}}
+    _write_particle_set(tmp_path, "cross_part", (2, 2), tracks, 4)
+    _write_particle_set(tmp_path, "one_part", (1, 1), {5: {0: 0, 1: 0}, 6: {0: 0}, 7: {1: 0}}, 2)
+    pieces = [f"cross_part.{k}.nc" for k in range(4)]
+    result = subprocess.run([particle_join, "one_part.0.nc"], cwd=tmp_path, check=False,
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout[-2000:]
+    result = subprocess.run([particle_join, *pieces, "one_part.0.nc"], cwd=tmp_path, check=False,
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout[-2000:]
+    assert _particle_join_problems(tmp_path / "cross_part.nc", [tmp_path / p for p in pieces]) == []
+    assert _particle_join_problems(tmp_path / "one_part.nc", [tmp_path / "one_part.0.nc"]) == []
+    with netCDF4.Dataset(tmp_path / "cross_part.nc") as ds:
+        assert ds.dimensions["tag"].size == len(tracks)
+        assert ds["particles"].getncattr("_FillValue") == PARTICLE_FILL   # xarray masks it
+
+    runs = tmp_path / "runs"                               # -d: a good set, a set whose last tile
+    runs.mkdir()                                           # has a record less, a set without particles
+    _write_particle_set(runs, "cross_part", (2, 2), tracks, 4)
+    _write_particle_set(runs, "short_part", (2, 2), tracks, 4)
+    _write_particle_set(runs, "cut_part", (2, 2), tracks, 3)
+    (runs / "cut_part.3.nc").replace(runs / "short_part.3.nc")
+    _write_particle_set(runs, "empty_part", (2, 1), {}, 2)
+    short, empty = [f"short_part.{k}.nc" for k in range(4)], ["empty_part.0.nc", "empty_part.1.nc"]
+    result = subprocess.run([particle_join, "-d", *pieces, *short, *empty], cwd=runs, check=False,
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 1, result.stdout[-2000:]
+    assert "has 3 records" in result.stdout, result.stdout[-2000:]
+    assert "1 set(s) of partial files were not joined" in result.stdout, result.stdout[-2000:]
+    assert [p for p in pieces + empty if (runs / p).exists()] == []
+    assert all((runs / p).exists() for p in short)
+    assert _particle_join_problems(runs / "cross_part.nc", [tmp_path / p for p in pieces]) == []
+    with netCDF4.Dataset(runs / "empty_part.nc") as ds:
+        assert ds.dimensions["tag"].size == 0 and list(ds["ocean_time"][:]) == [0.0, 60.0]
+
+    for name, where in (("twice_part", (2, 2)), ("both_part", (2, 3))):   # one tile, two tiles
+        _write_particle_set(tmp_path, name, (2, 2), {**tracks, 20: {0: 2, 1: 2, 2: where, 3: 2}}, 4)
+        result = subprocess.run([particle_join, *(f"{name}.{k}.nc" for k in range(4))], cwd=tmp_path,
+                                check=False, capture_output=True, text=True, timeout=60)
+        assert result.returncode == 1, (name, result.stdout[-2000:])
+        assert "particle 20 is in two places in record 3" in result.stdout, (name, result.stdout[-2000:])
+    result = subprocess.run([particle_join], cwd=tmp_path, check=False, capture_output=True, text=True,
+                            timeout=60)
+    assert result.returncode == 1 and "Correct usage" in result.stdout, result.stdout[-1000:]
+
+
+def test_particle_join_model_run(box_conf, box_cdr_file, input_dir, tmp_path):
+    """particle_join joins the particle files of a run on 2x2 tiles: every particle of every record,
+    under its tag. It took the particle count from the files' second dimension, which in ROMS's
+    particle files is xi_rho."""
+    nml = box_namelist(input_dir, box_cdr_file)
+    nml["PARTICLES_SETTINGS"] = {"floats": True, "output_period_particles": 4 * DT, "nrpf_particles": 10}
+    box_conf.run(nml, cwd=tmp_path)
+    pieces = sorted(tmp_path.glob("*_part.*.nc"))
+    assert len(pieces) == 4, sorted(p.name for p in tmp_path.iterdir())
+    result = subprocess.run(["particle_join", *(p.name for p in pieces)], cwd=tmp_path, check=False,
+                            capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stdout[-2000:]
+    joined = tmp_path / (pieces[0].name.rsplit(".", 2)[0] + ".nc")
+    assert _particle_join_problems(joined, pieces) == []
+
+
 PERIODIC = {"ew": (True, False), "ns": (False, True), "both": (True, True)}
 
 

@@ -16,7 +16,7 @@ ifeq ($(findstring -ip,$(FFLAGS)),-ip)
 endif
 # --------------------------------------------------------------------
 
-ALL = partit ncjoin ncjoin_mpi extract_data_join nc3to4z zslice sample
+ALL = partit ncjoin ncjoin_mpi extract_data_join particle_join nc3to4z zslice sample
 #r2r_bry r2r_match_topo r2r_init
 
 all:	$(info MAKING ROMS TOOLS: ) $(ALL)
@@ -57,8 +57,11 @@ extract_data_join: $(EXTRACT_DATA_JOIN)
 # particle_join
 PARTICLE_JOIN = ncjoin_mod particle_join  lenstr
 PARTICLE_JOIN := $(addsuffix $(OBJ_ext), $(PARTICLE_JOIN))
-particle_join:
+particle_join: $(PARTICLE_JOIN)
 	$(LDR) $(FFLAGS) $(LDFLAGS) -o particle_join $(PARTICLE_JOIN) $(LCDF)
+
+# the users of module ncjoin_mod need its .mod file first (make -j)
+ncjoin_mpi$(OBJ_ext) extract_data_join$(OBJ_ext) particle_join$(OBJ_ext): ncjoin_mod$(OBJ_ext)
 
 # r2r_init
 R2R_INIT = r2r_init r2r_interp_init r2r_subs r2r_rotate r2r_vert_interp\

@@ -2167,6 +2167,13 @@ c**           endif
         net_gray_clk=net_gray_clk+inc_clk
 #endif
         ierr=nf90_close (nctarg)           ! is used as flag indicating
+        if (ierr.ne.nf90_noerr .and. clean_set) then   ! the joined file
+          if(my_rank==0) write(*,'(/1x,3A/12x,A)')      ! may be incomplete:
+     &      '### ERROR: Cannot close ''', nctargname(1:ltrg), '''.',
+     &                                     nf90_strerror(ierr)
+          clean_set=.false.                ! keep the partial files
+          if (my_rank==0) nfailed=nfailed+1
+        endif
 #if defined TIMING
         nclk=3-nclk
         call system_clock(iclk(nclk), clk_rate, clk_max)
