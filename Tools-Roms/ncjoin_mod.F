@@ -981,6 +981,7 @@ c**           endif
 ! ----------------------------------------------------------------------
       subroutine create_joined_chunked_file  ![
       implicit none                          !  create joined file with chunking for compression
+      integer :: nx_var, ny_var              ! a partitioned variable's x and y sizes
 
       ! Create combined netCDF file:   Once the completeness of the set of
       !------- -------- ------ -----   partial files have been established
@@ -1279,6 +1280,30 @@ c**           endif
               write(*,'(/8x,3A/)')  '### ERROR: variable ''',
      &              vname(i)(1:lvar), ''' has unknown type.'
               mayday=.true.; return ! goto 97
+            endif
+            if (part_type(i).eq.1 .or. part_type(i).eq.2) then  ! split in
+              lvar=lenstr(vname(i))                 ! one direction only:
+              write(*,'(/8x,3A/8x,A/)') '### ERROR: variable ''',  ! the
+     &          vname(i)(1:lvar), ''' is a boundary array, which',  ! reads
+     &          'ncjoin_mpi does not join; join this set with ncjoin.'
+              mayday=.true.; return ! goto 97       ! take x and y dims
+            endif
+            if (part_type(i).eq.3) then     ! no process range may pass
+              nx_var=dimsize(dimids(1,i),nnodes)  ! the grid: its write
+              ny_var=dimsize(dimids(2,i),nnodes)  ! fails, and the others
+              if ((nprocs_x-1)*((nx_var+nprocs_x-1)/nprocs_x)  ! wait
+     &                                          .gt.nx_var .or.  ! (0
+     &            (nprocs_y-1)*((ny_var+nprocs_y-1)/nprocs_y)  ! points
+     &                                          .gt.ny_var) then ! is ok)
+                lvar=lenstr(vname(i))
+                write(*,'(/8x,3A,2(I0,A)/8x,A,2(I0,A)/8x,A/)')
+     &            '### ERROR: variable ''', vname(i)(1:lvar),
+     &            ''' has ', nx_var, ' x ', ny_var, ' points, too few',
+     &            'to share among ', nprocs_x, ' x ',
+     &            nprocs_y, ' processes:',
+     &            'choose fewer processes along x or y.'
+                mayday=.true.; return ! goto 97
+              endif
             endif
 
 
