@@ -209,8 +209,8 @@ module roms_read_write
   ! pair is the same on every rank that reads it (the record times are broadcast with the record).
   ! The tables have no fixed size: they start with frc_nsl0 entries and double when a variable is noted past
   ! their capacity (frc_slot_note, frc_tab_add). frc_tab holds the count, then its capacity of entries of
-  ! frc_nky+2 values (name codes, earlier and later record time), then one flag, 1 when the restart file's record
-  ! was too short for all entries (frc_rst_wrt_scal). Its capacity is the same on every rank.
+  ! frc_nky+2 values (name codes, earlier and later record time), then one unused element. Its capacity is the
+  ! same on every rank.
   integer(kind=4), parameter :: frc_nsl0 = 128, frc_nky = 64      ! initial variables of a table, characters of a name
   integer(kind=4) :: frc_nnow = 0, frc_nrst = 0                  ! pairs noted now, pairs read from the file
   character(len=frc_nky), allocatable :: frc_nm_now(:), frc_nm_rst(:)
@@ -758,7 +758,8 @@ contains
     ! frc_slots of record rec, the table of all ranks of frc_slots_merge (plain netCDF, as imex_rst_wrt_scal:
     ! rank 0 with PARALLEL_IO, every rank's own file without). The record has the length of the file's
     ! frc_nslval dimension. A table that has outgrown it (a variable first read after the file was created)
-    ! keeps its first entries by name, and the flag at the end of frc_tab is set.
+    ! keeps its first entries by name, with a warning. That is a guard only: every time-interpolated
+    ! variable is first read by the end of the first step, and restart files are created at its end at the earliest.
     use netcdf, only: nf90_put_var
     implicit none
     integer(kind=4), intent(in) :: ncid, rec
