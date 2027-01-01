@@ -473,6 +473,7 @@ c--#define MPIVERBOSE
 
         if (ierr.eq.nf90_noerr) then
           clean_set=.true.
+          if (my_rank==0) njoined=njoined+1
           goto 98
         endif
   97    clean_set=.false.  ! most errors arrive here
@@ -490,6 +491,10 @@ c--#define MPIVERBOSE
       if (nfailed .gt. 0) then   ! counted on rank 0 only
         if (my_rank==0) write(*,'(/1x,A,1x,I0,1x,A/)') '### ERROR:',
      &          nfailed, 'set(s) of partial files were not joined.'
+        stop 1
+      elseif (my_rank==0 .and. njoined.eq.0) then  ! every file ignored
+        write(*,'(/1x,2A/)') '### ERROR: no set of partial files ',
+     &                                              'was found.'
         stop 1
       endif
 

@@ -529,6 +529,21 @@ def test_ncjoin_rho_points_only_and_unknown_type(tmp_path):
     assert result.returncode != 0, "ncjoin exited 0 although a variable was not joined"
 
 
+def test_ncjoin_exits_1_when_no_set_is_joined(tmp_path):
+    """ncjoin exits 1 when it joins nothing: no arguments, or only files it ignores (a file that is
+    not a partial file, a name that does not exist, as an unmatched glob passes in bash). It
+    printed a warning for each file and exited 0, so a script went on without the joined file."""
+    with netCDF4.Dataset(tmp_path / "whole.nc", "w") as ds:
+        ds.createDimension("x", 3)
+        ds.createVariable("a", "f8", ("x",))[:] = [1.0, 2.0, 3.0]
+    for args, expect in [([], "Usage"), (["whole.nc"], "no set of partial files"),
+                         (["roms_his.*.nc"], "no set of partial files")]:
+        result = subprocess.run(["ncjoin", *args], cwd=tmp_path, check=False, capture_output=True,
+                                text=True, timeout=60)
+        assert result.returncode == 1, (args, result.returncode, result.stdout[-1000:])
+        assert expect in result.stdout, (args, result.stdout[-1000:])
+
+
 PERIODIC = {"ew": (True, False), "ns": (False, True), "both": (True, True)}
 
 

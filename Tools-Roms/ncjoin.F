@@ -92,7 +92,7 @@ c--#define VERBOSE
      &        ntest, nctarg,  ndims,    size,   code_size,  lvar,
      &        nvars, ngatts,  varatts,  size1,  code_size_bak,
      &        i,j,k, is,ie,   lncn,     ltrg,   lstr, lbak, lenstr,
-     &        nfailed
+     &        nfailed, njoined
 
       character(len=8) sffx, sffx_bak
       character(len=32) dimname(maxdims)
@@ -189,9 +189,15 @@ c--#define VERBOSE
       alloc_bfr_out=0
 #endif
       nfailed=0                        ! number of sets not joined
+      njoined=0                        ! number of sets joined
       complete=.false.                 ! was undefined until a set was read
       nargs=iargc()
       arg=0
+      if (nargs.eq.0) then
+        write(*,'(/1x,A/)')
+     &        'Usage: ncjoin [-d | --delete] files.???.nc'
+        stop 1
+      endif
 
 
 ! Extract a set of files which cover the whole physical grid.
@@ -564,6 +570,7 @@ c**           nvars=ibuff(2)
               ngatts=ibuff(3)
               unlimdimid=ibuff(4)
             else
+              lstr=lenstr(ncname(0))         ! for the messages below
               if (ibuff(1) .ne. ndims) then
                 write(*,'(/4x,4A/15x,3A/)')     '### ERROR: netCDF ',
      &                    'file ''', ncname(node)(1:lncn), ''' has ',
@@ -1793,6 +1800,7 @@ c--#endif
 
         if (ierr.eq.nf_noerr) then
           clean_set=.true.
+          njoined=njoined+1
           goto 98
         endif
   97    clean_set=.false.
@@ -1916,6 +1924,10 @@ c--#endif
   99  if (nfailed .gt. 0) then
         write(*,'(/1x,A,1x,I0,1x,A/)') '### ERROR:', nfailed,
      &                   'set(s) of partial files were not joined.'
+        stop 1
+      elseif (njoined .eq. 0) then     ! every file was ignored
+        write(*,'(/1x,2A/)') '### ERROR: no set of partial files ',
+     &                                              'was found.'
         stop 1
       endif
       stop

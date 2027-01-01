@@ -83,6 +83,7 @@ c--#include "netcdf.inc"
       character(len=15) :: var_name_debug ! debug. should delete when confirmed collective/independent I/O
       logical           :: mayday         ! flag to break out of subroutine with error
       integer           :: nfailed=0      ! number of sets that were not joined
+      integer           :: njoined=0      ! number of sets joined (both on rank 0)
       logical           :: no_set_left    ! the arguments ended with no partial files of an unfinished set
       logical           :: other_set      ! a file of another set came before the set was complete
       integer           :: guess_nnodes   ! size of the lists of input nodes (files) linked to an mpi proc: nnodes
