@@ -234,6 +234,12 @@ uv_cor = .true.                 ! T: Coriolis force in the momentum equations
 !   tracers (nt_cdr_oae, nt_cdr_dor), which are signed anomalies, are present.
 ! hsimt, mpdata and passive_posdef_limit add work per step, and stop the run at start
 ! with adv_isoneutral, diag_trc or do_upscale.
+! u3_fade_monotone: for every tracer, fades the upwind (diffusive) part of 'u3' where
+!   model levels cross density surfaces (outside the boundary layers), and adds a
+!   monotone limiter (flux-corrected transport): no new extrema, exactly conservative.
+!   Needs 'u3' for both blocks; stops the run with adv_isoneutral, do_upscale or
+!   CDR_LITE tracers. With passive_posdef_limit, the monotone limiter replaces it on
+!   the advection fluxes; it stays on lateral diffusion.
 !-------------------------
 active_horizontal = 'u3'        ! Temperature and salinity: 'u3' or 'hsimt'
 active_vertical = 'default'     ! 'default', 'u3', 'c4' or 'spline'
@@ -243,6 +249,8 @@ passive_posdef_limit = .false.  ! T: positivity-only flux limiter on the passive
 mpdata_iters = 1                ! Antidiffusive passes of MPDATA (>= 1)
 mpdata_plain = .false.          ! T: MPDATA without third-order terms and beta-ratio limiter (cheaper)
 posdef_report = .false.         ! T: daily log of the limiter's activity per tracer (needs passive_posdef_limit)
+u3_fade_monotone = .false.      ! T: faded u3 and monotone limiter on every tracer
+u3_fade_monotone_check = 0      ! N > 0: bounds check of the monotone limiter every N steps, in the log
 /
 
 &BOTTOM_DRAG_SETTINGS                                                !scalars.F90

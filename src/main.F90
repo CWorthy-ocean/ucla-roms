@@ -531,7 +531,7 @@ contains
     use scalars, only: lmd_mixing
     use step2d_mod, only: step2d
     use step3d_t_mod, only: step3d_t
-    use tracer_adv_mod, only: report_posdef_limit
+    use tracer_adv_mod, only: report_posdef_limit, report_mono_limit
     use step3d_uv_mod, only: step3d_uv1, step3d_uv2
     use visc3d_mod, only: visc3d => visc3d_s
     use scalars, only: visc_on, diff_on
@@ -728,6 +728,7 @@ contains
       call reg_toc(rg_t3dmix)
     endif
     call report_posdef_limit   ! posdef_report, once a model day; no-op when off
+    call report_mono_limit     ! u3_fade_monotone_check; no-op when off
     ! After t3dmix, so the boundary rates hold this step's advective flux
     ! (stored by step3d_t) plus its horizontal mixing flux (added by t3dmix)
     if (do_upscale) call wrt_upscale

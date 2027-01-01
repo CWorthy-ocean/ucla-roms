@@ -71,6 +71,9 @@ module tracer_adv_schemes_mod
   ! X/(1-|A|) (Rutgers mpdata_adiff without MPDATA_HOT; X is the
   ! second-order velocity with the cross terms of Smolarkiewicz 1984), and
   ! without the beta-ratio limiter: positive definite, not monotone, cheaper.
+  !
+  ! The monotone limiter of u3_fade_monotone (monotone_*, see tracer_adv_mod)
+  ! is also here; it is described before monotone_vflux.
 
 #include "set_global_definitions.h"
   use dimensions, only: nx, ny, nz, inode, jnode
@@ -84,6 +87,8 @@ module tracer_adv_schemes_mod
   use tracer_adv_mod, only: any_hsimt, any_mpdata, mpdata_iters, mpdata_plain, scheme,&
   &posdef_limit, fx3, fe3, fc3, rlim, posdef_ratio, exchange_posdef_ratio,&
   &posdef_tally, LIM_ADV, SCHEME_MPDATA, SCHEME_HSIMT
+  use tracer_adv_mod, only: u3_fade_monotone, rmp, rmm, mono_do_check, mono_nlim, mono_nviol,&
+  &mono_nlow, mono_nneg, mono_vmax, mono_cor, mono_anti
   use advection, only: t_vadv_cor, t_vadv_reset_cache
 
   implicit none
@@ -91,6 +96,8 @@ module tracer_adv_schemes_mod
 
   public :: init_tracer_adv_schemes, prepare_schemes_step
   public :: hsimt_hflux, upstream_hflux, apply_split_corrector
+  public :: monotone_vflux, monotone_ratio, monotone_exchange, monotone_apply,&
+  &monotone_next_level, sw_fup
 
   real(kind=8), parameter :: eps1 = 1.d-12         ! HSIMT (Rutgers eps1)
   real(kind=8), parameter :: cc1 = 0.25d0          ! HSIMT limiter coefficients
@@ -120,6 +127,14 @@ module tracer_adv_schemes_mod
   real(kind=8), allocatable :: ub(:,:,:), vb(:,:,:), wb(:,:,:)
   real(kind=8), allocatable :: bup(:,:,:), bdn(:,:,:)
   real(kind=8), allocatable :: fxa(:,:,:), fea(:,:,:), fca(:,:,:)
+  ! Monotone limiter (u3_fade_monotone): 2-D work slabs of one level, low-order
+  ! and antidiffusive horizontal fluxes, their positive and negative parts
+  ! (precomputed so the ratio loop carries no computed value between i), and
+  ! the limited vertical fluxes through the faces below (sw_fdn) and above
+  ! (sw_fup) the level
+  real(kind=8), allocatable :: sw_flx(:,:), sw_ax(:,:), sw_fle(:,:), sw_ae(:,:)
+  real(kind=8), allocatable :: sw_axp(:,:), sw_axn(:,:), sw_aep(:,:), sw_aen(:,:)
+  real(kind=8), allocatable :: sw_fdn(:,:), sw_fup(:,:)
 
 contains
 
@@ -214,8 +229,354 @@ contains
   end subroutine apply_split_corrector
 
 !------------------------------------------------------------------------------
+  ! Monotone flux-corrected transport of u3_fade_monotone (Zalesak 1979, as
+  ! WRF advect_scalar_mono) of the corrector's horizontal (faded u3) and
+  ! explicit vertical fluxes, for every tracer. Low order: first-order upwind
+  ! of t(nstp) with the same transports; its update is
+  !   tL = (C0 - dt*pm*pn*div(F_L))/Hz_x,  Hz_x = Hz + dt*pm*pn*(Wi(k)-Wi(k-1)),
+  ! C0 = Hz(n)*t(n), which t(nnew) holds before the sources, and Hz_x the
+  ! thickness left by the explicit transport (the implicit Wi part is solved
+  ! later in step3d_t). Bounds: min/max of t(nstp) over the cell, its 4
+  ! horizontal and 2 vertical wet neighbours, and tL itself. The
+  ! antidiffusive fluxes A = F - F_L are scaled by min(R+ of the receiving
+  ! cell, R- of the donor cell), R from the room to the bound and the summed
+  ! in/out antidiffusive content. Faces on land (umask/vmask 0, including the
+  ! river faces) and the top and bottom faces keep their flux (A = 0); ghost
+  ! cells outside the domain have R = 1. Exactly conservative: each face
+  ! carries one flux.
+  !
+  ! The native corrector (step3d_t) computes the horizontal fluxes of one
+  ! level at a time into 2-D FX, FE (compute_horiz_tracer_fluxes.h), and the
+  ! explicit vertical fluxes of one row at a time in the row loop. FCT needs
+  ! all 6 face fluxes of a cell for its ratios, so step3d_t streams through
+  ! the tile twice per tracer, keeping the flux code unchanged, and only the
+  ! vertical fluxes (fc3) and R+, R- (rmp, rmm) are 3-D:
+  !   monotone_vflux     explicit vertical high-order fluxes into fc3 (the
+  !                      native t_vadv_cor per row);
+  !   monotone_ratio     sweep A, per level before the sources: low-order and
+  !                      antidiffusive fluxes in 2-D work slabs, R+ and R-;
+  !   monotone_exchange  halo of R+ and R-;
+  !   monotone_apply     sweep B, per level after the sources: the flux code
+  !                      recomputes FX, FE (same statements, same values),
+  !                      the faces are scaled in place, the vertical face k
+  !                      into sw_fup (face k-1 in sw_fdn) and t(nnew) is
+  !                      updated. The row loop then skips the tracer's
+  !                      explicit vertical advection and does the rest.
+  ! Selections are written as products with exact 0/1 masks (gt8), so the
+  ! loops vectorise; x*1 + y*0 = x exactly for finite x, y.
+
+  pure real(kind=8) function gt8(a, b)
+    ! 0/1 mask, 1 if a > b, without a branch, so the loops that use it
+    ! vectorise (b-a is +0 when a = b, so equal gives 0)
+    real(kind=8), intent(in) :: a, b
+    gt8 = 0.5_8*(1._8-sign(1._8, b-a))
+  end function gt8
+
+  subroutine monotone_vflux(itrc, istr, iend, jstr, jend, FC)
+    ! Explicit vertical high-order fluxes of the tracer into fc3 (the native
+    ! t_vadv_cor per row), as the split corrector does
+    integer(kind=4), intent(in) :: itrc, istr, iend, jstr, jend
+    real(kind=8), intent(inout) :: FC(istr-2:iend+2,0:nz)
+    integer(kind=4) :: i, j, k
+    call t_vadv_reset_cache
+    do j = jstr, jend
+      call t_vadv_cor(FC, istr, iend, j, itrc)
+      do k = 0, nz
+        do i = istr, iend
+          fc3(i,j,k) = FC(i,k)
+        enddo
+      enddo
+    enddo
+    call t_vadv_reset_cache
+  end subroutine monotone_vflux
+
+  subroutine monotone_lowh(k, itrc, FX, FE)
+    ! Low-order horizontal fluxes of level k and the antidiffusive parts
+    ! (land and river faces keep their flux, A = 0). gfortran keeps MERGE of
+    ! computed values as branches under its default -ftrapping-math, hence
+    ! the mask products.
+    integer(kind=4), intent(in) :: k, itrc
+    real(kind=8), intent(in) :: FX(-1:nx+2,-1:ny+2), FE(-1:nx+2,-1:ny+2)
+    integer(kind=4) :: i, j
+    real(kind=8) :: up, f1, mp, mn, mu
+    do j = 1, ny
+      do i = 1, nx+1
+        f1 = FlxU(i,j,k)
+        mp = gt8(f1,0._8); mn = gt8(0._8,f1)
+        up = (f1*mp)*t(i-1,j,k,nstp,itrc) + (f1*mn)*t(i,j,k,nstp,itrc)
+        mu = umask(i,j)
+        sw_flx(i,j) = up*mu + FX(i,j)*(1._8-mu)
+        sw_ax(i,j) = FX(i,j) - sw_flx(i,j)
+        sw_axp(i,j) = sw_ax(i,j)*gt8(sw_ax(i,j),0._8); sw_axn(i,j) = sw_ax(i,j)*gt8(0._8,sw_ax(i,j))
+      enddo
+    enddo
+    do j = 1, ny+1
+      do i = 1, nx
+        f1 = FlxV(i,j,k)
+        mp = gt8(f1,0._8); mn = gt8(0._8,f1)
+        up = (f1*mp)*t(i,j-1,k,nstp,itrc) + (f1*mn)*t(i,j,k,nstp,itrc)
+        mu = vmask(i,j)
+        sw_fle(i,j) = up*mu + FE(i,j)*(1._8-mu)
+        sw_ae(i,j) = FE(i,j) - sw_fle(i,j)
+        sw_aep(i,j) = sw_ae(i,j)*gt8(sw_ae(i,j),0._8); sw_aen(i,j) = sw_ae(i,j)*gt8(0._8,sw_ae(i,j))
+      enddo
+    enddo
+  end subroutine monotone_lowh
+
+  subroutine monotone_ratio(k, itrc, FX, FE)
+    ! Sweep A at level k: R+ (rmp) and R- (rmm) of the level's wet cells (1
+    ! on land). FX, FE: the level's high-order horizontal fluxes; t(nnew)
+    ! still holds Hz(n)*t(n).
+    integer(kind=4), intent(in) :: k, itrc
+    real(kind=8), intent(in) :: FX(-1:nx+2,-1:ny+2), FE(-1:nx+2,-1:ny+2)
+    integer(kind=4) :: i, j, kd, ku, nlim, nlow
+    real(kind=8) :: cff, hzx, tl, tmx, tmn, pin, pout, fldn, adn, flup, aup, qp, qm, rp, rm, tol
+    real(kind=8) :: tc, tw, te, ts, tn, tb, tu, vd, vu, rp0, rm0
+    real(kind=8) :: k1, kn, kgt1, kltn, m, w1, limm
+    real(kind=8), parameter :: margin = 1._8 - 1.e-12_8   ! rounding headroom on R
+    real(kind=8), parameter :: tiny8 = 1.e-200_8   ! q/tiny8 stays finite (mask products)
+
+    call monotone_lowh(k, itrc, FX, FE)
+    kd = max(k-1,1); ku = min(k+1,nz)
+    nlim = 0; nlow = 0
+    k1 = merge(1._8, 0._8, k == 1); kn = merge(1._8, 0._8, k == nz)
+    kgt1 = merge(1._8, 0._8, k > 1); kltn = merge(1._8, 0._8, k < nz)
+    do j = 1, ny
+      do i = 1, nx
+        limm = rmask(i,j)
+        tc = t(i,j,k,nstp,itrc)
+        tw = t(i-1,j,k,nstp,itrc); te = t(i+1,j,k,nstp,itrc)
+        ts = t(i,j-1,k,nstp,itrc); tn = t(i,j+1,k,nstp,itrc)
+        tb = t(i,j,kd,nstp,itrc);  tu = t(i,j,ku,nstp,itrc)
+        w1 = We(i,j,k-1)
+        vd = (w1*gt8(w1,0._8))*tb + (w1*gt8(0._8,w1))*tc
+        fldn = fc3(i,j,0)*k1 + vd*(1._8-k1)
+        adn = fc3(i,j,k-1) - fldn
+        w1 = We(i,j,k)
+        vu = (w1*gt8(w1,0._8))*tc + (w1*gt8(0._8,w1))*tu
+        flup = fc3(i,j,nz)*kn + vu*(1._8-kn)
+        aup = fc3(i,j,k) - flup
+        cff = dt*pm(i,j)*pn(i,j)
+        hzx = Hz(i,j,k) + cff*(Wi(i,j,k)-Wi(i,j,k-1))
+        tl = (t(i,j,k,nnew,itrc) - cff*(sw_flx(i+1,j)-sw_flx(i,j)+sw_fle(i,j+1)-sw_fle(i,j)&
+        &+flup-fldn))/hzx
+        tmx = tc; tmn = tc
+        m = rmask(i-1,j)*gt8(tw,tmx); tmx = tw*m + tmx*(1._8-m)
+        m = rmask(i-1,j)*gt8(tmn,tw); tmn = tw*m + tmn*(1._8-m)
+        m = rmask(i+1,j)*gt8(te,tmx); tmx = te*m + tmx*(1._8-m)
+        m = rmask(i+1,j)*gt8(tmn,te); tmn = te*m + tmn*(1._8-m)
+        m = rmask(i,j-1)*gt8(ts,tmx); tmx = ts*m + tmx*(1._8-m)
+        m = rmask(i,j-1)*gt8(tmn,ts); tmn = ts*m + tmn*(1._8-m)
+        m = rmask(i,j+1)*gt8(tn,tmx); tmx = tn*m + tmx*(1._8-m)
+        m = rmask(i,j+1)*gt8(tmn,tn); tmn = tn*m + tmn*(1._8-m)
+        m = kgt1*gt8(tb,tmx); tmx = tb*m + tmx*(1._8-m)
+        m = kgt1*gt8(tmn,tb); tmn = tb*m + tmn*(1._8-m)
+        m = kltn*gt8(tu,tmx); tmx = tu*m + tmx*(1._8-m)
+        m = kltn*gt8(tmn,tu); tmn = tu*m + tmn*(1._8-m)
+        tol = abs(tmx); w1 = abs(tmn)
+        m = gt8(w1,tol); tol = w1*m + tol*(1._8-m)
+        m = gt8(tol,1._8); tol = 1.e-12_8*(tol*m + (1._8-m))
+        nlow = nlow + int(limm*(1._8-(1._8-gt8(tl,tmx+tol))*(1._8-gt8(tmn-tol,tl))))
+        m = gt8(tl,tmx); tmx = tl*m + tmx*(1._8-m)
+        m = gt8(tmn,tl); tmn = tl*m + tmn*(1._8-m)
+        pin = cff*( sw_axp(i,j) - sw_axn(i+1,j)&
+        &+ sw_aep(i,j) - sw_aen(i,j+1)&
+        &+ adn*gt8(adn,0._8) - aup*gt8(0._8,aup) )
+        pout = cff*( sw_axp(i+1,j) - sw_axn(i,j)&
+        &+ sw_aep(i,j+1) - sw_aen(i,j)&
+        &+ aup*gt8(aup,0._8) - adn*gt8(0._8,adn) )
+        qp = (tmx-tl)*hzx
+        qm = (tl-tmn)*hzx
+        m = gt8(pin,tiny8); rp0 = qp/(pin*m + tiny8*(1._8-m))*margin
+        rp0 = rp0*gt8(rp0,0._8)
+        m = gt8(pout,tiny8); rm0 = qm/(pout*m + tiny8*(1._8-m))*margin
+        rm0 = rm0*gt8(rm0,0._8)
+        m = limm*gt8(pin,qp); rp = rp0*m + (1._8-m)
+        m = limm*gt8(pout,qm); rm = rm0*m + (1._8-m)
+        rmp(i,j,k) = rp; rmm(i,j,k) = rm
+        nlim = nlim + int(1._8-(1._8-gt8(1._8,rp))*(1._8-gt8(1._8,rm)))
+      enddo
+    enddo
+    if (mono_do_check) then
+      mono_nlim(itrc) = mono_nlim(itrc) + nlim
+      mono_nlow(itrc) = mono_nlow(itrc) + nlow
+    endif
+  end subroutine monotone_ratio
+
+  subroutine monotone_exchange
+    ! Halo of R+ and R- (one exchange per tracer and step); ghosts at the
+    ! domain edge are 1
+    call exchange_xxx(rmp, rmm, exch_bf=1, do_corn=.false.)
+    if (WESTERN_EDGE) then
+      rmp(0,:,:) = 1._8; rmm(0,:,:) = 1._8
+    endif
+    if (EASTERN_EDGE) then
+      rmp(nx+1,:,:) = 1._8; rmm(nx+1,:,:) = 1._8
+    endif
+    if (SOUTHERN_EDGE) then
+      rmp(:,0,:) = 1._8; rmm(:,0,:) = 1._8
+    endif
+    if (NORTHERN_EDGE) then
+      rmp(:,ny+1,:) = 1._8; rmm(:,ny+1,:) = 1._8
+    endif
+  end subroutine monotone_exchange
+
+  subroutine monotone_apply(k, itrc, FX, FE)
+    ! Sweep B at level k: scale the faces (FX, FE in place, sw_fup for the
+    ! vertical face k; sw_fdn holds face k-1) and update t(nnew); the bounds
+    ! check on checked steps (u3_fade_monotone_check). FX, FE and sw_fup,
+    ! sw_fdn are left limited for diag_trc.
+    integer(kind=4), intent(in) :: k, itrc
+    real(kind=8), intent(inout) :: FX(-1:nx+2,-1:ny+2), FE(-1:nx+2,-1:ny+2)
+    integer(kind=4) :: i, j, kd, ku, nviol, nneg
+    real(kind=8) :: c, fl, a, cff, hzx, tl, tmx, tmn, tf, tol, fldn, flup, cor, anti, vmax, ex
+    real(kind=8) :: c1, c2, tc, tu, vu, w1, m, kn
+
+    if (k == 1) then
+      do j = 1, ny
+        do i = 1, nx
+          sw_fdn(i,j) = fc3(i,j,0)
+        enddo
+      enddo
+    endif
+    kd = max(k-1,1); ku = min(k+1,nz)
+    kn = merge(1._8, 0._8, k == nz)
+    call monotone_lowh(k, itrc, FX, FE)
+    if (mono_do_check) then     ! content removed and antidiffusive total
+      cor = 0._8; anti = 0._8
+      do j = 1, ny
+        do i = 1, nx+1
+          if (i > nx .and. .not. EASTERN_EDGE) cycle   ! each face once
+          a = sw_ax(i,j)
+          c = merge(min(rmp(i,j,k), rmm(i-1,j,k)), min(rmp(i-1,j,k), rmm(i,j,k)), a > 0._8)
+          cor = cor + dt*abs((1._8-c)*a); anti = anti + dt*abs(a)
+        enddo
+      enddo
+      do j = 1, ny+1
+        do i = 1, nx
+          if (j > ny .and. .not. NORTHERN_EDGE) cycle
+          a = sw_ae(i,j)
+          c = merge(min(rmp(i,j,k), rmm(i,j-1,k)), min(rmp(i,j-1,k), rmm(i,j,k)), a > 0._8)
+          cor = cor + dt*abs((1._8-c)*a); anti = anti + dt*abs(a)
+        enddo
+      enddo
+      do j = 1, ny
+        do i = 1, nx
+          fl = merge(fc3(i,j,nz), max(We(i,j,k),0._8)*t(i,j,k,nstp,itrc)&
+          &+ min(We(i,j,k),0._8)*t(i,j,ku,nstp,itrc), k == nz)
+          a = fc3(i,j,k) - fl
+          c = merge(1._8, merge(min(rmp(i,j,ku), rmm(i,j,k)), min(rmp(i,j,k), rmm(i,j,ku)),&
+          &a > 0._8), k == nz)
+          cor = cor + dt*abs((1._8-c)*a); anti = anti + dt*abs(a)
+        enddo
+      enddo
+      mono_cor(itrc) = mono_cor(itrc) + cor
+      mono_anti(itrc) = mono_anti(itrc) + anti
+    endif
+    do j = 1, ny
+      do i = 1, nx+1
+        a = sw_ax(i,j)
+        c1 = merge(rmp(i,j,k), rmm(i-1,j,k), rmp(i,j,k) < rmm(i-1,j,k))
+        c2 = merge(rmp(i-1,j,k), rmm(i,j,k), rmp(i-1,j,k) < rmm(i,j,k))
+        c = merge(c1, c2, a > 0._8)
+        FX(i,j) = sw_flx(i,j) + c*a
+      enddo
+    enddo
+    do j = 1, ny+1
+      do i = 1, nx
+        a = sw_ae(i,j)
+        c1 = merge(rmp(i,j,k), rmm(i,j-1,k), rmp(i,j,k) < rmm(i,j-1,k))
+        c2 = merge(rmp(i,j-1,k), rmm(i,j,k), rmp(i,j-1,k) < rmm(i,j,k))
+        c = merge(c1, c2, a > 0._8)
+        FE(i,j) = sw_fle(i,j) + c*a
+      enddo
+    enddo
+    do j = 1, ny
+      do i = 1, nx
+        tc = t(i,j,k,nstp,itrc); tu = t(i,j,ku,nstp,itrc)
+        w1 = We(i,j,k)
+        vu = (w1*gt8(w1,0._8))*tc + (w1*gt8(0._8,w1))*tu
+        fl = fc3(i,j,nz)*kn + vu*(1._8-kn)
+        a = fc3(i,j,k) - fl
+        c1 = merge(rmp(i,j,ku), rmm(i,j,k), rmp(i,j,ku) < rmm(i,j,k))
+        c2 = merge(rmp(i,j,k), rmm(i,j,ku), rmp(i,j,k) < rmm(i,j,ku))
+        m = gt8(a,0._8)
+        c = kn + (c1*m + c2*(1._8-m))*(1._8-kn)
+        sw_fup(i,j) = fl + c*a
+      enddo
+    enddo
+    if (mono_do_check) then     ! bounds after the limited update
+      nviol = 0; nneg = 0; vmax = 0._8
+      do j = 1, ny
+        do i = 1, nx
+          if (rmask(i,j) == 0._8) cycle
+          cff = dt*pm(i,j)*pn(i,j)
+          hzx = Hz(i,j,k) + cff*(Wi(i,j,k)-Wi(i,j,k-1))
+          tf = (t(i,j,k,nnew,itrc) - cff*(FX(i+1,j)-FX(i,j)+FE(i,j+1)-FE(i,j)&
+          &+sw_fup(i,j)-sw_fdn(i,j)))/hzx
+          fldn = merge(fc3(i,j,0), max(We(i,j,k-1),0._8)*t(i,j,kd,nstp,itrc)&
+          &+ min(We(i,j,k-1),0._8)*t(i,j,k,nstp,itrc), k == 1)
+          flup = merge(fc3(i,j,nz), max(We(i,j,k),0._8)*t(i,j,k,nstp,itrc)&
+          &+ min(We(i,j,k),0._8)*t(i,j,ku,nstp,itrc), k == nz)
+          tl = (t(i,j,k,nnew,itrc) - cff*(sw_flx(i+1,j)-sw_flx(i,j)+sw_fle(i,j+1)-sw_fle(i,j)&
+          &+flup-fldn))/hzx
+          tmx = max(t(i,j,k,nstp,itrc), tl); tmn = min(t(i,j,k,nstp,itrc), tl)
+          if (rmask(i-1,j) /= 0._8) then
+            tmx = max(tmx, t(i-1,j,k,nstp,itrc)); tmn = min(tmn, t(i-1,j,k,nstp,itrc))
+          endif
+          if (rmask(i+1,j) /= 0._8) then
+            tmx = max(tmx, t(i+1,j,k,nstp,itrc)); tmn = min(tmn, t(i+1,j,k,nstp,itrc))
+          endif
+          if (rmask(i,j-1) /= 0._8) then
+            tmx = max(tmx, t(i,j-1,k,nstp,itrc)); tmn = min(tmn, t(i,j-1,k,nstp,itrc))
+          endif
+          if (rmask(i,j+1) /= 0._8) then
+            tmx = max(tmx, t(i,j+1,k,nstp,itrc)); tmn = min(tmn, t(i,j+1,k,nstp,itrc))
+          endif
+          if (k > 1) then
+            tmx = max(tmx, t(i,j,k-1,nstp,itrc)); tmn = min(tmn, t(i,j,k-1,nstp,itrc))
+          endif
+          if (k < nz) then
+            tmx = max(tmx, t(i,j,k+1,nstp,itrc)); tmn = min(tmn, t(i,j,k+1,nstp,itrc))
+          endif
+          tol = 1.e-12_8*max(abs(tmx), abs(tmn), 1._8)
+          ex = max(tf-tmx, tmn-tf)
+          if (ex > tol) then
+            nviol = nviol + 1
+            vmax = max(vmax, ex)
+          endif
+          if (tf < 0._8 .and. tmn >= 0._8) nneg = nneg + 1
+        enddo
+      enddo
+      mono_nviol(itrc) = mono_nviol(itrc) + nviol
+      mono_nneg(itrc) = mono_nneg(itrc) + nneg
+      mono_vmax(itrc) = max(mono_vmax(itrc), vmax)
+    endif
+    do j = 1, ny
+      do i = 1, nx
+        t(i,j,k,nnew,itrc) = t(i,j,k,nnew,itrc) - dt*pm(i,j)*pn(i,j)*(&
+        &FX(i+1,j)-FX(i,j)+FE(i,j+1)-FE(i,j)+sw_fup(i,j)-sw_fdn(i,j))
+      enddo
+    enddo
+  end subroutine monotone_apply
+
+  subroutine monotone_next_level
+    ! After the update of level k (and the diagnostics): face k becomes the
+    ! lower face of level k+1
+    sw_fdn = sw_fup
+  end subroutine monotone_next_level
+
+!------------------------------------------------------------------------------
   subroutine init_tracer_adv_schemes
     ! Allocate the tile scratch once. Runs after init_tracer_adv.
+    if (u3_fade_monotone) then
+      allocate(sw_flx(1:nx+1,1:ny), sw_ax(1:nx+1,1:ny), sw_fle(1:nx,1:ny+1), sw_ae(1:nx,1:ny+1))
+      allocate(sw_axp(1:nx+1,1:ny), sw_axn(1:nx+1,1:ny), sw_aep(1:nx,1:ny+1), sw_aen(1:nx,1:ny+1))
+      allocate(sw_fdn(1:nx,1:ny), sw_fup(1:nx,1:ny))
+      sw_flx = 0._8; sw_ax = 0._8; sw_fle = 0._8; sw_ae = 0._8
+      sw_axp = 0._8; sw_axn = 0._8; sw_aep = 0._8; sw_aen = 0._8
+      sw_fdn = 0._8; sw_fup = 0._8
+    endif
     if (.not. (any_hsimt .or. any_mpdata)) return
 
     wedge = WESTERN_EDGE

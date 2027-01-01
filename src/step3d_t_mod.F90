@@ -7,18 +7,24 @@ module step3d_t_mod
   private
 
   public :: step3d_t
+  ! u3_fade_monotone with diag_trc: limited explicit vertical flux of each
+  ! diagnosed tracer, for the row loop's bookkeeping; allocated on first use
+  real(kind=8), allocatable :: mono_fcd(:,:,:,:)
 contains
 ! The corrector's horizontal tracer advection is third-order upstream
 ! (UPSTREAM_TS in compute_horiz_tracer_fluxes.h), or, with adv_isoneutral
 ! (NUMERICS_SETTINGS), fourth-order centred plus the isoneutral
 ! hyperdiffusion, which always uses the switching-triad and stabilizing
-! algorithms.
+! algorithms. With u3_fade_monotone (TRACER_ADVECTION_SETTINGS) the upwind
+! part of u3 is faded (U3_FADE, u3_fade_factors) and every tracer goes
+! through the monotone limiter (tracer_adv_schemes_mod, monotone_*).
 
   ! Note that arrays A2d(1,1:4) within
   subroutine step3d_t(tile,tstep)   ! the list of agruments in call below
 
     use param, only: ieast, iwest, jnorth, jsouth, nsub_e, nsub_x
     use private_scratch, only: a2d, a3d
+    use tracer_adv_mod, only: u3_fade_monotone
 
     implicit none               ! are repeated to use the same memory
     integer(kind=4) tile                ! for vertical and horizontal scratch
@@ -26,6 +32,8 @@ contains
     integer(kind=4), intent(in) :: tstep ! the current time-step in the model run
 
 # include "compute_tile_bounds.h"
+
+    if (u3_fade_monotone) call u3_fade_factors(istr,iend,jstr,jend)
 
     call step3d_t_iso_tile( istr,iend,jstr,jend,&
     &A2d(1,1), A2d(1,2), A2d(1,3), A2d(1,4),&
@@ -36,6 +44,149 @@ contains
     &,   tstep&
     &)
   end subroutine step3d_t
+
+  subroutine u3_fade_factors(istr,iend,jstr,jend)
+! u3_fade_monotone (TRACER_ADVECTION_SETTINGS): fade of the dissipative
+! (upwind) part of the third-order upstream (u3) horizontal tracer flux where
+! model levels cross density surfaces steeply. Always together with the
+! monotone limiter (tracer_adv_schemes_mod), which keeps the faded u3 bounded.
+!
+! u3 = C4 + D, where D = (1/12)*(curv(i)-curv(i-1))*|FlxU| acts as a
+! biharmonic diffusion along s-levels with coefficient B ~ |u| dx^3/12.
+! Along a level that crosses S density levels per grid cell, the cross-
+! density part of that along-s flux scales as B*S^2 (S in units of the mean
+! per-level density step). So with D -> g*D and
+!     g = max(U3F_GMIN, min(1, (U3F_S0/S)**2)),
+! the cross-density flux is held at about B*S0^2 for S0 < S < S0/sqrt(GMIN)
+! and is GMIN*B*S^2 beyond. With S0 = 1, GMIN = 0.06: B for 1 < S < 4.1,
+! then 0.06*B*S^2.
+!
+! S at a face = |along-s adiabatic density difference across the face| /
+! (mean of max(rho(k)-rho(k+1),0) + rho0*f^2*dz/g over the two columns and
+! the w-levels max(k-1,1)..min(k,nz-1)); the numerator is the elementary
+! difference of prsgrd (unsmoothed, no f^2 term), with the same EOS
+! handling as the adv_isoneutral slopes. Not applied in the surface and
+! bottom boundary layers: g_eff = 1 - tp*(1-g), tp = cfs*(2-cfs)*cfb*(2-cfb),
+! cfs = min(1, depth/max(50 m, hbls)), cfb = min(1, height/max(50 m, hbbl)).
+! Masked faces and the faces of physical (open or closed) boundaries keep
+! g = 1 (set at allocation, tracer_adv_mod). Inputs are valid in the halo:
+! rho1, qp1, rho, z_r, z_w (extended bounds), f, hbls, hbbl (exchanged).
+    use tracer_adv_mod, only: u3fade_u, u3fade_v
+    use mixing, only:&
+    &hbls,&     ! lmd_kpp only
+    &hbbl       ! lmd_bkpp only
+    use eos_vars, only: qp2, qp1, rho1   ! eos = 'nonlinear'
+    use eos_vars, only: rho              ! eos = 'linear'
+    use numerics_settings_mod, only: nonlin_eos
+    use grid, only: umask, vmask, f
+    use ocean_vars, only: z_r, z_w
+    use scalars, only: nz, g, rho0, lmd_kpp, lmd_bkpp
+    use roms_mpi, only: exchange_xxx
+    use dimensions, only: inode, jnode
+    use param, only: np_eta, np_xi
+    implicit none
+    integer(kind=4), intent(in) :: istr,iend,jstr,jend
+    real(kind=8), parameter :: U3F_S0=1._8     ! levels crossed per cell at full u3
+    real(kind=8), parameter :: U3F_GMIN=0.06_8 ! floor of g
+    real(kind=8), parameter :: U3F_HMIN=50._8  ! minimum boundary-layer thickness [m]
+    integer(kind=4) i,j,k, kw, kwa,kwb
+    real(kind=8) r0g, dpth, dRz, dRs, num, den, gf, tp, cfs, cfb, hsl, hbl, cnt
+    real(kind=8) dRzc(istr-1:iend+1,jstr-1:jend+1)   ! per-column stratification at level k
+
+# include "compute_auxiliary_bounds.h"
+
+    if (nz < 2) return   ! no stratification measure: plain u3
+    r0g=rho0/g
+    do k=1,nz
+      kwa=max(k-1,1)
+      kwb=min(k,nz-1)
+      cnt=1._8/real(kwb-kwa+1,8)
+      do j=jstrV-1,jend          ! columns of the u- and v-faces set below
+        do i=istrU-1,iend
+          dRzc(i,j)=0._8
+          do kw=kwa,kwb
+            if (nonlin_eos) then
+              dpth=-0.5_8*(z_r(i,j,kw+1)+z_r(i,j,kw))
+              dRz=rho1(i,j,kw)-rho1(i,j,kw+1)+(qp1(i,j,kw)-qp1(i,j,kw+1))&
+              &*dpth*(1._8-2._8*qp2*dpth)
+            else
+              dRz=rho(i,j,kw)-rho(i,j,kw+1)
+            endif
+            dRzc(i,j)=dRzc(i,j)+max(dRz,0._8)+r0g*f(i,j)**2&
+            &*(z_r(i,j,kw+1)-z_r(i,j,kw))
+          enddo
+          dRzc(i,j)=dRzc(i,j)*cnt
+        enddo
+      enddo
+
+      do j=jstr,jend             ! u-faces; istr (west) and iend+1 (east)
+        do i=istrU,iend          ! of a physical boundary keep 1
+          gf=1._8
+          if (umask(i,j) > 0.5_8) then
+            if (nonlin_eos) then
+              dpth=-0.5_8*(z_r(i,j,k)+z_r(i-1,j,k))
+              dRs=rho1(i,j,k)-rho1(i-1,j,k)+(qp1(i,j,k)-qp1(i-1,j,k))&
+              &*dpth*(1._8-qp2*dpth)
+            else
+              dRs=rho(i,j,k)-rho(i-1,j,k)
+            endif
+            num=(U3F_S0*0.5_8*(dRzc(i-1,j)+dRzc(i,j)))**2
+            den=dRs**2
+            if (den > num) then  ! S > S0; den > 0, no division by zero
+              gf=max(U3F_GMIN, num/den)
+              hsl=U3F_HMIN
+              hbl=U3F_HMIN
+              if (lmd_kpp)  hsl=max(U3F_HMIN, 0.5_8*(hbls(i-1,j)+hbls(i,j)))
+              if (lmd_bkpp) hbl=max(U3F_HMIN, 0.5_8*(hbbl(i-1,j)+hbbl(i,j)))
+              cfs=min(1._8, 0.5_8*(z_w(i-1,j,nz)+z_w(i,j,nz)&
+              &-z_r(i-1,j,k)-z_r(i,j,k))/hsl)
+              cfb=min(1._8, 0.5_8*(z_r(i-1,j,k)+z_r(i,j,k)&
+              &-z_w(i-1,j,0)-z_w(i,j,0))/hbl)
+              tp=cfs*(2._8-cfs)*cfb*(2._8-cfb)
+              gf=1._8-tp*(1._8-gf)
+            endif
+          endif
+          u3fade_u(i,j,k)=gf
+        enddo
+      enddo
+
+      do j=jstrV,jend            ! v-faces; jstr (south) and jend+1 (north)
+        do i=istr,iend           ! of a physical boundary keep 1
+          gf=1._8
+          if (vmask(i,j) > 0.5_8) then
+            if (nonlin_eos) then
+              dpth=-0.5_8*(z_r(i,j,k)+z_r(i,j-1,k))
+              dRs=rho1(i,j,k)-rho1(i,j-1,k)+(qp1(i,j,k)-qp1(i,j-1,k))&
+              &*dpth*(1._8-qp2*dpth)
+            else
+              dRs=rho(i,j,k)-rho(i,j-1,k)
+            endif
+            num=(U3F_S0*0.5_8*(dRzc(i,j-1)+dRzc(i,j)))**2
+            den=dRs**2
+            if (den > num) then
+              gf=max(U3F_GMIN, num/den)
+              hsl=U3F_HMIN
+              hbl=U3F_HMIN
+              if (lmd_kpp)  hsl=max(U3F_HMIN, 0.5_8*(hbls(i,j-1)+hbls(i,j)))
+              if (lmd_bkpp) hbl=max(U3F_HMIN, 0.5_8*(hbbl(i,j-1)+hbbl(i,j)))
+              cfs=min(1._8, 0.5_8*(z_w(i,j-1,nz)+z_w(i,j,nz)&
+              &-z_r(i,j-1,k)-z_r(i,j,k))/hsl)
+              cfb=min(1._8, 0.5_8*(z_r(i,j-1,k)+z_r(i,j,k)&
+              &-z_w(i,j-1,0)-z_w(i,j,0))/hbl)
+              tp=cfs*(2._8-cfs)*cfb*(2._8-cfb)
+              gf=1._8-tp*(1._8-gf)
+            endif
+          endif
+          u3fade_v(i,j,k)=gf
+        enddo
+      enddo
+    enddo
+
+    ! The fluxes use u-faces istr..iend+1 and v-faces jstr..jend+1: the
+    ! eastern and northern ones of an interior subdomain come from the
+    ! neighbour (one halo cell, no corners needed)
+    call exchange_xxx(u3fade_u, u3fade_v, exch_bf=1, do_corn=.false.)
+  end subroutine u3_fade_factors
 
   subroutine step3d_t_iso_tile( istr,iend,jstr,jend, WC,FC,CF,DC&
   &,  FX,FE, wrk1&
@@ -58,8 +209,11 @@ contains
   use advection, only: t_vadv_pre, t_vadv_cor, t_vadv_reset_cache
   use tracer_adv_mod, only: split_flux, fx3, fe3, scheme, SCHEME_DEFAULT, SCHEME_HSIMT,&
   &any_hsimt, any_mpdata, any_split
+  use tracer_adv_mod, only: u3_fade_monotone, u3fade_u, u3fade_v, fc3
   use tracer_adv_schemes_mod, only: prepare_schemes_step, hsimt_hflux, upstream_hflux,&
   &apply_split_corrector
+  use tracer_adv_schemes_mod, only: monotone_vflux, monotone_ratio, monotone_exchange,&
+  &monotone_apply, monotone_next_level, sw_fup
 #ifdef MARBL
   use marbl_driver, only: marbldrv_column_physics, iALK, iDIC,&
   &is_marbl_step, marbldrv_impose_constant_fe
@@ -642,6 +796,22 @@ contains
     endif   !<-- k > 0
   enddo      !<-- k
 
+    else if (u3_fade_monotone) then
+    ! Faded u3 with the monotone limiter (tracer_adv_schemes_mod): explicit
+    ! vertical high-order fluxes into fc3, then sweep A (R+ and R- of each
+    ! level from the fluxes of the unchanged flux code, with the fade) and
+    ! the R exchange; sweep B applies the limited fluxes after the sources
+    call monotone_vflux(itrc, istr, iend, jstr, jend, FC)
+    do k=1,nz
+# define UPSTREAM_TS
+# define U3_FADE
+# include "compute_horiz_tracer_fluxes.h"
+# undef U3_FADE
+# undef UPSTREAM_TS
+      call monotone_ratio(k, itrc, FX, FE)
+    enddo
+    call monotone_exchange
+
     else   ! third-order upstream horizontal advection
     do k=1,nz
 # define UPSTREAM_TS
@@ -715,9 +885,57 @@ contains
 ! exactly as without split tracers.
   if (split_flux(itrc)) call apply_split_corrector(itrc, istr, iend, jstr, jend, FC)
 
+! u3_fade_monotone, sweep B, after the sources as the split corrector: the
+! horizontal fluxes recomputed by the same code (same values as in sweep A),
+! limited and applied together with the limited explicit vertical fluxes.
+! Diagnostics (diag_trc): advx, advy = C4 (diag_t_adv_hc4); mixx, mixy =
+! limited - C4 (faded upwind part plus the limiter's change); advz = the
+! unlimited explicit vertical flux; the limited one is kept in mono_fcd,
+! so that the limiter's change of it ends up in mixz (row loop).
+  if (u3_fade_monotone) then
+    if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
+      if (.not. allocated(mono_fcd)) then
+        allocate(mono_fcd(1:nx,1:ny,0:nz,size(Tdiag,5))); mono_fcd = 0._8
+      endif
+      do j=1,ny
+        do i=1,nx
+          mono_fcd(i,j,0,td(itrc)) = fc3(i,j,0)
+        enddo
+      enddo
+    endif
+    do k=1,nz
+# define UPSTREAM_TS
+# define U3_FADE
+# include "compute_horiz_tracer_fluxes.h"
+# undef U3_FADE
+# undef UPSTREAM_TS
+      call monotone_apply(k, itrc, FX, FE)
+      if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
+        call diag_t_adv_hc4(k,itrc)
+        do j=1,ny
+          do i=1,nx+1
+            Tdiag(i,j,k,tmixx,td(itrc)) = FX(i,j) - Tdiag(i,j,k,tadvx,td(itrc))
+          enddo
+        enddo
+        do j=1,ny+1
+          do i=1,nx
+            Tdiag(i,j,k,tmixy,td(itrc)) = FE(i,j) - Tdiag(i,j,k,tadvy,td(itrc))
+          enddo
+        enddo
+        do j=1,ny
+          do i=1,nx
+            Tdiag(i,j,k,tadvz,td(itrc)) = fc3(i,j,k)
+            mono_fcd(i,j,k,td(itrc)) = sw_fup(i,j)
+          enddo
+        enddo
+      endif
+      call monotone_next_level
+    enddo
+  endif
+
 enddo     !<-- itrc (horizontal advection and sources)
 
-  if (any_split) call t_vadv_reset_cache   ! the split corrector used the cache
+  if (any_split .or. u3_fade_monotone) call t_vadv_reset_cache   ! the split corrector used the cache
 
 ! Vertical advection, surface fluxes and implicit vertical mixing. The tracer
 ! loop sits inside the row loop so the row's Hz, Akt, Wi and We stay in cache
@@ -726,22 +944,33 @@ enddo     !<-- itrc (horizontal advection and sources)
   do j=jstr,jend
   do itrc=1,nt
 
-    if (.not. split_flux(itrc)) then   ! split tracers: fluxes done above
+    if (.not. (split_flux(itrc) .or. u3_fade_monotone)) then   ! split tracers: fluxes done above
 # include "compute_vert_tracer_fluxes.h"
     endif
 
     if (diag_trc .and. wrt_t_dia(itrc) .and. calc_diag) then
+      if (u3_fade_monotone) then
+        ! Limited explicit vertical flux (mono_fcd) applied already: the
+        ! content before it, as for the other tracers
+        do k=1,nz
+          do i=1,nx
+            VFlxD(i,k) = t(i,j,k,nnew,itrc) +dt*pm(i,j)*pn(i,j)&
+            &*(mono_fcd(i,j,k,td(itrc))-mono_fcd(i,j,k-1,td(itrc)))
+          enddo
+        enddo
+      else
       do k=1,nz
         do i=1,nx
           Tdiag(i,j,k,tadvz,td(itrc)) = FC(i,k)
           VFlxD(i,k) = t(i,j,k,nnew,itrc)
         enddo
       enddo
+      endif
     endif
 
 
 
-    if (.not. split_flux(itrc)) then   ! split tracers: already applied
+    if (.not. (split_flux(itrc) .or. u3_fade_monotone)) then   ! split tracers: already applied
       do k=1,nz
         do i=istr,iend
           t(i,j,k,nnew,itrc)=t(i,j,k,nnew,itrc) -dt*pm(i,j)*pn(i,j)&
