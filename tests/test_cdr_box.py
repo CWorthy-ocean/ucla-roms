@@ -21,6 +21,8 @@ from ._helpers import (
     ADDITIONAL_FILES,
     BOUNDS_CHECK_FFLAGS,
     CLOSED_BOX,
+    MAKE_CMD,
+    ROMS_ROOT,
     ROMSConfiguration,
     assert_run_rejected,
     create_test_namelist_dict,
@@ -465,6 +467,66 @@ def test_ncjoin_many_variables_and_exit_status(box_diag_conf, input_dir, tmp_pat
                             check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     assert result.returncode == 0, result.stdout[-2000:]
     assert {p.name for p in trailing.iterdir()} == before | {f"{prefixes[-1]}.nc"}
+
+
+def _copy_partial_files(src_dir, dst_dir, names, int64_var=None):
+    """Copy partial files, optionally with one variable stored as int64 (a type ncjoin does not copy)."""
+    dst_dir.mkdir()
+    for name in names:
+        with netCDF4.Dataset(src_dir / name) as src, netCDF4.Dataset(dst_dir / name, "w", format=src.data_model) as dst:
+            dst.setncatts({a: src.getncattr(a) for a in src.ncattrs()})
+            for dim in src.dimensions.values():
+                dst.createDimension(dim.name, None if dim.isunlimited() else len(dim))
+            for var in src.variables.values():
+                dtype = "i8" if var.name == int64_var else var.dtype
+                dst.createVariable(var.name, dtype, var.dimensions)[...] = var[...]
+
+
+def test_ncjoin_rho_points_only_and_unknown_type(tmp_path):
+    """ncjoin joins a file without u points (no xi_u dimension). ncjoin reset the
+    id of the xi_u dimension in a typo, so it held what was on the stack, and when that matched
+    another dimension's id the join came out wrong with exit 0, or crashed, at random. A copy of
+    ncjoin built with gfortran's -finit-integer=2, the id of eta_rho, makes that deterministic
+    (ifx's test build starts integers at 0, so there this half cannot fail).
+    A partitioned variable of a type ncjoin does not copy (int64) stops the set with exit 1; ncjoin
+    printed the error, wrote the file without the variable's values and exited 0."""
+    shape = (2, 8, 12)
+    values = {"temp": np.arange(np.prod(shape)).reshape(shape) * 0.5,
+              "salt": np.arange(np.prod(shape)).reshape(shape) + 30.0}
+    src = tmp_path / "src"
+    src.mkdir()
+    with netCDF4.Dataset(src / "rho.nc", "w", format="NETCDF4") as ds:   # dimension ids 1, 2, 3
+        for dim, size in (("xi_rho", shape[2]), ("eta_rho", shape[1]), ("time", None)):
+            ds.createDimension(dim, size)
+        for name, v in values.items():
+            ds.createVariable(name, "f8", ("time", "eta_rho", "xi_rho"))[:] = v
+        ds.createVariable("ocean_time", "f8", ("time",))[:] = [0.0, 60.0]
+    subprocess.run("partit 2 1 rho.nc", cwd=src, shell=True, check=True, stdout=subprocess.DEVNULL)
+    pieces = ["rho.0.nc", "rho.1.nc"]
+
+    tools = tmp_path / "tools"
+    shutil.copytree(ROMS_ROOT / "Tools-Roms", tools / "Tools-Roms",
+                    ignore=shutil.ignore_patterns("*.o", "*.mod", "*.fpp", "*.f", "ncjoin"))
+    (tools / "src").mkdir()
+    shutil.copy(ROMS_ROOT / "src" / "Makedefs.inc", tools / "src")
+    fflags = "" if "COMPILER=intel" in MAKE_CMD else "-finit-integer=2"   # no such ifx option
+    subprocess.run(f'{MAKE_CMD} ncjoin USER_FFLAGS="{fflags}"', cwd=tools / "Tools-Roms", shell=True,
+                   check=True, stdout=subprocess.DEVNULL)
+    join = tmp_path / "join"
+    _copy_partial_files(src, join, pieces)
+    result = subprocess.run([str(tools / "Tools-Roms" / "ncjoin"), *pieces], cwd=join, check=False,
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout[-2000:]
+    with netCDF4.Dataset(join / "rho.nc") as ds:
+        for name, v in values.items():
+            assert np.array_equal(ds[name][:], v), name
+
+    bad = tmp_path / "int64"
+    _copy_partial_files(src, bad, pieces, int64_var="temp")
+    result = subprocess.run(["ncjoin", *pieces], cwd=bad, check=False, capture_output=True, text=True,
+                            timeout=60)
+    assert "has unknown type" in result.stdout, result.stdout[-2000:]
+    assert result.returncode != 0, "ncjoin exited 0 although a variable was not joined"
 
 
 PERIODIC = {"ew": (True, False), "ns": (False, True), "both": (True, True)}

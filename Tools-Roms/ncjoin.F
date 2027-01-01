@@ -748,7 +748,7 @@ c**           endif
 
         id_xi_rho=0
         id_eta_rho=0
-        id_xi_rho=0
+        id_xi_u=0
         id_eta_v=0
 
         XI_rho=0
@@ -1498,7 +1498,7 @@ c**           endif
                       lvar=lenstr(vname(i))
                       write(*,'(/8x,4A/)') '### ERROR: variable ''',
      &                     vname(i)(1:lvar), ''' has unknown type.'
-!dd                      goto 97
+                      goto 97
                     endif
 
 !                   print *,size,max_buff_size*8
