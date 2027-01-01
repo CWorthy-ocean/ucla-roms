@@ -22,6 +22,7 @@ module surf_flux
   use pio_roms, only: pio_gtype
 #ifdef PARALLEL_IO
   use pio_roms, only: pio_FileDesc, pio_IoSystem, pio_type, pio_file_is_open, pio_open_or_abort
+  use pio_roms, only: pio_out_nc4, pio_out_open, pio_out_close, pio_nc4_def_chunking
   use pio, only : PIO_closefile, PIO_write
 #endif
   use mpi_f08, only: MPI_CHARACTER, mpi_bcast
@@ -645,7 +646,7 @@ subroutine wrt_sflux  ![
     ! abort_check uses MPI collectives; must not run only on rank 0
     call error_log%abort_check()
 
-    call pio_open_or_abort(trim(fname), module_name//"/wrt_sflux", PIO_write)
+    call pio_out_open(trim(fname), module_name//"/wrt_sflux", pio_out_nc4)
 
     ! each write needs the PIO decomposition of its grid (u, v or rho points)
     start=1; start(3)=record
@@ -705,7 +706,7 @@ subroutine wrt_sflux  ![
       endif
     endif
 
-    call PIO_closefile(pio_FileDesc)
+    call pio_out_close(pio_out_nc4)
 
     if (mynode == 0) then
       write(*,'(7x,A,1x,F11.4,2x,A,I7,1x,A,I4,A,I4,1x,A,I3)')&  ! confirm work completed
@@ -800,15 +801,16 @@ subroutine create_sflx_file(fname)  ![
 #ifdef PARALLEL_IO
   if (mynode == 0) then
   if (sflx_avg) then
-    call create_file('_flx_avg',fname,nonode=.true.)
+    call create_file('_flx_avg',fname,nonode=.true.,nc4=pio_out_nc4)
   else
-    call create_file('_flx_his',fname,nonode=.true.)
+    call create_file('_flx_his',fname,nonode=.true.,nc4=pio_out_nc4)
   endif
 
   ierr=nf90_open(fname,nf90_write,ncid)
   ierr=nf90_redef(ncid)               ! define mode: create_sflx_vars adds variables
 
   call create_sflx_vars(ncid)
+  if (pio_out_nc4) call pio_nc4_def_chunking(ncid)
 
   if (sflx_avg) then
     ierr=nf90_put_att(ncid,nf90_global,'type','surface flux average')

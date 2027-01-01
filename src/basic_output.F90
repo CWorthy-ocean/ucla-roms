@@ -35,9 +35,12 @@ module basic_output
   use pio_roms, only: pio_gtype
 #ifdef PARALLEL_IO
   use pio_roms, only: pio_FileDesc, pio_IoSystem, pio_type, pio_open_or_abort
+  use pio_roms, only: pio_rst_nc4, pio_out_nc4, pio_out_open, pio_out_close, pio_nc4_def_chunking
+  use nc4_chunk_write, only: nc4w_def_chunking, nc4w_open, nc4w_close
+  use netcdf, only: nf90_netcdf4
   use pio, only : PIO_closefile, PIO_write
 #endif
-  use mpi_f08, only: MPI_CHARACTER, mpi_bcast
+  use mpi_f08, only: MPI_CHARACTER, mpi_bcast, MPI_Wtime
 
   use open_boundary_mod, only: obc_west, obc_east, obc_south, obc_north
   implicit none
@@ -427,7 +430,7 @@ contains                  !]
         call error_log%abort_check()
         call MPI_Barrier(ocean_grid_comm, ierr)
 
-        call pio_open_or_abort(trim(fname_his), module_name//"/wrt_his_ocean_vars", PIO_write)
+        call pio_out_open(trim(fname_his), module_name//"/wrt_his_ocean_vars", pio_out_nc4)
 
         start=1; start(3)=rec_his                                    ! back to 2D vars
         pio_gtype = '2Drw'
@@ -495,7 +498,7 @@ contains                  !]
           if (wrt_Hbbl) call ncwrite(ncid,vname(1,indxHbbl),hbbl(i0:i1,j0:j1),start, .true.)
         endif
         output_time_his=0
-        call PIO_closefile(pio_FileDesc)
+        call pio_out_close(pio_out_nc4)
       endif
 
 #else   ! PARALLEL_IO
@@ -641,7 +644,7 @@ contains                  !]
 
         call MPI_Barrier(ocean_grid_comm, ierr)
 
-        call pio_open_or_abort(trim(fname_avg), module_name//"/wrt_avg_ocean_vars", PIO_write)
+        call pio_out_open(trim(fname_avg), module_name//"/wrt_avg_ocean_vars", pio_out_nc4)
 
         start=1; start(3)=rec_avg                                    ! back to 2D vars
         pio_gtype = '2Drw'
@@ -694,7 +697,7 @@ contains                  !]
           &'ocean_vars :: wrote averages, tdays =', tdays,&
           &'step =', iic, 'rec =', rec_avg, '/', total_rec_avg
         endif
-        call PIO_closefile(pio_FileDesc)
+        call pio_out_close(pio_out_nc4)
       endif
 #else ! PARALLEL_IO
           call create_file_ocean_vars(fname_avg,.true.)
@@ -833,7 +836,10 @@ contains                  !]
     real(kind=8),save              :: output_time_rst=0                    ! time since last output
     logical,save           :: first_step=.true.
     integer(kind=4)                :: tile, ierr, i, j, k
+    real(kind=8)                   :: t_rst0
 
+    call MPI_Barrier(ocean_grid_comm, ierr)        ! PROTOTYPE: time the restart write
+    t_rst0 = MPI_Wtime()
     call frc_slots_merge     ! every rank: the forcing record pairs of all ranks, for frc_rst_wrt_scal
 
 #ifdef PARALLEL_IO
@@ -866,7 +872,11 @@ contains                  !]
     call error_log%abort_check()
     call MPI_Barrier(ocean_grid_comm, ierr)
 
-    call pio_open_or_abort(trim(fname_rst), module_name//"/wrt_restart_file", PIO_write)
+    if (pio_rst_nc4) then
+      call nc4w_open(fname_rst)      ! gridded writes now go to nc4_chunk_write, not PIO
+    else
+      call pio_open_or_abort(trim(fname_rst), module_name//"/wrt_restart_file", PIO_write)
+    endif
 
     start=1; start(3)=rec_rst                                    ! back to 2D vars
     pio_gtype = '2Drw'
@@ -946,7 +956,14 @@ contains                  !]
       &'step =', iic, 'rec =', rec_rst, '/', total_rec_rst
     endif
 
-    call PIO_closefile(pio_FileDesc)
+    if (pio_rst_nc4) then
+      call nc4w_close
+    else
+      call PIO_closefile(pio_FileDesc)
+    endif
+    call MPI_Barrier(ocean_grid_comm, ierr)
+    if (mynode == 0) write(*,'(7x,A,A,F9.3,A)') 'restart write (', merge('nc4 ','cdf5',pio_rst_nc4),&
+    &MPI_Wtime() - t_rst0, ' s)'
 
 #else ! PARALLEL_IO
 
@@ -1053,7 +1070,11 @@ contains                  !]
       fname=trim(adjustl(output_root_name)) // '_his'
     endif
     call append_date_node(fname, nonode=.true.)
-    ierr = nf90_create(trim(fname), ior(nf90_clobber, nf90_64bit_data), ncid)
+    if (pio_out_nc4) then
+      ierr = nf90_create(trim(fname), ior(nf90_clobber, nf90_netcdf4), ncid)
+    else
+      ierr = nf90_create(trim(fname), ior(nf90_clobber, nf90_64bit_data), ncid)
+    endif
     if (ierr/=nf90_noerr) then
       call error_log%check_netcdf_status(netcdf_status=ierr,&
       &context=module_name//"/create_file_ocean_vars",&
@@ -1071,6 +1092,7 @@ contains                  !]
       call def_vars_ocean_vars(  .false. )
       ierr=nf90_put_att(ncid,nf90_global,'type','ROMS history file')
     endif
+    if (pio_out_nc4) call pio_nc4_def_chunking(ncid)   ! chunks + shuffle/deflate on the gridded variables
     ierr=nf90_enddef(ncid)
     if (ierr/=nf90_noerr) then
       call error_log%check_netcdf_status(netcdf_status=ierr,&
@@ -1124,7 +1146,11 @@ contains                  !]
     if (mynode == 0) then
       fname=trim(adjustl(output_root_name)) // '_rst'
       call append_date_node(fname, nonode=.true.)
-      ierr = nf90_create(trim(fname), ior(nf90_clobber, nf90_64bit_data), ncid)
+      if (pio_rst_nc4) then
+        ierr = nf90_create(trim(fname), ior(nf90_clobber, nf90_netcdf4), ncid)
+      else
+        ierr = nf90_create(trim(fname), ior(nf90_clobber, nf90_64bit_data), ncid)
+      endif
       if (ierr/=nf90_noerr) then
         call error_log%check_netcdf_status(netcdf_status=ierr,&
         &context=module_name//"/create_file_rst_ocean_vars",&
@@ -1133,6 +1159,7 @@ contains                  !]
       call put_global_atts(ncid, ierr)
       ierr=nf90_put_att(ncid,nf90_global,'type','ROMS restart file')
       call def_vars_rst_ocean_vars
+      if (pio_rst_nc4) call nc4w_def_chunking(ncid)   ! chunks + shuffle/deflate on the gridded variables
       ierr=nf90_enddef(ncid)
       if (ierr/=nf90_noerr) then
         call error_log%check_netcdf_status(netcdf_status=ierr,&

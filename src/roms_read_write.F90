@@ -2381,10 +2381,14 @@ contains
   end subroutine display_read_time_to_log  !]
 ! ----------------------------------------------------------------------
 
-  subroutine create_file(ftype,fname,nodate,nonode)  ![
+  subroutine create_file(ftype,fname,nodate,nonode,nc4)  ![
     ! Creates a file using the root_name plus the extension
     ! It appends a date/time string and, if neccesary, a node number
     ! It puts the global attributes and creates an ocean_time variable
+    ! nc4 (PROTOTYPE, pio_out_format = 'nc4'): netCDF-4 instead of CDF-5; the
+    ! caller declares the chunking (pio_nc4_def_chunking) when it defines the
+    ! gridded variables.
+    use netcdf, only: nf90_netcdf4
     implicit none
     character(len=11) :: sr_name = "create_file"
     ! input/output
@@ -2392,9 +2396,10 @@ contains
     character(len=*), intent(out):: fname     ! desired netcdf file name
     logical,optional, intent(in) :: nodate    ! optional argument to skip date label and time variable
     logical,optional, intent(in) :: nonode    ! optional argument to skip node
+    logical,optional, intent(in) :: nc4       ! netCDF-4 (default: CDF-5)
 
     ! local
-    integer(kind=4) :: ierr,ncid,varid
+    integer(kind=4) :: ierr,ncid,varid,cmode
     fname=trim(adjustl(output_root_name)) // trim(ftype)
     if (present(nodate) .and. present(nonode)) then
       call append_date_node(fname,nodate=nodate,nonode=nonode)
@@ -2408,7 +2413,11 @@ contains
 
     ! Classic CDF-5 with and without PARALLEL_IO (the per-rank files of a
     ! build without it used to be netCDF-4)
-    ierr = nf90_create(trim(fname), ior(nf90_clobber, nf90_64bit_data), ncid)
+    cmode = ior(nf90_clobber, nf90_64bit_data)
+    if (present(nc4)) then
+      if (nc4) cmode = ior(nf90_clobber, nf90_netcdf4)
+    endif
+    ierr = nf90_create(trim(fname), cmode, ncid)
     if (ierr/=nf90_noerr) then
       call error_log%check_netcdf_status(netcdf_status=ierr,&
       &context=module_name//"/"//sr_name,&

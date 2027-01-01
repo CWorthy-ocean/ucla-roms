@@ -308,6 +308,10 @@ endif
         LCDF += $(NETCDFF_LIB) $(NETCDFC_LIB)
 ifeq ($(USEPIO),true)
         LCDF +=  $(PNETCDF_LIB)
+        # PROTOTYPE (nc4_chunk_write): HDF5 C library (H5Dwrite_chunk) and zlib
+        # (compress2), from netCDF's prefix unless HDF5_LIB is given
+        HDF5_LIB ?= -L$(NETCDFHOME)/lib -lhdf5 -lz
+        LCDF += $(HDF5_LIB)
 endif
 ifeq ($(USEMARBL),true)
 	LCDF += $(MARBL_LIB)

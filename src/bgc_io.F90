@@ -49,7 +49,9 @@ module bgc_io
   use pio_roms, only: pio_file_is_open, pio_FileDesc, pio_IoSystem,&
   &pio_type, pio_gtype, pio_open_or_abort
   use pio, only : PIO_closefile, PIO_write
+  use pio_roms, only: pio_out_open, pio_out_close
 #endif
+  use pio_roms, only: pio_out_nc4, pio_nc4_def_chunking
   use mpi_f08, only: MPI_CHARACTER, mpi_bcast
 
   implicit none
@@ -230,7 +232,7 @@ contains
           ierr=nf90_close(ncid)
         endif
 
-        call pio_open_or_abort(trim(fname_avg), module_name//"/"//sr_name, PIO_write)
+        call pio_out_open(trim(fname_avg), module_name//"/"//sr_name, pio_out_nc4)
 
         pio_gtype = '3Drw'
         do itrc=iTandS+nt_passive+2*nt_cdr_oae+nt_cdr_dor+1, nt
@@ -250,7 +252,7 @@ contains
           &'step =', iic, 'rec =', record_avg
         endif
         ! close inside the output block: the file is only open when writing
-        call PIO_closefile(pio_FileDesc)
+        call pio_out_close(pio_out_nc4)
       endif
 
     else
@@ -284,7 +286,7 @@ contains
           call ncwrite(ncid,'ocean_time',(/time/),(/record_his/))
           ierr=nf90_close(ncid)
         endif
-        call pio_open_or_abort(trim(fname_his), module_name//"/"//sr_name, PIO_write)
+        call pio_out_open(trim(fname_his), module_name//"/"//sr_name, pio_out_nc4)
         pio_gtype = '3Drw'
         do itrc=iTandS+nt_passive+2*nt_cdr_oae+nt_cdr_dor+1, nt
           if (wrt_t(itrc)) then
@@ -302,7 +304,7 @@ contains
           &'step =', iic-1, 'rec =', record_his
         endif
         ! close inside the output block: the file is only open when writing
-        call PIO_closefile(pio_FileDesc)
+        call pio_out_close(pio_out_nc4)
       endif  ! <-- wrt_file_his
 
     endif
@@ -464,7 +466,7 @@ contains
           ierr=nf90_close(ncid)
         endif
 
-        call pio_open_or_abort(trim(fname_avg), module_name//"/"//sr_name, PIO_write)
+        call pio_out_open(trim(fname_avg), module_name//"/"//sr_name, pio_out_nc4)
 
         pio_gtype = '2Drw'
         do itrc=1,nr_bgc_diag_2d
@@ -483,7 +485,7 @@ contains
           endif
         enddo
 
-        call PIO_closefile(pio_FileDesc)
+        call pio_out_close(pio_out_nc4)
 
         if (mynode == 0) then
           write(*,'(7x,A,1x,F11.4,2x,A,I7,1x,A,I4)')&
@@ -563,7 +565,7 @@ contains
           ierr=nf90_close(ncid)
         endif
 
-        call pio_open_or_abort(trim(fname_his), module_name//"/"//sr_name, PIO_write)
+        call pio_out_open(trim(fname_his), module_name//"/"//sr_name, pio_out_nc4)
 
         pio_gtype = '2Drw'
         do itrc=1,nr_bgc_diag_2d
@@ -583,7 +585,7 @@ contains
           endif
         enddo
 
-        call PIO_closefile(pio_FileDesc)
+        call pio_out_close(pio_out_nc4)
 
         if (mynode == 0) then
           write(*,'(7x,A,1x,F11.4,2x,A,I7,1x,A,I4)')&
@@ -653,9 +655,9 @@ contains
 
 #ifdef PARALLEL_IO
     if (avg) then
-      call create_file('_bgc_avg',fname, nonode=.true.)
+      call create_file('_bgc_avg',fname, nonode=.true., nc4=pio_out_nc4)
     else
-      call create_file('_bgc',fname, nonode=.true.)
+      call create_file('_bgc',fname, nonode=.true., nc4=pio_out_nc4)
     endif
 #else
     if (avg) then
@@ -668,6 +670,7 @@ contains
     ierr=nf90_redef(ncid)
 
     call def_vars_bgc( ncid,avg )
+    if (pio_out_nc4) call pio_nc4_def_chunking(ncid)
 
     ierr = nf90_enddef(ncid)
     ierr = nf90_close(ncid)
@@ -685,9 +688,9 @@ contains
 
 #ifdef PARALLEL_IO
     if (avg) then
-      call create_file('_bgc_dia_avg',fname,nonode=.true.)
+      call create_file('_bgc_dia_avg',fname,nonode=.true.,nc4=pio_out_nc4)
     else
-      call create_file('_bgc_dia',fname,nonode=.true.)
+      call create_file('_bgc_dia',fname,nonode=.true.,nc4=pio_out_nc4)
     endif
 #else
     if (avg) then
@@ -700,6 +703,7 @@ contains
     ierr=nf90_redef(ncid)
 
     call def_bgc_diag(ncid,avg)
+    if (pio_out_nc4) call pio_nc4_def_chunking(ncid)
 
     ierr = nf90_enddef(ncid)
     ierr = nf90_close(ncid)

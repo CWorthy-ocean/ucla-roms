@@ -29,6 +29,7 @@ module pio_roms
   use namelist_open_mod, only: open_namelist_file
   use error_handling_mod, only: error_log
   use open_boundary_mod, only: obc_west, obc_east, obc_south, obc_north
+  use nc4_chunk_write, only: nc4w_setup, nc4w_write, nc4w_active, nc4w_open, nc4w_close, nc4w_def_chunking
   implicit none
 
   private
@@ -48,7 +49,23 @@ module pio_roms
   ! build, not by the namelist: .true. here (make PIO=yes).
   logical, parameter, public :: parallel_io = .true.
 
-  namelist /PIO_SETTINGS/ pio_stride, pio_direct_read
+  ! PROTOTYPE: format of the output files. 'cdf5' (default): CDF-5 written
+  ! through PIO, as before. 'nc4': netCDF-4 with shuffle + deflate level 1, the
+  ! gridded variables compressed on pio_nc4_writers ranks per node and written
+  ! by rank 0 with HDF5 direct chunk writes (nc4_chunk_write).
+  !   pio_rst_format: the restart files.
+  !   pio_out_format: the other output files that support it: history and
+  !     averages (_his, _avg), BGC (_bgc, _bgc_avg, _bgc_dia, _bgc_dia_avg),
+  !     CDR (_cdr, _cdrgas, _cdrtrc) and surface fluxes (_flx_his, _flx_avg).
+  !     All other output files stay CDF-5.
+  character(len=8), public :: pio_rst_format = 'cdf5'
+  character(len=8), public :: pio_out_format = 'cdf5'
+  integer(kind=4) :: pio_nc4_writers = 8
+  logical, public :: pio_rst_nc4 = .false.
+  logical, public :: pio_out_nc4 = .false.
+  real(kind=8) :: pio_out_t0 = 0             ! start of the current pio_out_open .. pio_out_close
+
+  namelist /PIO_SETTINGS/ pio_stride, pio_direct_read, pio_rst_format, pio_out_format, pio_nc4_writers
 
   logical, parameter, public  :: use_pio = .true.
   ! When PARALLEL_IO is on, skip PIO's needsfill coverage check (force needsfill=false).
@@ -706,6 +723,10 @@ module pio_roms
   !! Checked wrapper around PIO_openfile: aborts with a ROMS-side message
   !! (file name + calling context) instead of PIO's bare strerror.
   public  :: pio_open_or_abort
+  !! Open / close an output file for its gridded writes: through PIO (CDF-5)
+  !! or through nc4_chunk_write (netCDF-4), and the netCDF-4 chunking of a
+  !! new file (PROTOTYPE).
+  public  :: pio_out_open, pio_out_close, pio_nc4_def_chunking
 
 !      public  :: pio_createFile
 !      public  :: pio_createVar
@@ -778,9 +799,79 @@ contains
       &context=module_name//'/'//sr_name,&
       &info="pio_direct_read must be 'on', 'off' or 'verify', not '"//trim(pio_direct_read)//"'")
     end if
+    if (pio_rst_format /= 'cdf5' .and. pio_rst_format /= 'nc4') then
+      call error_log%raise_global(&
+      &context=module_name//'/'//sr_name,&
+      &info="pio_rst_format must be 'cdf5' or 'nc4', not '"//trim(pio_rst_format)//"'")
+    end if
+    if (pio_out_format /= 'cdf5' .and. pio_out_format /= 'nc4') then
+      call error_log%raise_global(&
+      &context=module_name//'/'//sr_name,&
+      &info="pio_out_format must be 'cdf5' or 'nc4', not '"//trim(pio_out_format)//"'")
+    end if
+    if (pio_nc4_writers < 1) then
+      call error_log%raise_global(&
+      &context=module_name//'/'//sr_name,&
+      &info='pio_nc4_writers must be >= 1')
+    end if
+    pio_rst_nc4 = (pio_rst_format == 'nc4')
+    pio_out_nc4 = (pio_out_format == 'nc4')
     call error_log%abort_check()
   end subroutine read_nml_pio
 
+! ----------------------------------------------------------------------
+  subroutine pio_out_open(fname, context, nc4) ![
+    ! Collective: start the gridded writes (pio_ncwrite1/2/3) of a record of
+    ! the output file fname, which rank 0 has closed in netCDF after writing
+    ! the record's small variables: through PIO (CDF-5), or, if nc4, through
+    ! nc4_chunk_write (a netCDF-4 file made by pio_nc4_def_chunking).
+    implicit none
+    character(len=*), intent(in) :: fname, context
+    logical, intent(in) :: nc4
+
+    call error_log%abort_check()
+    pio_out_t0 = MPI_Wtime()
+    if (nc4) then
+      if (record_sync_deferred) then
+        call error_log%raise_global(context=context, info="opening '"//trim(fname)//&
+        &"' while the record of '"//trim(record_sync_file)//"' is not flushed yet")
+        call error_log%abort_check()
+      endif
+      call nc4w_open(fname)
+      pio_current_file = fname
+    else
+      call pio_open_or_abort(trim(fname), context, PIO_write)
+    endif
+
+  end subroutine pio_out_open !]
+! ----------------------------------------------------------------------
+  subroutine pio_out_close(nc4) ![
+    ! Collective: end the gridded writes begun by pio_out_open. Rank 0 prints
+    ! the time since pio_out_open (PROTOTYPE timing).
+    use mpi_f08, only: MPI_Barrier
+    implicit none
+    logical, intent(in) :: nc4
+    integer(kind=4) :: ierr
+
+    if (nc4) then
+      call nc4w_close
+    else
+      call PIO_closefile(pio_FileDesc)
+    endif
+    call MPI_Barrier(ocean_grid_comm, ierr)
+    if (mynode == 0) write(*,'(7x,A,A,1x,A,F9.3,A)') 'output write (', merge('nc4 ','cdf5',nc4),&
+    &trim(pio_current_file), MPI_Wtime() - pio_out_t0, ' s)'
+    pio_current_file = ''
+
+  end subroutine pio_out_close !]
+! ----------------------------------------------------------------------
+  subroutine pio_nc4_def_chunking(ncid) ![
+    ! Rank 0, in define mode of a new netCDF-4 output file, its variables
+    ! defined: the chunking and filters of its gridded variables
+    implicit none
+    integer(kind=4), intent(in) :: ncid
+    call nc4w_def_chunking(ncid)
+  end subroutine pio_nc4_def_chunking !]
 ! ----------------------------------------------------------------------
 !! Initialize the MPI and ParallelIO libraries. Also allocate
 !! memory to write and read the sample data to the netCDF file.
@@ -1362,6 +1453,7 @@ contains
     call pio_createDecomps
 
     call dr_setup
+    if (pio_rst_nc4 .or. pio_out_nc4) call nc4w_setup(pio_nc4_writers)
 
   end subroutine pio_initialize
 ! ----------------------------------------------------------------------
@@ -2729,6 +2821,11 @@ contains
     type(var_desc_t) :: varId
     integer(kind=4) :: ierr
 
+    if (nc4w_active) then                 ! netCDF-4 output (prototype): not through PIO
+      call nc4_dispatch('pio_ncwrite1', varName, size(arr, kind=8), arr, irec)
+      return
+    endif
+
     call pio_inq_varid_or_abort(trim(varName), varId, "pio_roms/pio_ncwrite1")
 
     if (present(irec)) then
@@ -2799,6 +2896,53 @@ contains
 
   end subroutine pio_ncwrite1
 ! ----------------------------------------------------------------------
+  subroutine nc4_dispatch(sr_name, varName, n, arr, irec) ![
+    ! PROTOTYPE: hand a gridded write of a netCDF-4 output file to nc4_chunk_write
+    ! with this rank's window of the write decomposition of pio_gtype
+    implicit none
+    character(len=*), intent(in) :: sr_name, varName
+    integer(kind=8), intent(in) :: n
+    real(kind=8), intent(in) :: arr(n)
+    integer(kind=4), optional, intent(in) :: irec
+    integer(kind=4) :: nd, dlen(3), st(3), ct(3), ir
+
+    dlen = 1; st = 1; ct = 1
+    select case (pio_gtype)
+    case ('2Drw')
+      nd = 2; dlen(1:2) = pio_dimLen_2Dr_w; st(1:2) = int(pio_start_2Dr_w); ct(1:2) = int(pio_count_2Dr_w)
+    case ('2Duw')
+      nd = 2; dlen(1:2) = pio_dimLen_2Du_w; st(1:2) = int(pio_start_2Du_w); ct(1:2) = int(pio_count_2Du_w)
+    case ('2Dvw')
+      nd = 2; dlen(1:2) = pio_dimLen_2Dv_w; st(1:2) = int(pio_start_2Dv_w); ct(1:2) = int(pio_count_2Dv_w)
+    case ('3Drw')
+      nd = 3; dlen = pio_dimLen_3Dr_w; st = int(pio_start_3Dr_w); ct = int(pio_count_3Dr_w)
+    case ('3Duw')
+      nd = 3; dlen = pio_dimLen_3Du_w; st = int(pio_start_3Du_w); ct = int(pio_count_3Du_w)
+    case ('3Dvw')
+      nd = 3; dlen = pio_dimLen_3Dv_w; st = int(pio_start_3Dv_w); ct = int(pio_count_3Dv_w)
+    case ('3Dww')
+      nd = 3; dlen = pio_dimLen_3Dw_w; st = int(pio_start_3Dw_w); ct = int(pio_count_3Dw_w)
+    case default
+      call error_log%raise_global(context='pio_roms/'//sr_name, info='netCDF-4 output (nc4_chunk_write) cannot write '//&
+      &trim(varName)//' (grid type '//pio_gtype//'): only 2-D and 3-D interior grids are handled')
+      call error_log%abort_check()
+      return
+    end select
+    if (.not. present(irec)) then
+      call error_log%raise_global(context='pio_roms/'//sr_name, info='netCDF-4 output write without a record: '//&
+      &trim(varName))
+      call error_log%abort_check()
+    endif
+    ir = irec
+    if (int(ct(1), 8) * ct(2) * ct(3) /= n) then
+      call error_log%raise_from_rank(context='pio_roms/'//sr_name, info='array does not match the window: '//&
+      &trim(varName))
+    endif
+    call error_log%abort_check()
+    call nc4w_write(varName, nd, dlen, st, ct, arr, n, ir)
+
+  end subroutine nc4_dispatch !]
+! ----------------------------------------------------------------------
   subroutine pio_bad_gtype(sr_name, varName)
     ! Abort because pio_gtype matches no decomposition in the calling
     ! pio_ncwrite*: the caller forgot to set pio_gtype for this variable.
@@ -2821,6 +2965,11 @@ contains
 
     type(var_desc_t) :: varId
     integer(kind=4) :: ierr
+
+    if (nc4w_active) then                 ! netCDF-4 output (prototype): not through PIO
+      call nc4_dispatch('pio_ncwrite2', varName, size(arr, kind=8), arr, irec)
+      return
+    endif
 
     call pio_inq_varid_or_abort(trim(varName), varId, "pio_roms/pio_ncwrite2")
 
@@ -2906,6 +3055,11 @@ contains
 
     type(var_desc_t) :: varId
     integer(kind=4) :: ierr
+
+    if (nc4w_active) then                 ! netCDF-4 output (prototype): not through PIO
+      call nc4_dispatch('pio_ncwrite3', varName, size(arr, kind=8), arr, irec)
+      return
+    endif
 
     call pio_inq_varid_or_abort(trim(varName), varId, "pio_roms/pio_ncwrite3")
 
@@ -3079,8 +3233,13 @@ contains
   logical, parameter, public :: parallel_io = .false.
   integer(kind=4) :: pio_stride = 1
   character(len=8) :: pio_direct_read = 'on'
-  namelist /PIO_SETTINGS/ pio_stride, pio_direct_read
-  public :: read_nml_pio
+  ! netCDF-4 output (pio_rst_format/pio_out_format = 'nc4') needs PIO: here
+  ! the keys are read only to refuse 'nc4'.
+  character(len=8) :: pio_rst_format = 'cdf5', pio_out_format = 'cdf5'
+  integer(kind=4) :: pio_nc4_writers = 8
+  logical, parameter, public :: pio_rst_nc4 = .false., pio_out_nc4 = .false.
+  namelist /PIO_SETTINGS/ pio_stride, pio_direct_read, pio_rst_format, pio_out_format, pio_nc4_writers
+  public :: read_nml_pio, pio_nc4_def_chunking
   !> Grid type
   character(len=3),public      :: pio_gtype
 !      !> An array of zero size
@@ -3103,6 +3262,11 @@ contains
     end if
     close(namelist_unit)   ! a missing group keeps the defaults
 
+    if (pio_rst_format /= 'cdf5' .or. pio_out_format /= 'cdf5') then
+      call error_log%raise_global(&
+      &context=module_name//'/'//sr_name,&
+      &info='pio_rst_format and pio_out_format other than ''cdf5'' need a build made with make PIO=yes')
+    end if
     if (mpi_masking) then   ! here, before ROMS looks for the per-rank grid file
       call error_log%raise_global(&
       &context=module_name//'/'//sr_name,&
@@ -3111,6 +3275,11 @@ contains
     end if
     call error_log%abort_check()
   end subroutine read_nml_pio
+
+  subroutine pio_nc4_def_chunking(ncid)
+    ! never called without PIO (pio_out_nc4 is .false.)
+    integer(kind=4), intent(in) :: ncid
+  end subroutine pio_nc4_def_chunking
 
 #endif ! PARALLEL_IO
 

@@ -25,6 +25,7 @@ module cdr_gas_exch_output
   use carbonate_sensitivity, only: compute_surface_beta_eta
 #ifdef PARALLEL_IO
   use pio_roms, only: pio_FileDesc, pio_IoSystem, pio_type, pio_gtype
+  use pio_roms, only: pio_out_nc4, pio_out_open, pio_out_close, pio_nc4_def_chunking
   use pio, only: PIO_openfile, PIO_closefile, PIO_write
   use param, only: ocean_grid_comm
   use mpi_f08, only: MPI_Bcast, MPI_Barrier, MPI_CHARACTER
@@ -392,10 +393,11 @@ contains
 #ifdef PARALLEL_IO
     if (start_new_file) then
       if (mynode == 0) then
-        call create_file('_cdrgas',fname, nonode=.true.)
+        call create_file('_cdrgas',fname, nonode=.true., nc4=pio_out_nc4)
         ierr=nf90_open(fname,nf90_write,ncid)
         ierr=nf90_redef(ncid)
         call create_cdr_gas_output_variables(ncid)
+        if (pio_out_nc4) call pio_nc4_def_chunking(ncid)
         ierr=nf90_enddef(ncid)
         ierr = nf90_close(ncid)
       endif
@@ -421,7 +423,7 @@ contains
       ierr=nf90_close(ncid)
     endif
     call MPI_Barrier(ocean_grid_comm, ierr)
-    ierr = PIO_openfile(pio_IoSystem, pio_FileDesc, pio_type, trim(fname), PIO_write)
+    call pio_out_open(trim(fname), module_name//"/"//sr_name, pio_out_nc4)
     pio_gtype = '2Drw'
     if (use_avg) then
       call finish_average
@@ -430,7 +432,7 @@ contains
     endif
     call ncwrite(ncid,'ddic_dco2',ddic_dco2_tmp,(/1,1,record/),.true.)
     call ncwrite(ncid,'ddic_dalk',ddic_dalk_tmp,(/1,1,record/),.true.)
-    call PIO_closefile(pio_FileDesc)
+    call pio_out_close(pio_out_nc4)
     if (mynode == 0) then
       write(*,'(7x,A,1x,F11.4,2x,A,I7,1x,A,I4)')&
      &trim(wrote_msg), tdays,&
