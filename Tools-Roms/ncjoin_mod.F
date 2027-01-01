@@ -1268,6 +1268,17 @@ c**           endif
                 series(i)=.true.
               endif
             enddo
+            if (part_type(i).gt.0 .and.                 ! types read_write_partitioned_var
+     &          vartype(i).ne.nf90_byte  .and.          ! copies: they convert exactly to
+     &          vartype(i).ne.nf90_short .and.          ! and from its real*8 buffer
+     &          vartype(i).ne.nf90_int   .and.
+     &          vartype(i).ne.nf90_float .and.
+     &          vartype(i).ne.nf90_double) then
+              lvar=lenstr(vname(i))
+              write(*,'(/8x,3A/)')  '### ERROR: variable ''',
+     &              vname(i)(1:lvar), ''' has unknown type.'
+              mayday=.true.; return ! goto 97
+            endif
 
 
             if (node.gt.0) then
@@ -2037,10 +2048,11 @@ c**           endif
                       net_gray_clk=net_gray_clk+inc_clk
 # endif
 
-                      if (vartype(i) .eq. nf90_char) then
-
-                      elseif (vartype(i) == nf90_float  .or.
-     &                        vartype(i) == nf90_double      ) then
+                      if (vartype(i) == nf90_byte  .or.   ! create_joined_chunked_file
+     &                    vartype(i) == nf90_short .or.   ! refuses other types
+     &                    vartype(i) == nf90_int   .or.
+     &                    vartype(i) == nf90_float .or.
+     &                    vartype(i) == nf90_double     ) then
 
                         ierr=nf90_get_var(ncid(node), vid(i,node),
      &                     data(data_x_in_str(in2p):data_x_in_end(in2p),

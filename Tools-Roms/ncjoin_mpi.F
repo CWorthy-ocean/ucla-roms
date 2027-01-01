@@ -386,7 +386,7 @@ c--#define MPIVERBOSE
             write(*,'(/1x,A,1x,3A/14x,A)')    '### ERROR: Cannot ',
      &                 'open netCDF file ''', ncname(node)(1:lncn),
      &                                    '''.', nf90_strerror(ierr)
-            goto 97
+            mayday=.true.; goto 23
           endif
         enddo  !<-- node=0,nnodes-1
 
@@ -405,16 +405,16 @@ c--#define MPIVERBOSE
 #endif
 
         call determine_joined_file_dim_sizes
-        if (mayday) goto 97
+        if (mayday) goto 23
 
         call indentify_boundary_edges  ! not sure this is needed anymore
 
       !] END PART 2: VERIFY ALL VARIABLES & DIMENSIONS
 
         call create_joined_chunked_file                                ! PART 3:
-        if (mayday) goto 97
+        if (mayday) goto 23
 
-  23    if(my_rank==0) write(*,'(/1x,A/)')
+  23    if(my_rank==0) write(*,'(/1x,A/)')   ! master errors jump here: every rank reaches 97 after the broadcast
      &                          'End of master proc pre-processing.'
 
       endif ! <- if(my_rank==0) END OF MASTER ONLY PRE-PROCESSING
@@ -422,7 +422,7 @@ c--#define MPIVERBOSE
       ![ PART 4: EXCHANGE ALL PARTIAL FILE INFO FROM MASTER TO ALL PROCS:
 
       call MPI_Barrier(MPI_COMM_WORLD, ierr)                             ! exchange vars needed
-      call MPI_BCAST(mayday,   1, MPI_LOGICAL, 0, MPI_COMM_WORLD, ierr)  ! after if (mayday) goto 97
+      call MPI_BCAST(mayday,   1, MPI_LOGICAL, 0, MPI_COMM_WORLD, ierr)  ! master errors: goto 23
       call MPI_BCAST(complete, 1, MPI_LOGICAL, 0, MPI_COMM_WORLD, ierr)
       call MPI_BCAST(arg,      1, MPI_INT,     0, MPI_COMM_WORLD, ierr)  ! need for catch at end of program
       call MPI_BCAST(nargs,    1, MPI_INT,     0, MPI_COMM_WORLD, ierr)
@@ -487,7 +487,7 @@ c--#define MPIVERBOSE
 
       call MPI_Finalize (ierr) ! cleanup MPI
 
-      if (nfailed .gt. 0) then   ! counted on rank 0: some failures reach 97 there only
+      if (nfailed .gt. 0) then   ! counted on rank 0 only
         if (my_rank==0) write(*,'(/1x,A,1x,I0,1x,A/)') '### ERROR:',
      &          nfailed, 'set(s) of partial files were not joined.'
         stop 1
