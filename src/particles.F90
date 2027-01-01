@@ -10,7 +10,7 @@ module particles
   &nf90_put_att, nf90_set_fill, nf90_noerr, nf90_write,&
   &nf90_open, nf90_close, nf90_redef, nf90_enddef
   use ocean_vars, only: z_w, u, v, hz, z_r, flxu, flxv
-  use scalars, only: dt, nnew, iic, tdays, time, period_tol
+  use scalars, only: dt, nnew, iic, tdays, time, period_reached
   use param, only: max_name_size
   use param, only:&
   &ocean_grid_comm, mynode, isw_corn, jsw_corn
@@ -164,7 +164,7 @@ contains
 
     call sort_particles
 
-    if (output_time > output_period_particles + period_tol*max(output_period_particles, dt)) then  ! the step after
+    if (period_reached(output_time, output_period_particles)) then  ! every output_period_particles, as the other outputs
       call wrt_particles
       output_time = 0
     endif

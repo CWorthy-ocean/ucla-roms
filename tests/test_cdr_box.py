@@ -358,15 +358,15 @@ def test_dt_not_exact_in_binary(box_conf, box_cdr_file, input_dir, tmp_path):
     assert np.allclose(np.diff(times), 360.0, rtol=0, atol=1e-6), times
 
 
-def test_particle_output_dt_not_exact_in_binary(box_conf, box_cdr_file, input_dir, tmp_path):
-    """The particle output timer writes on the step after output_period_particles is
-    passed, so a dt exact in binary gives records period + dt apart. With dt = 7.2 the sum
-    of 10 steps is a little above 72 in floating point, so the timer fired a step early and
-    the records came 72 s apart. They come 11 steps (79.2 s) apart, as for an exact dt."""
+def test_particle_output_period(box_conf, box_cdr_file, input_dir, tmp_path):
+    """Particle records come every output_period_particles, as the other outputs. The timer
+    wrote on the step after the period was passed, so records came period + dt apart (88 s for
+    dt = 8 and a period of 80). With dt = 7.2 the sum of 25 steps is a rounding error short of
+    180, so a test without a tolerance is also a step late (187.2 s)."""
     nml = box_namelist(input_dir, box_cdr_file)
-    nml["TIME_STEPPING"].update({"dt": 7.2, "ntimes": 33})
-    nml["BASIC_OUTPUT_SETTINGS"].update({"output_period_his": 33 * 7.2})
-    nml["PARTICLES_SETTINGS"] = {"floats": True, "output_period_particles": 72, "nrpf_particles": 10}
+    nml["TIME_STEPPING"].update({"dt": 7.2, "ntimes": 50})
+    nml["BASIC_OUTPUT_SETTINGS"].update({"output_period_his": 50 * 7.2})
+    nml["PARTICLES_SETTINGS"] = {"floats": True, "output_period_particles": 180, "nrpf_particles": 10}
     box_conf.run(nml, cwd=tmp_path)
     pieces = sorted(tmp_path.glob("*_part.*.0.nc"))
     assert pieces, sorted(p.name for p in tmp_path.iterdir())
@@ -375,8 +375,8 @@ def test_particle_output_dt_not_exact_in_binary(box_conf, box_cdr_file, input_di
         with xr.open_dataset(piece, decode_times=False) as ds:
             times += [float(t) for t in ds["ocean_time"].values]
     times.sort()
-    assert len(times) == 4, times       # the initial state, steps 11, 22 and 33
-    assert np.allclose(np.diff(times), 79.2, rtol=0, atol=1e-6), times
+    assert len(times) == 3, times       # the initial state, steps 25 and 50
+    assert np.allclose(np.diff(times), 180.0, rtol=0, atol=1e-6), times
 
 
 PERIODIC = {"ew": (True, False), "ns": (False, True), "both": (True, True)}

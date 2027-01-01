@@ -1,0 +1,1 @@
+Particle records (``floats``) come every ``output_period_particles``, as the other outputs do, when it is a whole number of time steps; they came one time step later each time, ``output_period_particles`` plus ``dt`` apart.
