@@ -116,7 +116,7 @@ frcfiles = ''
 ! Whether ROMS uses parallel I/O (PIO) is decided when the model is compiled,
 ! not here, and nothing in this namelist can change it: a build made with
 ! make PIO=yes reads and writes joined files with the ParallelIO library; a
-! build without PIO reads and writes one file per rank. The two settings below
+! build without PIO reads and writes one file per rank. The settings below
 ! are used only by a PIO build.
 !---------------------------
 ! Stride between MPI ranks assigned as PIO I/O tasks (PIO build only)
@@ -125,9 +125,31 @@ pio_stride = 1
 !---------------------------
 ! Read the grid and initial/restart files directly with O_DIRECT when they are
 ! classic netCDF (CDF-1, CDF-2, CDF-5): 'on', 'off' (read through PIO), or
-! 'verify' (read both ways, report values that differ, run on PIO's values)
+! 'verify' (read both ways, report values that differ, run on PIO's values).
+! netCDF-4 grid, initial/restart and 2-D surface forcing files are read
+! directly too, with serial netCDF on the reader ranks
 !---------------------------
 pio_direct_read = 'on'
+!---------------------------
+! Reader ranks per node (at most) of the direct reads (pio_direct_read)
+!---------------------------
+pio_readers_per_node = 8
+!---------------------------
+! Format of the restart files: 'cdf5' (classic CDF-5, through PIO) or 'nc4'
+! (netCDF-4, shuffle + deflate level 1, compressed on pio_nc4_writers ranks
+! per node). PIO build only
+!---------------------------
+pio_rst_format = 'cdf5'
+!---------------------------
+! Format of the history, averages, BGC, CDR and surface-flux output files:
+! 'cdf5' or 'nc4' (as pio_rst_format). Other output files stay CDF-5
+!---------------------------
+pio_out_format = 'cdf5'
+!---------------------------
+! Ranks per node that compress the netCDF-4 output (pio_rst_format or
+! pio_out_format = 'nc4')
+!---------------------------
+pio_nc4_writers = 8
 /
 
 !================================================================================
