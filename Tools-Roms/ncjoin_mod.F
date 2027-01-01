@@ -71,7 +71,7 @@ c--#include "netcdf.inc"
       integer :: nnodes_in_proc                             ! number of nodes into proc for looping.
       integer :: p_in_nodes                                 ! counter for nodes linked to proc. nnodes_in_proc=p_in_nodes
       integer :: in2p                                       ! looping index for nodes read in by proc
-      logical :: sw_corner, se_corner, nw_corner, ne_corner ! if node's corner is contained within proc range
+      integer :: x_ov_str, x_ov_end, y_ov_str, y_ov_end    ! overlap of input node and proc (global indices)
       integer :: x_nc_sw,x_nc_se,x_nc_nw,x_nc_ne            ! x index of corners of input node
       integer :: y_nc_sw,y_nc_se,y_nc_nw,y_nc_ne            ! y index of corners of input node
 
@@ -1701,11 +1701,6 @@ c**           endif
 
             p_in_nodes=0        ! restart count
             do node=0,nnodes-1  ! check all nodes to see if within proc's range
-              sw_corner=.false. ! reset corner flags
-              se_corner=.false.
-              nw_corner=.false.
-              ne_corner=.false.
-
               x_in_dimsize=dimsize(dimids(1,i),node)  ! 2D/3D var 1 is x, 2 is y.
               y_in_dimsize=dimsize(dimids(2,i),node)
 
@@ -1729,83 +1724,30 @@ c**           endif
               x_nc_ne=x_start_in+x_in_dimsize-1  ! NE corner
               y_nc_ne=y_start_in+y_in_dimsize-1
 
-              if( ! SW corner
-     &           x_nc_sw >= p_str_out_x .and.  ! Check partition's SW corner
-     &           x_nc_sw <= p_end_out_x .and.  ! falls within node.
-     &           y_nc_sw >= p_str_out_y .and.
-     &           y_nc_sw <= p_end_out_y) then
-                sw_corner=.true.
-              end if
-              if( ! SE corner
-     &           x_nc_se >= p_str_out_x .and.  ! Check partition's SE corner
-     &           x_nc_se <= p_end_out_x .and.  ! falls within node.
-     &           y_nc_se >= p_str_out_y .and.
-     &           y_nc_se <= p_end_out_y) then
-                se_corner=.true.
-              end if
-              if( ! NW corner
-     &           x_nc_nw >= p_str_out_x .and.  ! Check partition's NW corner
-     &           x_nc_nw <= p_end_out_x .and.  ! falls within node.
-     &           y_nc_nw >= p_str_out_y .and.
-     &           y_nc_nw <= p_end_out_y) then
-                nw_corner=.true.
-              end if
-              if( ! NE corner
-     &           x_nc_ne >= p_str_out_x .and.  ! Check partition's NE corner
-     &           x_nc_ne <= p_end_out_x .and.  ! falls within node.
-     &           y_nc_ne >= p_str_out_y .and.
-     &           y_nc_ne <= p_end_out_y) then
-                ne_corner=.true.
-              end if
-
-              ! Count node if any corners contained in proc range
-              if(sw_corner .or. se_corner .or. nw_corner .or. ne_corner ) then
+              ! Link the node if it overlaps the proc's range at all: a proc
+              ! inside one node (more procs than nodes in x or y) has none of
+              ! the node's corners in its range but still reads from it.
+              if (x_nc_sw <= p_end_out_x .and. x_nc_se >= p_str_out_x .and.
+     &            y_nc_sw <= p_end_out_y .and. y_nc_ne >= p_str_out_y) then
                 p_in_nodes=p_in_nodes+1         ! Count nodes linked to proc
                 lnodes_in_proc(p_in_nodes)=node ! Stored linked node number to proc
 
-                ! Set start_in and count_in for node relative to proc:
+                x_ov_str=max(x_nc_sw, p_str_out_x)   ! the overlap, which
+                x_ov_end=min(x_nc_se, p_end_out_x)   ! a node can pass on
+                y_ov_str=max(y_nc_sw, p_str_out_y)   ! both sides
+                y_ov_end=min(y_nc_ne, p_end_out_y)
 
-                ! ALL WEST NODE FACES (x)
-                ! Subtract west (start) corners of node x from proc x.
-                ! If negative then read in from beginning of input file.
-                start_in(1,p_in_nodes)=p_str_out_x-x_nc_sw+1
-                count_in(1,p_in_nodes)=x_in_dimsize-(p_str_out_x-x_nc_sw) ! Less the indented start
-                if(start_in(1,p_in_nodes)<1) then ! x_nc_sw is east of p_str_out_x
-                  start_in(1,p_in_nodes)=1
-                  count_in(1,p_in_nodes)=x_in_dimsize ! x size entire dim
-                end if
+                start_in(1,p_in_nodes)=x_ov_str-x_nc_sw+1  ! in the node's file
+                count_in(1,p_in_nodes)=x_ov_end-x_ov_str+1
+                start_in(2,p_in_nodes)=y_ov_str-y_nc_sw+1
+                count_in(2,p_in_nodes)=y_ov_end-y_ov_str+1
 
-                ! ALL EAST NODE FACES (x)
-                ! catch nodes that go beyond proc range on east side
-                if(p_end_out_x-x_nc_se<0) then
-                  count_in(1,p_in_nodes)=x_in_dimsize-(x_nc_se-p_end_out_x)
-                end if
+                data_x_in_str(p_in_nodes)=x_ov_str-p_str_out_x+1  ! in the
+                data_x_in_end(p_in_nodes)=x_ov_end-p_str_out_x+1  ! proc's
+                data_y_in_str(p_in_nodes)=y_ov_str-p_str_out_y+1  ! 'data'
+                data_y_in_end(p_in_nodes)=y_ov_end-p_str_out_y+1
 
-                ! ALL SOUTH NODE FACES (y)
-                ! Subtract south (start) corners of node y from proc y.
-                ! If negative then read in from beginning of input file.
-                start_in(2,p_in_nodes)=p_str_out_y-y_nc_sw+1
-                count_in(2,p_in_nodes)=y_in_dimsize-(p_str_out_y-y_nc_sw) ! Less the indented start
-                if(start_in(2,p_in_nodes)<1) then ! y_nc_sw is north of p_str_out_y
-                  start_in(2,p_in_nodes)=1
-                  count_in(2,p_in_nodes)=y_in_dimsize ! x size entire dim
-                end if
-
-                ! ALL NORTH NODE FACES (y)
-                ! catch nodes that go beyond proc range on north side
-                if(p_end_out_y-y_nc_ne<0) then
-                  count_in(2,p_in_nodes)=y_in_dimsize-(y_nc_ne-p_end_out_y)
-                end if
-
-                ! Also, proc stores data in array 'data' with local (not global)
-                ! indices, hence set inbound indices for proc's data array.
-                ! Set data_x_in_str, data_x_in_end, & for y
-                data_x_in_str(p_in_nodes)=max(x_nc_sw-p_str_out_x+1,1)          ! if node sw corner is west of proc sw corner, then use 1.
-                data_x_in_end(p_in_nodes)=min(x_nc_se-p_str_out_x+1,p_points_x) ! if node se corner is east of proc se corner, then use end of data array in x. +1 for typical subtraction count issue.
-                data_y_in_str(p_in_nodes)=max(y_nc_sw-p_str_out_y+1,1)          ! if node sw corner is west of proc sw corner, then use 1.
-                data_y_in_end(p_in_nodes)=min(y_nc_ne-p_str_out_y+1,p_points_y) ! if node se corner is east of proc se corner, then use end of data array in x
-
-              end if ! <- sw_corner .or. ... (any corner)
+              end if ! <- node overlaps proc
 
             end do   ! <- nodes
             nnodes_in_proc=p_in_nodes

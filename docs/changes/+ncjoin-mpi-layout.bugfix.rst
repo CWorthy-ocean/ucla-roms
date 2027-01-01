@@ -1,0 +1,1 @@
+``ncjoin_mpi`` joins correctly when it runs on more processes along x or y than the partial files are split into; a process inside one partial file read nothing, so part of the joined file held leftover values, with exit 0.
