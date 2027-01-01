@@ -358,6 +358,20 @@ def test_dt_not_exact_in_binary(box_conf, box_cdr_file, input_dir, tmp_path):
     assert np.allclose(np.diff(times), 360.0, rtol=0, atol=1e-6), times
 
 
+def test_output_file_period_divides_restart_decimal(box_conf, box_cdr_file, input_dir, tmp_path):
+    """With a dt that is not exact in binary, an output file's span (records per file times the
+    output period) that divides the restart period is accepted: mod(64.8, 21.6) is not 0 in
+    floating point, so ROMS refused dt = 7.2 with a history file every 21.6 s and restarts every
+    64.8 s."""
+    nml = box_namelist(input_dir, box_cdr_file)
+    nml["TIME_STEPPING"].update({"dt": 7.2, "ntimes": 9})
+    nml["BASIC_OUTPUT_SETTINGS"].update({"wrt_file_rst": True, "output_period_rst": 64.8,
+                                         "output_period_his": 21.6, "nrpf_his": 1})
+    log = box_conf.run(nml, cwd=tmp_path, capture_output=True)
+    assert "must evenly divide" not in log
+    assert sorted(tmp_path.glob("*_rst.*.0.nc")), sorted(p.name for p in tmp_path.iterdir())
+
+
 def test_particle_output_period(box_conf, box_cdr_file, input_dir, tmp_path):
     """Particle records come every output_period_particles, as the other outputs. The timer
     wrote on the step after the period was passed, so records came period + dt apart (88 s for

@@ -36,8 +36,8 @@ module precheck
   &do_cdr_output, output_period_cdr, nrpf_cdr,&
   &wrt_cdr_avg, cdr_monthly_averages
 #endif
-#ifdef MARBL
   use scalars, only: period_is_whole
+#ifdef MARBL
   use scalars, only: dt
   use marbl_driver, only: marbl_timestep_ratio
 #endif
@@ -150,7 +150,7 @@ contains
       call error_log%raise_global(&
       &context=module_name//"/"//sr_name,&
       &info=error_info)
-    else if (mod(output_period_rst, newfile_freq) /= 0) then
+    else if (.not. period_is_whole(output_period_rst, newfile_freq)) then   ! not mod: decimal periods
       write(error_info,*) trim(label)//" frequency = ", newfile_freq,&
       &". Restart frequency = ", output_period_rst, ". The frequency of",&
       &" writing the "//trim(label)//" file must evenly divide the ",&
