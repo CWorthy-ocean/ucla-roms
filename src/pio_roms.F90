@@ -76,7 +76,7 @@ module pio_roms
   ! rows, convert it, and send every rank its box (the window of the PIO read
   ! decomposition) with one MPI_Alltoallv. Any file or variable that cannot
   ! be read this way is read through PIO, as before.
-  integer(kind=4), parameter :: dr_per_node = 8            ! reader ranks per node (at most)
+  integer(kind=4) :: dr_per_node = 8                       ! reader ranks per node (at most)
   integer(kind=8), parameter :: dr_piece = 1073741824_8    ! bytes per pread
   logical :: dr_reader = .false.                           ! this rank is a reader
   integer(kind=4) :: dr_nread = 0                          ! number of readers (0: direct reads off)
@@ -87,6 +87,23 @@ module pio_roms
   character(len=max_name_size) :: dr_path = ''
   type(cdf_file_t) :: dr_file                              ! readers only
   type(cdf_buf_t) :: dr_buf                                ! readers only
+  ! netCDF-4 (HDF5) start-up files: PnetCDF cannot read them and PIO would
+  ! read them serially on I/O rank 0. Instead the readers open the file with
+  ! serial netCDF (no parallel HDF5 needed), read their slab of rows with
+  ! nf90_get_var into real(8) (HDF5 decompresses each chunk on the reader that
+  ! needs it) and the same MPI_Alltoallv delivers the boxes. The slabs are
+  ! cut at the variable's chunk boundaries along eta, so a chunk is normally
+  ! decompressed by one reader only.
+  integer(kind=4), parameter :: DR_CLASSIC = 1, DR_NC4 = 2
+  integer(kind=4) :: dr_kind = 0                           ! DR_CLASSIC or DR_NC4 while attached
+  integer(kind=4) :: dr_ncid = -1                          ! readers only: the netCDF-4 file
+  real(kind=8), allocatable :: dr_slab(:)                  ! readers only: the netCDF-4 slab (real(8))
+  ! per-variable chunk cache of the readers' netCDF-4 reads: a reader reads
+  ! each chunk once, so the cache only needs to hold the chunks a slab
+  ! boundary cuts; kept small since every dataset netCDF opens keeps its own
+  integer(kind=4), parameter :: dr_nc4_cache = 8            ! MiB: the F77 nf_*_chunk_cache calls take MiB
+  integer(kind=4), parameter :: dr_nc4_cache_nelems = 521
+  integer(kind=4), parameter :: dr_nc4_cache_preempt = 75   ! percent
   integer(kind=4) :: dr_nvar = 0, dr_npio = 0              ! variables read directly / through PIO
   integer(kind=8) :: dr_nbytes = 0, dr_ndiff = 0
   real(kind=8) :: dr_tread = 0, dr_tconv = 0, dr_texch = 0, dr_t0 = 0   ! read, convert, exchange time
@@ -1938,8 +1955,6 @@ contains
       call error_log%abort_check()
     endif
 
-    if (.not. present(mode)) call pio_warn_netcdf4_input(fname)
-
     call PIO_seterrorhandling(pio_IoSystem, PIO_BCAST_ERROR, old_method)
     if (present(mode)) then
       ierr = PIO_openfile(pio_IoSystem, pio_FileDesc, pio_type, trim(fname), mode)
@@ -1961,6 +1976,8 @@ contains
     if (present(direct) .and. .not. present(mode)) then
       if (direct) call dr_attach(fname)
     endif
+    ! a netCDF-4 file read through PIO (not one the direct reads serve)
+    if (.not. present(mode) .and. dr_kind /= DR_NC4) call pio_warn_netcdf4_input(fname)
 
   end subroutine pio_open_or_abort !]
 ! ----------------------------------------------------------------------
@@ -2204,11 +2221,16 @@ contains
     implicit none
     type(MPI_Comm) :: nodecomm
     integer(kind=4) :: lrank, lsize, nper, stride, ierr, i, n
+    character(len=16) :: evar
     logical :: me
     logical, allocatable :: flags(:)
 
     dr_nread = 0
     if (pio_direct_read == 'off') return
+    ! PROTOTYPE (nc4-direct-read measurements): ROMS_DR_PER_NODE overrides
+    ! the readers per node; a namelist key should replace this
+    call get_environment_variable('ROMS_DR_PER_NODE', evar, status=ierr)
+    if (ierr == 0) read(evar, *) dr_per_node
     call MPI_Comm_split_type(ocean_grid_comm, MPI_COMM_TYPE_SHARED, mynode, MPI_INFO_NULL, nodecomm, ierr)
     call MPI_Comm_rank(nodecomm, lrank, ierr)
     call MPI_Comm_size(nodecomm, lsize, ierr)
@@ -2238,27 +2260,43 @@ contains
 ! ----------------------------------------------------------------------
   subroutine dr_attach(fname) ![
     ! Prepare the direct reads of fname: every reader parses its header and
-    ! opens it with O_DIRECT. If any reader cannot (not a classic file, no
-    ! O_DIRECT), the whole file is read through PIO and rank 0 says why.
+    ! opens it with O_DIRECT (classic/CDF-5) or, if it is netCDF-4, opens it
+    ! with serial netCDF. If any reader cannot, the whole file is read through
+    ! PIO and rank 0 says why.
     implicit none
     character(len=*), intent(in) :: fname
-    logical :: ok, allok
+    logical :: ok(2), allok(2)
     integer(kind=4) :: ierr
-    character(len=256) :: msg
+    character(len=256) :: msg, msgn
 
     if (dr_nread == 0) return
-    ok = .true.
+    ok = .true.        ! (1): opened as classic, (2): opened as netCDF-4
     msg = ''
-    if (dr_reader) ok = cdf_open(trim(fname), dr_file, msg, .true.)
-    call MPI_Allreduce(ok, allok, 1, MPI_LOGICAL, MPI_LAND, ocean_grid_comm, ierr)
-    if (.not. allok) then
+    msgn = ''
+    if (dr_reader) then
+      ok(1) = cdf_open(trim(fname), dr_file, msg, .true.)
+      ok(2) = .false.
+      if (.not. ok(1)) ok(2) = dr_nc4_open(fname, msgn)
+    endif
+    call MPI_Allreduce(ok, allok, 2, MPI_LOGICAL, MPI_LAND, ocean_grid_comm, ierr)
+    if (allok(1)) then
+      dr_kind = DR_CLASSIC
+    elseif (allok(2)) then
+      dr_kind = DR_NC4
+    else
       if (mynode == 0) then
-        if (ok) msg = 'another reader rank could not open it with O_DIRECT'
+        if (ok(1)) msg = 'another reader rank could not open it with O_DIRECT'
+        if (len_trim(msgn) > 0) msg = trim(msg)//'; '//trim(msgn)
         write(*,'(1x,5A)') 'pio_direct_read: reading ''', trim(fname), ''' through PIO: ', trim(msg), '.'
       endif
-      if (dr_reader) call cdf_close(dr_file)
+      if (dr_reader) then
+        call cdf_close(dr_file)
+        call dr_nc4_close
+      endif
       return
     endif
+    if (mynode == 0 .and. dr_kind == DR_NC4) write(*,'(1x,3A,I0,A)') 'pio_direct_read: ''', trim(fname),&
+    &''' is netCDF-4: read with serial netCDF on ', dr_nread, ' reader ranks'
     dr_active = .true.
     dr_verify = (pio_direct_read == 'verify')
     dr_path = fname
@@ -2285,7 +2323,8 @@ contains
     if (.not. dr_active) return
     call MPI_Allreduce([dr_tread, dr_tconv, dr_texch], tmax, 3, MPI_DOUBLE_PRECISION, MPI_MAX, ocean_grid_comm, ierr)
     if (mynode == 0) then
-      write(*,'(1x,3A,I0,A,F0.2,A,I0,A,F0.2,A,3(F0.2,A))') 'pio_direct_read: ''', trim(dr_path), ''': ',&
+      write(*,'(1x,3A,I0,A,F0.2,A,I0,A,F0.2,A,3(F0.2,A))') 'pio_direct_read: ''', trim(dr_path),&
+      &trim(merge(''' (netCDF-4):', ''':           ', dr_kind == DR_NC4))//' ',&
       &dr_nvar, ' variables read directly (', real(dr_nbytes, 8)/1.e9_8, ' GB), ', dr_npio, ' through PIO, in ',&
       &MPI_Wtime() - dr_t0, ' s (largest per rank: read ', tmax(1), ' s, convert ', tmax(2), ' s, exchange ',&
       &tmax(3), ' s)'
@@ -2299,8 +2338,10 @@ contains
     if (dr_reader) then
       call cdf_close(dr_file)
       call cdf_buf_free(dr_buf)
+      call dr_nc4_close
     endif
     dr_active = .false.
+    dr_kind = 0
     dr_path = ''
 
   end subroutine pio_direct_close !]
@@ -2353,6 +2394,196 @@ contains
 
   end function dr_nrows !]
 ! ----------------------------------------------------------------------
+  subroutine dr_slab_rows(q, nrow, gy, cj, r0, r1) ![
+    ! Rows r0 .. r1-1 of reader q's slab of a record of nrow rows (gy rows per
+    ! level). The rows of each level are cut into units of cj rows (the
+    ! chunk length along eta of a netCDF-4 variable, 1 otherwise) and the
+    ! units are dealt to the readers in contiguous runs, so a reader's slab
+    ! starts and ends on a chunk boundary. cj = 1 gives the even split of rows.
+    implicit none
+    integer(kind=4), intent(in) :: q
+    integer(kind=8), intent(in) :: nrow, gy, cj
+    integer(kind=8), intent(out) :: r0, r1
+    integer(kind=8) :: nu, nunit
+
+    nu = (gy + cj - 1) / cj                  ! units per level
+    nunit = (nrow / gy) * nu
+    r0 = urow((q * nunit) / dr_nread)
+    r1 = urow(((q + 1) * nunit) / dr_nread)
+  contains
+    integer(kind=8) function urow(u)
+      integer(kind=8), intent(in) :: u
+      urow = (u / nu) * gy + min(mod(u, nu) * cj, gy)
+    end function urow
+  end subroutine dr_slab_rows !]
+! ----------------------------------------------------------------------
+  logical function dr_nc4_open(fname, msg) result(ok)
+    ! A reader: open fname with serial netCDF if it is netCDF-4 (the handle
+    ! stays open until pio_direct_close). .false.: not netCDF-4, or netCDF
+    ! cannot open it (msg says which); nothing is left open.
+    use netcdf, only: nf90_open, nf90_close, nf90_inquire, nf90_nowrite, nf90_noerr, nf90_strerror,&
+    &nf90_format_netcdf4, nf90_format_netcdf4_classic
+    implicit none
+    character(len=*), intent(in) :: fname
+    character(len=*), intent(out) :: msg
+    integer(kind=4) :: ierr, fmt
+
+    ok = .false.
+    msg = ''
+    ierr = nf90_open(trim(fname), nf90_nowrite, dr_ncid)
+    if (ierr /= nf90_noerr) then
+      msg = 'netCDF cannot open it: '//trim(nf90_strerror(ierr))
+      dr_ncid = -1
+      return
+    endif
+    ierr = nf90_inquire(dr_ncid, formatNum=fmt)
+    if (ierr /= nf90_noerr .or. (fmt /= nf90_format_netcdf4 .and. fmt /= nf90_format_netcdf4_classic)) then
+      msg = 'not netCDF-4 either'
+      call dr_nc4_close
+      return
+    endif
+    ok = .true.
+
+  end function dr_nc4_open !]
+! ----------------------------------------------------------------------
+  subroutine dr_nc4_close ![
+    use netcdf, only: nf90_close
+    implicit none
+    integer(kind=4) :: ierr
+    if (dr_ncid >= 0) ierr = nf90_close(dr_ncid)
+    dr_ncid = -1
+    if (allocated(dr_slab)) deallocate(dr_slab)
+  end subroutine dr_nc4_close !]
+! ----------------------------------------------------------------------
+  subroutine dr_nc4_info(varName, nd, dlen, irec, info, why) ![
+    ! Rank 0, netCDF-4 file: dr_try's info for varName (see there), with
+    ! info(4) the index in the variable's slowest extra dimension (record),
+    ! 0 if it has none, info(8) its varid and info(9) its chunk length along
+    ! eta (1: contiguous). The same rules as for a classic file.
+    use netcdf, only: nf90_inq_varid, nf90_inquire_variable, nf90_inquire_dimension, nf90_inquire,&
+    &nf90_noerr, nf90_byte, nf90_short, nf90_int, nf90_float, nf90_double
+    implicit none
+    character(len=*), intent(in) :: varName
+    integer(kind=4), intent(in) :: nd, dlen(3), irec
+    integer(kind=8), intent(inout) :: info(:)
+    integer(kind=4), intent(inout) :: why
+    integer(kind=4) :: ierr, varid, xtype, ndv, dimids(8), chunks(8), unlim, d, xsz
+    integer(kind=8) :: dl(8), nx
+    integer(kind=4) :: ln
+    logical :: ok, isrec, contig
+
+    if (nf90_inq_varid(dr_ncid, trim(varName), varid) /= nf90_noerr) return
+    ierr = nf90_inquire_variable(dr_ncid, varid, xtype=xtype, ndims=ndv)
+    if (ierr /= nf90_noerr .or. ndv > 8) return
+    select case (xtype)
+    case (nf90_byte);   xsz = 1
+    case (nf90_short);  xsz = 2
+    case (nf90_int);    xsz = 4
+    case (nf90_float);  xsz = 4
+    case (nf90_double); xsz = 8
+    case default
+      return                                 ! why = 2
+    end select
+    ierr = nf90_inquire_variable(dr_ncid, varid, dimids=dimids(1:ndv))
+    if (ierr /= nf90_noerr) return
+    do d = 1, ndv
+      ierr = nf90_inquire_dimension(dr_ncid, dimids(d), len=ln)
+      dl(d) = ln
+    enddo
+    ierr = nf90_inquire(dr_ncid, unlimitedDimId=unlim)
+    isrec = (ndv > 0 .and. dimids(max(ndv, 1)) == unlim)
+    why = 3
+    ok = (ndv == nd + 1 .or. (ndv == nd .and. .not. isrec))
+    if (ok) ok = (dl(1) == dlen(1) .and. dl(2) == dlen(2))
+    if (ok .and. nd == 3) ok = (dl(3) == dlen(3))
+    if (.not. ok) return
+    why = 4
+    if (ndv == nd) then
+      ok = (irec == 0)
+      info(4) = 0
+    else
+      nx = dl(ndv)
+      if (isrec) then
+        ok = (irec >= 1 .and. irec <= nx)
+      else
+        ok = ((irec >= 1 .and. irec <= nx) .or. (irec == 0 .and. nx == 1))
+      endif
+      info(4) = max(irec, 1)
+    endif
+    if (.not. ok) return
+    chunks = 1
+    ierr = nf90_inquire_variable(dr_ncid, varid, contiguous=contig, chunksizes=chunks(1:ndv))
+    info(9) = 1
+    if (ierr == nf90_noerr .and. .not. contig) info(9) = max(1, min(chunks(2), dlen(2)))
+    info(2:3) = [int(xtype, 8), int(xsz, 8)]
+    info(5:8) = [int(dlen(1), 8), int(dlen(2), 8), int(dlen(3), 8), int(varid, 8)]
+    info(1) = 1
+
+  end subroutine dr_nc4_info !]
+! ----------------------------------------------------------------------
+  logical function dr_nc4_read(varid, nd, irx, gx, gy, r0, r1) result(ok)
+    ! A reader: rows r0 .. r1-1 of the record of varid (netCDF-4, extra
+    ! dimension index irx, 0: none) into dr_slab as real(8), row after row.
+    ! At most three nf90_get_var calls: the rest of the first level, the
+    ! whole levels, the start of the last level.
+    use netcdf, only: nf90_get_var, nf90_noerr
+    implicit none
+    integer(kind=4), external :: nf_set_var_chunk_cache, nf_get_var_chunk_cache   ! no nf90_ form (4.6)
+    integer(kind=4), intent(in) :: varid, nd
+    integer(kind=8), intent(in) :: irx, gx, gy, r0, r1
+    integer(kind=4) :: ierr, nv, st(4), ct(4), csize, cnelems, cpreempt
+    integer(kind=8) :: k, k1, j0, j1, jlo, jhi, ke, pos, nval
+
+    ok = .true.
+    if (r1 <= r0) return
+    nval = (r1 - r0) * gx
+    if (allocated(dr_slab)) then
+      if (size(dr_slab, kind=8) < nval) deallocate(dr_slab)
+    endif
+    if (.not. allocated(dr_slab)) allocate(dr_slab(nval))
+    ! setting the cache makes netCDF close and reopen the HDF5 dataset: only
+    ! the first time a variable is read
+    ierr = nf_get_var_chunk_cache(dr_ncid, varid, csize, cnelems, cpreempt)
+    if (ierr /= nf90_noerr .or. csize /= dr_nc4_cache .or. cnelems /= dr_nc4_cache_nelems)&
+    &  ierr = nf_set_var_chunk_cache(dr_ncid, varid, dr_nc4_cache, dr_nc4_cache_nelems, dr_nc4_cache_preempt)
+    nv = nd
+    if (irx > 0) nv = nd + 1
+    k = r0 / gy
+    k1 = (r1 - 1) / gy
+    j0 = mod(r0, gy)
+    j1 = mod(r1 - 1, gy)
+    pos = 1
+    do while (k <= k1)
+      jlo = 0
+      jhi = gy - 1
+      if (k == r0 / gy) jlo = j0
+      if (k == k1) jhi = j1
+      ke = k
+      if (jlo == 0 .and. jhi == gy - 1) then     ! whole levels: as many as follow
+        do while (ke + 1 < k1 .or. (ke + 1 == k1 .and. j1 == gy - 1))
+          ke = ke + 1
+        enddo
+      endif
+      st = 1
+      ct = 1
+      st(1) = 1;                ct(1) = int(gx)
+      st(2) = int(jlo) + 1;     ct(2) = int(jhi - jlo + 1)
+      if (nd == 3) then
+        st(3) = int(k) + 1;     ct(3) = int(ke - k + 1)
+      endif
+      if (irx > 0) st(nv) = int(irx)
+      nval = int(ct(1), 8) * ct(2) * ct(3)
+      ierr = nf90_get_var(dr_ncid, varid, dr_slab(pos:pos+nval-1), start=st(1:nv), count=ct(1:nv))
+      if (ierr /= nf90_noerr) then
+        ok = .false.
+        return
+      endif
+      pos = pos + nval
+      k = ke + 1
+    enddo
+
+  end function dr_nc4_read !]
+! ----------------------------------------------------------------------
   logical function dr_try(varName, irec, n, val) result(done)
     ! Read the box of this rank of varName (record irec; 0: none given) from
     ! the attached start-up file directly, into val(1:n) in the order of the
@@ -2374,7 +2605,7 @@ contains
 
     integer(kind=4) :: nd, dlen(3), st(3), ct(3), ierr, iv, p, q, ni, nj, js, why
     integer(kind=4), allocatable :: win(:,:), scnt(:), sdsp(:), rcnt(:), rdsp(:)
-    integer(kind=8) :: info(7), off, gx, gy, nzz, xsz, nrow, r0, r1, rq0, rq1, k, lo, hi, r, pos, boff
+    integer(kind=8) :: info(9), off, gx, gy, nzz, xsz, nrow, r0, r1, rq0, rq1, k, lo, hi, r, pos, boff, cj
     integer(kind=8) :: dshift, ns, nx
     logical :: ok, allok
     real(kind=8) :: t
@@ -2389,7 +2620,9 @@ contains
     endif
 
     ! the variable's record, decided on rank 0 (a reader) for every rank:
-    ! info = ok, type, bytes per value, first byte, gx, gy, levels.
+    ! info = ok, type, bytes per value, first byte, gx, gy, levels, and for
+    ! a netCDF-4 file (dr_nc4_info) the varid and the chunk rows; there
+    ! info(4) is the record index instead of the first byte.
     ! Read as PIO reads it: a record variable has the grid's dimensions and
     ! the record dimension, and irec is its record. A fixed variable has the
     ! grid's dimensions and at most one more, slowest, which PIO's setframe
@@ -2400,7 +2633,9 @@ contains
     ! alone is read only without irec.
     info = 0
     why = 2
-    if (mynode == 0) then
+    info(9) = 1
+    if (mynode == 0 .and. dr_kind == DR_NC4) call dr_nc4_info(varName, nd, dlen, irec, info, why)
+    if (mynode == 0 .and. dr_kind == DR_CLASSIC) then
       iv = cdf_find(dr_file, trim(varName))
       if (iv > 0) then
         associate (v => dr_file%v(iv))
@@ -2434,12 +2669,12 @@ contains
         end associate
       endif
     endif
-    call MPI_Bcast(info, 7, MPI_INTEGER8, 0, ocean_grid_comm, ierr)
+    call MPI_Bcast(info, 9, MPI_INTEGER8, 0, ocean_grid_comm, ierr)
     if (info(1) /= 1) then
       call dr_fallback(why, varName)          ! why: rank 0's
       return
     endif
-    off = info(4); gx = info(5); gy = info(6); nzz = info(7); xsz = info(3)
+    off = info(4); gx = info(5); gy = info(6); nzz = info(7); xsz = info(3); cj = info(9)
     nrow = gy * nzz
 
     ! every rank's box: i start, i count, j start, j count, usable (the box
@@ -2451,7 +2686,7 @@ contains
     call MPI_Allgather([st(1), ct(1), st(2), ct(2), merge(1, 0, ok)], 5, MPI_INTEGER, win, 5, MPI_INTEGER,&
     &                  ocean_grid_comm, ierr)
     ! the counts of MPI_Alltoallv are default integers: a reader's slab must fit
-    if (any(win(5,:) == 0) .or. ((nrow / dr_nread + 1) * gx >= huge(1_4))) then
+    if (any(win(5,:) == 0) .or. ((((gy + cj - 1) / cj) * nzz / dr_nread + 1) * cj * gx >= huge(1_4))) then
       call dr_fallback(6, varName)
       return
     endif
@@ -2459,14 +2694,15 @@ contains
     ! my slab: rows r0 .. r1-1
     r0 = 0
     r1 = 0
-    if (dr_reader) then
-      r0 = (dr_me * nrow) / dr_nread
-      r1 = ((dr_me + 1) * nrow) / dr_nread
-    endif
+    if (dr_reader) call dr_slab_rows(dr_me, nrow, gy, cj, r0, r1)
     ok = .true.
     if (r1 > r0) then
       t = MPI_Wtime()
-      ok = cdf_read(dr_file, off + r0 * gx * xsz, (r1 - r0) * gx * xsz, dr_buf, dshift, dr_piece)
+      if (dr_kind == DR_NC4) then
+        ok = dr_nc4_read(int(info(8), 4), nd, off, gx, gy, r0, r1)
+      else
+        ok = cdf_read(dr_file, off + r0 * gx * xsz, (r1 - r0) * gx * xsz, dr_buf, dshift, dr_piece)
+      endif
       dr_tread = dr_tread + MPI_Wtime() - t
     endif
     call MPI_Allreduce(ok, allok, 1, MPI_LOGICAL, MPI_LAND, ocean_grid_comm, ierr)
@@ -2485,8 +2721,7 @@ contains
       if (r1 > r0) scnt(p) = int(win(2,p) * dr_nrows(r0, r1, gy, win(3,p), win(4,p)))
     enddo
     do q = 0, dr_nread-1
-      rq0 = (q * nrow) / dr_nread
-      rq1 = ((q + 1) * nrow) / dr_nread
+      call dr_slab_rows(q, nrow, gy, cj, rq0, rq1)
       rcnt(dr_rank(q)) = int(ct(1) * dr_nrows(rq0, rq1, gy, st(2), ct(2)))
     enddo
     sdsp(0) = 0
@@ -2509,8 +2744,13 @@ contains
           lo = max(r0, k * gy + js - 1)
           hi = min(r1 - 1, k * gy + js + nj - 2)
           do r = lo, hi
-            boff = dshift + ((r - r0) * gx + (win(1,p) - 1)) * xsz
-            call cdf_unpack_row(dr_buf, boff, int(info(2)), ni, sbuf(pos+1:pos+ni))
+            if (dr_kind == DR_NC4) then
+              boff = (r - r0) * gx + win(1,p)
+              sbuf(pos+1:pos+ni) = dr_slab(boff:boff+ni-1)
+            else
+              boff = dshift + ((r - r0) * gx + (win(1,p) - 1)) * xsz
+              call cdf_unpack_row(dr_buf, boff, int(info(2)), ni, sbuf(pos+1:pos+ni))
+            endif
             pos = pos + ni
           enddo
         enddo
@@ -2527,8 +2767,7 @@ contains
     pos = 0
     if (ni > 0 .and. nj > 0) then
       do q = 0, dr_nread-1
-        rq0 = (q * nrow) / dr_nread
-        rq1 = ((q + 1) * nrow) / dr_nread
+        call dr_slab_rows(q, nrow, gy, cj, rq0, rq1)
         if (rq1 <= rq0) cycle
         do k = rq0 / gy, (rq1 - 1) / gy
           lo = max(rq0, k * gy + js - 1)

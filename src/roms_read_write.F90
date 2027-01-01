@@ -2302,7 +2302,9 @@ contains
         pio_file_is_open = 0
       endif
       if (pio_file_is_open == 0) then
-        call pio_open_or_abort(frcfiles(ifile), module_name//"/"//sr_name)
+        ! direct reads (pio_direct_read) of the 2-D surface fields; the file
+        ! stays attached until the next pio_open_or_abort
+        call pio_open_or_abort(frcfiles(ifile), module_name//"/"//sr_name, direct=.true.)
         pio_file_is_open = 1
       endif
     endif
